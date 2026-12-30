@@ -1156,6 +1156,38 @@ henka_result henka_gizmo_build_overlay_model(
     return HENKA_SUCCESS;
 }
 
+/* Opposite samples have perspective divisors 1+d and 1-d. Their
+ * harmonic mean recovers the projected basis at the pivot, where both
+ * axes share the same depth. Orthographic samples already match. */
+static henka_vec2 henka_gizmo_ring_basis(
+    const henka_gizmo_handle_model* ring, henka_vec2 center, size_t index)
+{
+    const size_t opposite = index + (HENKA_GIZMO_RING_SAMPLES - 1U) / 2U;
+    const henka_vec2 a = henka_gizmo_vec2_subtract(ring->points[index], center);
+    const henka_vec2 b = henka_gizmo_vec2_subtract(center, ring->points[opposite]);
+    const double la = hypot(a.x, a.y);
+    const double lb = hypot(b.x, b.y);
+    if (!(la > 0.0 && lb > 0.0))
+        return (henka_vec2){0};
+    const double scale = 2.0 * lb / (la + lb);
+    return (henka_vec2){(float)(a.x * scale), (float)(a.y * scale)};
+}
+
+static float henka_gizmo_ring_angle(const henka_gizmo_drag_state* drag, henka_vec2 mouse)
+{
+    const double x = (double)mouse.x - drag->drag_center_screen.x;
+    const double y = (double)mouse.y - drag->drag_center_screen.y;
+    if (drag->drag_start_projection == 0.0f)
+        return atan2f(mouse.y - drag->drag_center_screen.y, mouse.x - drag->drag_center_screen.x);
+
+    /* In the first basis direction's frame the two columns are (1,0)
+     * and (parallel, perpendicular). Undo their shear and foreshortening. */
+    const henka_vec2 u = drag->drag_axis_screen_direction;
+    const double second = (u.x * y - u.y * x) / drag->drag_start_projection;
+    const double first = u.x * x + u.y * y - second * drag->drag_axis_screen_length;
+    return (float)atan2(second, first);
+}
+
 henka_result henka_gizmo_begin_drag(
     const henka_gizmo_model* model,
     const henka_gizmo_handle_hit* hit,
@@ -1240,18 +1272,24 @@ henka_result henka_gizmo_begin_drag(
     else if (model->mode == HENKA_GIZMO_MODE_ROTATE &&
         selected->point_count == HENKA_GIZMO_RING_SAMPLES)
     {
-        /* Record the projected winding of a positive world turn. The Y
-         * ring is sampled from X toward Z, opposite its positive turn.
-         * Edge-on rings have no reliable winding, so retain the default. */
-        const henka_vec2 a = henka_gizmo_vec2_subtract(selected->points[0], model->screen_center);
-        const henka_vec2 b = henka_gizmo_vec2_subtract(
-            selected->points[(HENKA_GIZMO_RING_SAMPLES - 1U) / 4U], model->screen_center);
+        const henka_vec2 a = henka_gizmo_ring_basis(selected, model->screen_center, 0U);
+        const henka_vec2 b = henka_gizmo_ring_basis(
+            selected, model->screen_center, (HENKA_GIZMO_RING_SAMPLES - 1U) / 4U);
+        const double aa = (double)a.x * a.x + (double)a.y * a.y;
+        const double bb = (double)b.x * b.x + (double)b.y * b.y;
         const double cross = (double)a.x * b.y - (double)a.y * b.x;
-        const double winding = hit->axis == HENKA_GIZMO_AXIS_Y ? -cross : cross;
-        const double radius_squared = (double)a.x * a.x + (double)a.y * a.y +
-            (double)b.x * b.x + (double)b.y * b.y;
-        if (fabs(winding) > 0.000001 * radius_squared)
-            out_drag->drag_start_projection = winding < 0.0 ? -1.0f : 1.0f;
+        /* Edge-on rings have no stable inverse. Keep the screen angle. */
+        if (fabs(cross) > 0.000001 * (aa + bb))
+        {
+            /* The Y ring runs from X toward Z, opposite a positive Y turn.
+             * Store the second basis in units of the first for rotation. */
+            const double sign = hit->axis == HENKA_GIZMO_AXIS_Y ? -1.0 : 1.0;
+            const double length_a = sqrt(aa);
+            out_drag->drag_axis_screen_direction = (henka_vec2){(float)(a.x / length_a), (float)(a.y / length_a)};
+            out_drag->drag_axis_screen_length = (float)(sign * ((double)a.x * b.x + (double)a.y * b.y) / aa);
+            out_drag->drag_start_projection = (float)(sign * cross / aa);
+            out_drag->drag_start_angle = henka_gizmo_ring_angle(out_drag, model->mouse_local);
+        }
     }
     else if (uniform)
     {
@@ -1381,9 +1419,9 @@ henka_result henka_gizmo_apply_drag_to_transform(
                  current_mouse_local.y == drag->drag_center_screen.y))
                 return HENKA_ERROR_INVALID_ARGUMENT;
 
-            current_angle = atan2f(
-                current_mouse_local.y - drag->drag_center_screen.y,
-                current_mouse_local.x - drag->drag_center_screen.x);
+            current_angle = henka_gizmo_ring_angle(drag, current_mouse_local);
+            if (!isfinite(current_angle))
+                return HENKA_ERROR_INVALID_ARGUMENT;
             delta = current_angle - drag->drag_start_angle;
             if (delta > HENKA_PI)
             {
@@ -1393,8 +1431,6 @@ henka_result henka_gizmo_apply_drag_to_transform(
             {
                 delta += HENKA_PI * 2.0f;
             }
-            if (drag->drag_start_projection < 0.0f)
-                delta = -delta;
             if (snap_settings != NULL && snap_settings->enabled)
             {
                 snap_result = henka_gizmo_snap_rotate(delta, snap_settings->rotate_snap_increment, &delta);

@@ -454,8 +454,57 @@ static void henka_test_gizmo_rotation_tracking(henka_gizmo_axis axis, float side
     }
 }
 
+static void henka_test_gizmo_oblique_rotation(bool perspective, float side, bool snap_enabled, float pitch)
+{
+    const henka_viewport viewport = {100, 80, 600, 600};
+    henka_camera camera = perspective
+        ? henka_camera_create_perspective(HENKA_PI / 3.0f, 1.0f, 0.1f, 100.0f)
+        : henka_camera_create_orthographic(6.0f, 1.0f, 0.1f, 100.0f);
+    henka_gizmo_snap_settings snap = {0};
+    henka_gizmo_model model;
+    henka_gizmo_handle_hit hit;
+    henka_gizmo_drag_state drag;
+    henka_transform output;
+    henka_vec2 start, end, projected;
+    const float d = sqrtf(0.5f);
+    const henka_vec3 point = {d, d, 0};
+    snap.enabled = snap_enabled;
+    snap.rotate_snap_increment = HENKA_PI / 12.0f;
+    camera.yaw_radians = -side * HENKA_PI / 6.0f;
+    camera.pitch_radians = pitch;
+    camera.roll_radians = 0.27f;
+    camera.position = henka_vec3_scale(henka_camera_get_forward(&camera), -5.0f);
+    HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 600, 600, point, &start, NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_gizmo_build_model(&camera, viewport, 1, henka_transform_identity(),
+        HENKA_GIZMO_MODE_ROTATE, (henka_vec2){start.x + 100, start.y + 80}, 1.0f, &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS &&
+        hit.hit && hit.axis == HENKA_GIZMO_AXIS_Z);
+    HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        const henka_vec3 target = {-d * (float)sign, d * (float)sign, 0};
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 600, 600, target, &end, NULL) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, end, &snap, &output) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 600, 600,
+            henka_quat_rotate_vec3(output.rotation, point), &projected, NULL) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.x, end.x, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.y, end.y, 0.001f);
+    }
+}
+
 void henka_test_gizmo(void)
 {
+    for (int side = -1; side <= 1; side += 2)
+    {
+        for (int tilt = 0; tilt <= 1; ++tilt)
+        {
+            const float pitch = 0.28f * (float)tilt;
+            henka_test_gizmo_oblique_rotation(false, (float)side, false, pitch);
+            henka_test_gizmo_oblique_rotation(true, (float)side, false, pitch);
+            henka_test_gizmo_oblique_rotation(false, (float)side, true, pitch);
+            henka_test_gizmo_oblique_rotation(true, (float)side, true, pitch);
+        }
+    }
     for (henka_gizmo_axis axis = HENKA_GIZMO_AXIS_X; axis <= HENKA_GIZMO_AXIS_Z; ++axis)
     {
         henka_test_gizmo_rotation_tracking(axis, 1.0f, false);
