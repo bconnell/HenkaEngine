@@ -728,7 +728,7 @@ henka_result henka_gizmo_build_model(
     if (camera == NULL ||
         out_model == NULL ||
         !henka_viewport_is_valid(viewport) ||
-        gizmo_size <= 0.0f)
+        !isfinite(gizmo_size) || gizmo_size <= 0.0f || !henka_gizmo_finite_point(mouse_framebuffer))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -771,6 +771,13 @@ henka_result henka_gizmo_build_model(
         {
             henka_gizmo_handle_model line_handle;
             henka_gizmo_handle_model box_handle;
+
+            /* A view-aligned shaft has no usable drag direction. Its end
+             * box must not take priority over an actionable axis either. */
+            const float length = henka_gizmo_vec2_length(
+                henka_gizmo_vec2_subtract(screen_end, model.screen_center));
+            if (!isfinite(length) || length <= 1.0f)
+                continue;
 
             memset(&line_handle, 0, sizeof(line_handle));
             line_handle.visible = true;
@@ -1116,53 +1123,54 @@ henka_result henka_gizmo_begin_drag(
     const henka_gizmo_handle_hit* hit,
     henka_gizmo_drag_state* out_drag)
 {
-    size_t handle_index;
-    const henka_gizmo_handle_model* scale_axis_handle = NULL;
-    henka_vec2 scale_axis_direction = {0.0f, 0.0f};
-    float scale_axis_length = 0.0f;
-    float scale_start_projection = 0.0f;
+    const henka_gizmo_handle_model* selected = NULL;
+    henka_vec2 direction = {0};
+    float length = 0.0f;
+    float projection = 0.0f;
 
-    if (hit == NULL || out_drag == NULL || !hit->hit || !henka_gizmo_model_counts_valid(model))
-    {
+    if (hit == NULL || out_drag == NULL || !hit->hit || !henka_gizmo_model_counts_valid(model) ||
+        !henka_gizmo_finite_point(model->mouse_local) || !henka_gizmo_finite_point(model->screen_center))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    if (hit->type == HENKA_GIZMO_HANDLE_SCALE_AXIS)
+    /* A hit may predate a mode or visibility change. Resolve the exact
+     * painted handle before modifying the caller's drag state. */
+    for (size_t i = 0; i < model->handle_count; ++i)
     {
-        henka_vec2 axis_delta;
+        const henka_gizmo_handle_model* handle = &model->handles[i];
+        if (handle->visible && handle->type == hit->type && handle->axis == hit->axis &&
+            handle->mode == model->mode)
+        {
+            selected = handle;
+            break;
+        }
+    }
+    if (selected == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
 
-        if (model->mode != HENKA_GIZMO_MODE_SCALE ||
-            hit->axis < HENKA_GIZMO_AXIS_X || hit->axis > HENKA_GIZMO_AXIS_Z)
-        {
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        for (handle_index = 0U; handle_index < model->handle_count; ++handle_index)
-        {
-            const henka_gizmo_handle_model* handle = &model->handles[handle_index];
-            if (handle->axis == hit->axis && handle->type == HENKA_GIZMO_HANDLE_SCALE_AXIS && handle->visible)
-            {
-                scale_axis_handle = handle;
-                break;
-            }
-        }
-        if (scale_axis_handle == NULL)
-        {
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
+    const bool move = hit->type == HENKA_GIZMO_HANDLE_MOVE_AXIS || hit->type == HENKA_GIZMO_HANDLE_MOVE_BOX;
+    const bool scale_axis = hit->type == HENKA_GIZMO_HANDLE_SCALE_AXIS;
+    const bool uniform = hit->type == HENKA_GIZMO_HANDLE_SCALE_UNIFORM;
+    if (!((move && model->mode == HENKA_GIZMO_MODE_MOVE) ||
+          ((scale_axis || uniform) && model->mode == HENKA_GIZMO_MODE_SCALE) ||
+          (hit->type == HENKA_GIZMO_HANDLE_ROTATE_RING && model->mode == HENKA_GIZMO_MODE_ROTATE)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (uniform ? hit->axis != HENKA_GIZMO_AXIS_UNIFORM :
+        (hit->axis < HENKA_GIZMO_AXIS_X || hit->axis > HENKA_GIZMO_AXIS_Z))
+        return HENKA_ERROR_INVALID_ARGUMENT;
 
-        axis_delta = henka_gizmo_vec2_subtract(scale_axis_handle->screen_end, scale_axis_handle->screen_start);
-        scale_axis_length = henka_gizmo_vec2_length(axis_delta);
-        if (!isfinite(scale_axis_length) || scale_axis_length <= 1.0f)
-        {
+    if (move || scale_axis)
+    {
+        const henka_vec2 axis_delta = henka_gizmo_vec2_subtract(selected->screen_end, selected->screen_start);
+        length = henka_gizmo_vec2_length(axis_delta);
+        if (!isfinite(length) || length <= 1.0f)
             return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        scale_axis_direction = henka_gizmo_vec2_normalize(axis_delta);
-        scale_start_projection = henka_gizmo_vec2_dot(
-            henka_gizmo_vec2_subtract(model->mouse_local, model->screen_center),
-            scale_axis_direction);
-        if (!isfinite(scale_start_projection) || scale_start_projection <= 1.0f)
+        direction = henka_gizmo_vec2_normalize(axis_delta);
+        if (scale_axis)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            projection = henka_gizmo_vec2_dot(
+                henka_gizmo_vec2_subtract(model->mouse_local, model->screen_center), direction);
+            if (!isfinite(projection) || projection <= 1.0f)
+                return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
 
@@ -1181,22 +1189,13 @@ henka_result henka_gizmo_begin_drag(
         out_drag->drag_start_mouse_local.y - out_drag->drag_center_screen.y,
         out_drag->drag_start_mouse_local.x - out_drag->drag_center_screen.x);
 
-    if (hit->type == HENKA_GIZMO_HANDLE_MOVE_AXIS || hit->type == HENKA_GIZMO_HANDLE_MOVE_BOX)
+    if (move || scale_axis)
     {
-        for (handle_index = 0U; handle_index < model->handle_count; ++handle_index)
-        {
-            const henka_gizmo_handle_model* handle = &model->handles[handle_index];
-            if (handle->axis == hit->axis &&
-                (handle->type == HENKA_GIZMO_HANDLE_MOVE_AXIS || handle->type == HENKA_GIZMO_HANDLE_MOVE_BOX))
-            {
-                henka_vec2 axis_delta = henka_gizmo_vec2_subtract(handle->screen_end, handle->screen_start);
-                out_drag->drag_axis_screen_length = henka_gizmo_vec2_length(axis_delta);
-                out_drag->drag_axis_screen_direction = henka_gizmo_vec2_normalize(axis_delta);
-                break;
-            }
-        }
+        out_drag->drag_axis_screen_length = length;
+        out_drag->drag_axis_screen_direction = direction;
+        out_drag->drag_start_projection = projection;
     }
-    else if (hit->type == HENKA_GIZMO_HANDLE_SCALE_UNIFORM)
+    else if (uniform)
     {
         henka_vec2 start_from_center = henka_gizmo_vec2_subtract(out_drag->drag_start_mouse_local, out_drag->drag_center_screen);
 
@@ -1210,12 +1209,6 @@ henka_result henka_gizmo_begin_drag(
         {
             out_drag->drag_start_projection = 14.0f;
         }
-    }
-    else if (hit->type == HENKA_GIZMO_HANDLE_SCALE_AXIS)
-    {
-        out_drag->drag_axis_screen_length = scale_axis_length;
-        out_drag->drag_axis_screen_direction = scale_axis_direction;
-        out_drag->drag_start_projection = scale_start_projection;
     }
 
     return HENKA_SUCCESS;
