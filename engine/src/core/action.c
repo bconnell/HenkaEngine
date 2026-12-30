@@ -9,6 +9,7 @@
 #include <henka/prefab.h>
 
 #include "checked.h"
+#include "../scene/scene_internal.h"
 
 typedef struct henka_action_default_transform_record
 {
@@ -1024,42 +1025,26 @@ henka_result henka_action_execute(
             result.before_parent = before_parent;
             result.has_before_transform = true;
             result.before_transform = before_world;
+            operation_result = henka_scene_change_entity_parent(
+                context->scene, entity, parent, request->params.set_parent.mode,
+                request->dry_run, &after_world);
+            if (operation_result != HENKA_SUCCESS)
+            {
+                result.status = operation_result == HENKA_ERROR_INVALID_ARGUMENT
+                    ? HENKA_ACTION_STATUS_INVALID_PARENTING
+                    : henka_action_status_from_result(operation_result);
+                result.engine_result = operation_result;
+                result.success = false;
+                henka_action_set_message(&result, "Parenting operation was rejected without changing the scene.");
+                break;
+            }
             result.has_after_parent = true;
             result.after_parent = parent;
+            result.has_after_transform = true;
+            result.after_transform = after_world;
             result.status = HENKA_ACTION_STATUS_OK;
             result.engine_result = HENKA_SUCCESS;
             result.success = true;
-            if (!request->dry_run)
-            {
-                operation_result = henka_scene_set_entity_parent(
-                    context->scene,
-                    entity,
-                    parent,
-                    request->params.set_parent.mode);
-                if (operation_result != HENKA_SUCCESS)
-                {
-                    result.status = operation_result == HENKA_ERROR_INVALID_ARGUMENT
-                        ? HENKA_ACTION_STATUS_INVALID_PARENTING
-                        : henka_action_status_from_result(operation_result);
-                    result.engine_result = operation_result;
-                    result.success = false;
-                    result.has_after_parent = false;
-                    henka_action_set_message(&result, "Parenting operation was rejected without changing the scene.");
-                    break;
-                }
-                if (henka_scene_get_entity_parent(context->scene, entity, &result.after_parent) != HENKA_SUCCESS ||
-                    henka_scene_get_entity_world_transform(context->scene, entity, &after_world) != HENKA_SUCCESS)
-                {
-                    result.status = HENKA_ACTION_STATUS_INVALID_ENTITY;
-                    result.engine_result = HENKA_ERROR_UNKNOWN;
-                    result.success = false;
-                    result.has_after_parent = false;
-                    henka_action_set_message(&result, "Parenting operation committed but its result could not be read.");
-                    break;
-                }
-                result.has_after_transform = true;
-                result.after_transform = after_world;
-            }
             henka_action_set_message(
                 &result,
                 request->dry_run ? "Validated parent change." : "Parent changed.");

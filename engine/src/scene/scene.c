@@ -3669,6 +3669,17 @@ henka_result henka_scene_set_entity_parent(
     henka_entity parent,
     henka_scene_parenting_mode mode)
 {
+    return henka_scene_change_entity_parent(scene, entity, parent, mode, false, NULL);
+}
+
+henka_result henka_scene_change_entity_parent(
+    henka_scene* scene,
+    henka_entity entity,
+    henka_entity parent,
+    henka_scene_parenting_mode mode,
+    bool dry_run,
+    henka_transform* out_world)
+{
     henka_scene_entity_record* record;
     const henka_scene_entity_record* parent_record;
     henka_transform local_transform;
@@ -3729,15 +3740,20 @@ henka_result henka_scene_set_entity_parent(
             return hierarchy_result;
         }
     }
-    if (record->parent == parent &&
+    const bool unchanged = record->parent == parent &&
         henka_scene_transform_equal(record->transform, world_transform) &&
-        henka_scene_transform_equal(record->local_transform, local_transform))
-    {
-        return HENKA_SUCCESS;
-    }
-    if (!henka_scene_render_revision_available(scene))
+        henka_scene_transform_equal(record->local_transform, local_transform);
+    if (!unchanged && !henka_scene_render_revision_available(scene))
     {
         return HENKA_ERROR_LIMIT;
+    }
+    if (out_world != NULL)
+    {
+        *out_world = unchanged ? record->transform : world_transform;
+    }
+    if (dry_run || unchanged)
+    {
+        return HENKA_SUCCESS;
     }
 
     if (record->parent != parent)

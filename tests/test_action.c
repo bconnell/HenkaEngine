@@ -74,6 +74,8 @@ static void henka_test_action_parenting(void)
     HENKA_TEST_ASSERT(result.success);
     HENKA_TEST_ASSERT(result.has_before_parent);
     HENKA_TEST_ASSERT(result.before_parent == HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(result.has_after_transform && result.after_parent == root);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(result.after_transform.position.x, 11.0f, 0.0001f);
     HENKA_TEST_ASSERT(henka_scene_get_entity_parent(scene, child, &stale_parent) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(stale_parent == HENKA_INVALID_ENTITY);
     HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
@@ -88,12 +90,26 @@ static void henka_test_action_parenting(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.position.z, 3.0f, 0.0001f);
     HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene, child, &child_world) == HENKA_SUCCESS);
 
+    /* A preview must reject a cycle without disturbing the hierarchy. */
+    const uint64_t revision = henka_scene_get_render_revision(scene);
+    request.params.set_parent.entity = root;
+    request.params.set_parent.parent = child;
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_PARENTING);
+    HENKA_TEST_ASSERT(!result.has_after_parent && !result.has_after_transform);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == revision);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_parent(scene, root, &stale_parent) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(stale_parent == HENKA_INVALID_ENTITY);
+    request.params.set_parent.entity = child;
+
     request.dry_run = true;
     request.params.set_parent.parent = HENKA_INVALID_ENTITY;
     request.params.set_parent.mode = HENKA_SCENE_PARENT_KEEP_WORLD;
     HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(result.success);
     HENKA_TEST_ASSERT(result.dry_run);
+    HENKA_TEST_ASSERT(result.has_after_transform);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(result.after_transform.position.x, child_world.position.x, 0.0001f);
     HENKA_TEST_ASSERT(henka_scene_get_entity_parent(scene, child, &stale_parent) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(stale_parent == root);
     request.dry_run = false;
@@ -105,6 +121,15 @@ static void henka_test_action_parenting(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.position.z, child_world.position.z, 0.0001f);
 
     request.params.set_parent.parent = root;
+    transform = henka_transform_identity();
+    transform.scale.x = 2.0f;
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, root, transform) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_PARENTING);
+    HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_PARENTING);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, root, henka_transform_identity()) == HENKA_SUCCESS);
+
     request.params.set_parent.mode = (henka_scene_parenting_mode)99;
     HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(!result.success);
