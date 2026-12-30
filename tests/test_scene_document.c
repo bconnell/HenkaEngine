@@ -2936,8 +2936,59 @@ done_mesh:
     return pass&&henka_memory_get_allocation_count()==baseline;
 #undef MESH_DOC_CHECK
 }
+static bool test_scene_document_dynamic_inventory(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene_document *doc=NULL,*copy=NULL;
+    bool ok=false,equal=false;
+    henka_scene_document_id id=0;
+    henka_scene_document_object object=henka_scene_document_object_default();
+    unsigned growth_failures=0;
+    const char* path="build/test_tmp/dynamic-scene-inventory.hscene";
+    if(henka_scene_document_create(&doc)!=HENKA_SUCCESS||
+       henka_scene_document_create(&copy)!=HENKA_SUCCESS)goto done;
+    for(unsigned i=0;i<1200U;++i)
+    {
+        const size_t before=henka_scene_document_get_object_count(doc);
+        henka_memory_test_fail_after(0U);
+        henka_result r=henka_scene_document_add_object(doc,&object,&id);
+        henka_memory_test_disable_failures();
+        if(r==HENKA_ERROR_OUT_OF_MEMORY)
+        {
+            ++growth_failures;
+            if(henka_scene_document_get_object_count(doc)!=before)goto done;
+            r=henka_scene_document_add_object(doc,&object,&id);
+        }
+        if(r!=HENKA_SUCCESS||id!=(uint64_t)i+1U)goto done;
+    }
+    if(!growth_failures||henka_scene_document_get_object_count(doc)!=1200U||
+       henka_scene_document_validate(doc)!=HENKA_SUCCESS)goto done;
+    henka_memory_test_fail_after(1U);
+    henka_result r=henka_scene_document_copy(copy,doc);
+    henka_memory_test_disable_failures();
+    if(r!=HENKA_ERROR_OUT_OF_MEMORY||henka_scene_document_get_object_count(copy)!=0U||
+       henka_scene_document_copy(copy,doc)!=HENKA_SUCCESS||
+       henka_scene_document_content_equal(doc,copy,&equal)!=HENKA_SUCCESS||!equal||
+       henka_scene_document_save_file(doc,".",path)!=HENKA_SUCCESS||
+       henka_scene_document_clear(copy)!=HENKA_SUCCESS||
+       henka_scene_document_load_file(copy,".",path)!=HENKA_SUCCESS||
+       henka_scene_document_content_equal(doc,copy,&equal)!=HENKA_SUCCESS||!equal||
+       henka_scene_document_remove_object(doc,1200U)!=HENKA_SUCCESS||
+       henka_scene_document_get_object_count(copy)!=1200U||
+       henka_scene_document_clear(doc)!=HENKA_SUCCESS||
+       henka_scene_document_add_object(doc,&object,&id)!=HENKA_SUCCESS||id!=1U)goto done;
+    ok=true;
+done:
+    henka_memory_test_disable_failures();
+    henka_scene_document_destroy(doc);henka_scene_document_destroy(copy);
+    (void)remove(path);
+    if(!ok)fprintf(stderr,"Dynamic scene object inventory or transactional growth failed.\n");
+    return ok&&henka_memory_get_allocation_count()==baseline;
+}
+
 int main(void)
 {
+    if(!test_scene_document_dynamic_inventory())return 1;
     if(!test_scene_document_oriented_box())return 1;
     if(!test_scene_document_hinged_door())return 1;
     if(!test_native_static_mesh_document())return 1;

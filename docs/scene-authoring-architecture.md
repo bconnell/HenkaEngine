@@ -342,6 +342,20 @@ bound object and preserve the scores, mover poses, and velocities. Partial or
 mismatched checkpoints are rejected. The existing progress store commits these
 and other native recreation records transactionally.
 
+### Resource-admitted 3D object inventory
+
+Native document objects and 3D editor/Play bindings are not restricted to
+the former 1,024-object fixed inventory. Checked allocation grows owned
+arrays according to actual demand, with the existing runtime handle and
+wire-format representability boundaries. A document can preflight storage
+without altering authored IDs or serialized content. Candidate loading grows
+from records as they are decoded, rather than trusting an unverified object
+count to allocate the entire inventory. Exact-size document copies and
+preflighted coordinator/bridge/Play storage preserve transaction ownership and
+failure rollback. The existing confined file-size admission is unchanged.
+The legacy 2D preview/tile-layer consumers remain separately bounded; this
+change makes no claim about those systems.
+
 ## Runtime hierarchy foundation
 
 The public runtime scene supports a bounded parent/child relationship using the

@@ -97,6 +97,49 @@ static bool physics_angular_radius(const henka_physics_body_state* b,double* rad
     return isfinite(*radius) && *radius>0;
 }
 
+/* A fixed separating axis can certify the entire remaining linear center
+ * segment after a resolved impact. The centered sphere is rotation
+ * invariant; every centered OBB point moves at most radius*angular_speed
+ * along that axis per second. A strictly larger outward relative speed
+ * therefore cannot create a new penetration beyond the declared angular
+ * skin. Include float pose publication error, and decline every shape or
+ * motion not covered by this proof. This is not a permissive grazing skip. */
+static bool physics_angular_separating_after_impact(
+    const henka_physics_body_state* a,const henka_physics_body_state* b,
+    henka_vec3 normal,double remaining)
+{
+    const henka_physics_body_state* sphere=a->collider.shape==HENKA_PHYSICS_SHAPE_SPHERE?a:b;
+    const henka_physics_body_state* box=sphere==a?b:a;
+    if (sphere->collider.shape!=HENKA_PHYSICS_SHAPE_SPHERE ||
+        box->collider.shape!=HENKA_PHYSICS_SHAPE_ORIENTED_BOX ||
+        sphere->type!=HENKA_PHYSICS_BODY_DYNAMIC || box->type!=HENKA_PHYSICS_BODY_KINEMATIC ||
+        physics_angular_length(box->collider.offset)!=0 ||
+        physics_angular_length(sphere->collider.offset)!=0 ||
+        !(remaining>0) || !isfinite(remaining))
+        return false;
+    physics_obb obb;
+    double radius;
+    if (!physics_obb_build(box,&obb) || !physics_angular_radius(box,&radius)) return false;
+    const double length=physics_angular_length(normal);
+    if (!(length>0) || !isfinite(length)) return false;
+    const double sign=sphere==a?1.0:-1.0;
+    const double n[]={sign*normal.x/length,sign*normal.y/length,sign*normal.z/length};
+    const henka_vec3 sc=henka_physics_collider_center(sphere);
+    const double gap=(obb.center[0]-sc.x)*n[0]+(obb.center[1]-sc.y)*n[1]+
+        (obb.center[2]-sc.z)*n[2]-physics_obb_support(&obb,n)-henka_physics_sphere_radius(sphere);
+    const double relative=((double)box->linear_velocity.x-sphere->linear_velocity.x)*n[0]+
+        ((double)box->linear_velocity.y-sphere->linear_velocity.y)*n[1]+
+        ((double)box->linear_velocity.z-sphere->linear_velocity.z)*n[2];
+    const double rate=(1+8.0*FLT_EPSILON)*physics_angular_length(box->angular_velocity)*radius;
+    const double padding=16.0*FLT_EPSILON*fmax(1.0,
+        physics_angular_length(box->transform.position)+physics_angular_length(sphere->transform.position)+
+        radius+henka_physics_sphere_radius(sphere)+
+        (physics_angular_length(box->linear_velocity)+physics_angular_length(sphere->linear_velocity))*remaining);
+    return isfinite(gap) && isfinite(relative) && isfinite(rate) && isfinite(padding) &&
+        gap>=padding-HENKA_PHYSICS_ANGULAR_SKIN && relative>rate &&
+        (relative-rate)*remaining>padding;
+}
+
 static bool physics_angular_bound(const henka_physics_body_state* body,double half_time,double* bound)
 {
     *bound=0;

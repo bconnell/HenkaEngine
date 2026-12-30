@@ -11,7 +11,7 @@
 #include <henka/persistence.h>
 #include <henka/scene_behavior_runtime.h>
 
-#define SANDBOX3D_PLAY_SESSION_MAX_OBJECTS HENKA_SCENE_DOCUMENT_MAX_OBJECTS
+#include "../../engine/src/core/checked.h"
 #define SANDBOX3D_PLAY_SESSION_MAX_PROJECT_ROOT_BYTES HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES
 #define SANDBOX3D_PLAY_SESSION_FIXED_DELTA_SECONDS (1.0f / SANDBOX3D_PLAY_TICKS_PER_SECOND)
 
@@ -80,14 +80,13 @@ struct sandbox3d_play_session
     henka_scene_document_id last_collider_failure_document_id;
     uint64_t frame_index;
     char project_root[SANDBOX3D_PLAY_SESSION_MAX_PROJECT_ROOT_BYTES];
-    size_t snapshot_count;
-    sandbox3d_play_snapshot snapshots[SANDBOX3D_PLAY_SESSION_MAX_OBJECTS];
-    size_t character_controller_count;
-    sandbox3d_play_character_controller_config character_controllers[
-        SANDBOX3D_PLAY_SESSION_MAX_OBJECTS];
+    size_t snapshot_count,snapshot_capacity;
+    sandbox3d_play_snapshot* snapshots;
+    size_t character_controller_count,character_controller_capacity;
+    sandbox3d_play_character_controller_config* character_controllers;
     henka_audio_system* audio_system;
     henka_asset_manager* audio_asset_manager;
-    henka_audio_emitter* audio_emitters[SANDBOX3D_PLAY_SESSION_MAX_OBJECTS];
+    henka_audio_emitter** audio_emitters;
 };
 
 static size_t sandbox3d_play_session_find_snapshot(
@@ -1057,6 +1056,9 @@ void sandbox3d_play_session_destroy(sandbox3d_play_session* session)
         (void)sandbox3d_play_session_stop(session);
     }
     sandbox3d_air_hockey_retire(session);
+    henka_free(session->snapshots);
+    henka_free(session->audio_emitters);
+    henka_free(session->character_controllers);
     henka_free(session);
 }
 
@@ -1435,10 +1437,17 @@ henka_result sandbox3d_play_session_set_character_controller(
         session, config->document_id);
     if (index == SIZE_MAX)
     {
-        if (session->character_controller_count >=
-            SANDBOX3D_PLAY_SESSION_MAX_OBJECTS)
+        if(session->character_controller_count==session->character_controller_capacity)
         {
-            return HENKA_ERROR_LIMIT;
+            size_t n,capacity,bytes;
+            if(!henka_checked_size_add(session->character_controller_count,1U,&n)||
+                !henka_checked_array_capacity(session->character_controller_capacity,n,8U,
+                    sizeof(*session->character_controllers),HENKA_SCENE_ENTITY_SLOT_CAPACITY,&capacity)||
+                !henka_checked_size_multiply(capacity,sizeof(*session->character_controllers),&bytes))
+                return HENKA_ERROR_LIMIT;
+            sandbox3d_play_character_controller_config* controllers=henka_realloc(session->character_controllers,bytes);
+            if(!controllers)return HENKA_ERROR_OUT_OF_MEMORY;
+            session->character_controllers=controllers;session->character_controller_capacity=capacity;
         }
         index = session->character_controller_count;
         ++session->character_controller_count;
@@ -1595,8 +1604,28 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
     if (result==HENKA_SUCCESS) result=sandbox3d_play_validate_joints(session,session->joints,session->joint_count);
     if (result!=HENKA_SUCCESS) {session->last_error=result;return result;}
     binding_count = sandbox3d_scene_document_bridge_get_binding_count(session->bridge);
-    if (binding_count > SANDBOX3D_PLAY_SESSION_MAX_OBJECTS ||
-        sandbox3d_scene_document_bridge_begin_play(session->bridge) != HENKA_SUCCESS)
+    /* Reserve both parallel arrays before locking Edit or mutating any
+     * runtime body. Allocation failure keeps the old stopped snapshot
+     * storage and all authored/runtime state intact. */
+    if(binding_count>session->snapshot_capacity)
+    {
+        size_t cap,bytes,audio_bytes;
+        if(!henka_checked_array_capacity(session->snapshot_capacity,binding_count,8U,
+            sizeof(*session->snapshots),HENKA_SCENE_ENTITY_SLOT_CAPACITY,&cap)||
+           !henka_checked_size_multiply(cap,sizeof(*session->snapshots),&bytes)||
+           !henka_checked_size_multiply(cap,sizeof(*session->audio_emitters),&audio_bytes))
+        {session->last_error=HENKA_ERROR_LIMIT;return session->last_error;}
+        sandbox3d_play_snapshot* snapshots=henka_calloc(1U,bytes);
+        henka_audio_emitter** emitters=henka_calloc(1U,audio_bytes);
+        if(!snapshots||!emitters)
+        {
+            henka_free(snapshots);henka_free(emitters);
+            session->last_error=HENKA_ERROR_OUT_OF_MEMORY;return session->last_error;
+        }
+        henka_free(session->snapshots);henka_free(session->audio_emitters);
+        session->snapshot_capacity=cap;session->snapshots=snapshots;session->audio_emitters=emitters;
+    }
+    if (sandbox3d_scene_document_bridge_begin_play(session->bridge) != HENKA_SUCCESS)
     {
         session->last_error = HENKA_ERROR_INVALID_ARGUMENT;
         return HENKA_ERROR_INVALID_ARGUMENT;

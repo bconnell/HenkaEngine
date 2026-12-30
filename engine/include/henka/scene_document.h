@@ -52,6 +52,8 @@
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V3 UINT32_C(3)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V2 UINT32_C(2)
 #define HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION UINT32_C(1)
+/* Compatibility constant for the legacy 2D preview/tile-layer consumers.
+ * The native document and 3D authoring inventory grow with checked allocation. */
 #define HENKA_SCENE_DOCUMENT_MAX_OBJECTS 1024U
 #define HENKA_SCENE_DOCUMENT_MAX_BEHAVIORS_PER_OBJECT 8U
 #define HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES 128U
@@ -426,6 +428,8 @@ henka_result henka_scene_document_content_equal(
     const henka_scene_document* right,
     bool* out_equal);
 size_t henka_scene_document_get_object_count(const henka_scene_document* document);
+/* Preflight owned storage only; no object, identity or serialized content changes. */
+henka_result henka_scene_document_reserve_object_capacity(henka_scene_document* document,size_t capacity);
 /* Compact read-only projection for hierarchy and interaction-proxy validation.
  * Copying complete document objects (including behavior and material payloads)
  * is unnecessary in those paths, particularly on bounded worker stacks.

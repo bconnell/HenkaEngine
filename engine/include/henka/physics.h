@@ -357,6 +357,20 @@ henka_result henka_physics_body_clear_velocity(henka_physics_world* world, henka
  */
 henka_result henka_physics_world_step(henka_physics_world* world, float delta_seconds);
 henka_result henka_physics_world_step_fixed(henka_physics_world* world);
+/* Stage simultaneous kinematic velocities and the fixed step in one native
+ * transaction. Entries must uniquely identify live kinematic bodies and
+ * contain finite world-space velocities (angular in radians/second).
+ * Unlisted bodies retain their existing commands. On any failure neither
+ * requested velocities, bodies, contacts, events, warm history nor linked
+ * scene transforms are published. A zero-count batch is the ordinary step. */
+typedef struct henka_physics_kinematic_drive
+{
+    henka_physics_body_id body;
+    henka_vec3 linear_velocity,angular_velocity;
+} henka_physics_kinematic_drive;
+henka_result henka_physics_world_step_fixed_kinematic_drives(henka_physics_world* world,
+    const henka_physics_kinematic_drive* drives,size_t count);
+
 /* Optional translational continuous collision detection for existing
  * sphere, upright capsule, AABB, static plane, static triangle mesh
  * and sampled heightfield pairs. Default false;

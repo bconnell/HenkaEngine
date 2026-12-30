@@ -13,6 +13,7 @@
 #include <stdlib.h>
 
 #include <henka/memory.h>
+#include "../../engine/src/core/checked.h"
 #include <henka/dialogue_asset.h>
 #include <henka/authoring_modeling.h>
 #include <henka/engine.h>
@@ -21,7 +22,6 @@
 #include <henka/script_asset.h>
 #include <henka/skeletal_player.h>
 
-#define SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS HENKA_SCENE_DOCUMENT_MAX_OBJECTS
 #define SANDBOX3D_GAME_AUTHORING_MAX_RELATIVE_PATH_BYTES HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES
 #define SANDBOX3D_GAME_AUTHORING_MAX_HISTORY_STEPS 32U
 #define SANDBOX3D_GAME_AUTHORING_PROJECT_MANIFEST_PATH "henka.project"
@@ -129,20 +129,18 @@ struct sandbox3d_game_authoring
      * manager must outlive it when manager-owned sources are rematerialized. */
     henka_engine* project_engine;
     henka_asset_manager* project_assets;
-    sandbox3d_game_authoring_binding bindings[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    size_t binding_count;
+    sandbox3d_game_authoring_binding* bindings;
+    size_t binding_count,inventory_capacity;
     /* Scene entities borrow render meshes. Native primitive sources reconstructed
      * during project open are retained here until the coordinator is destroyed;
      * manager-backed sources remain owned by the asset manager. Prefab snapshots
      * and instance mappings are retained as the borrowed source authority for
      * materialized prefab entities. */
-    henka_mesh* owned_project_meshes[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
+    henka_mesh** owned_project_meshes;
     size_t owned_project_mesh_count;
-    henka_prefab* project_prefabs[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    henka_prefab_instance* project_prefab_instances[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    bool project_prefab_manager_owned[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
+    henka_prefab** project_prefabs;
+    henka_prefab_instance** project_prefab_instances;
+    bool* project_prefab_manager_owned;
     size_t project_prefab_count;
     sandbox3d_game_authoring_history_entry history[
         SANDBOX3D_GAME_AUTHORING_MAX_HISTORY_STEPS];
@@ -150,6 +148,40 @@ struct sandbox3d_game_authoring
     size_t history_applied_count;
     bool history_replaying;
 };
+
+/* All five parallel inventory arrays remain owner-consistent. Prepare
+ * every allocation and retain old pointers until complete admission. */
+static henka_result sandbox3d_game_authoring_reserve_inventory(
+    sandbox3d_game_authoring* a,size_t required)
+{
+    if(required<=a->inventory_capacity)return HENKA_SUCCESS;
+    size_t capacity;
+    if(!henka_checked_array_capacity(a->inventory_capacity,required,8U,sizeof(*a->bindings),
+        HENKA_SCENE_ENTITY_SLOT_CAPACITY,&capacity))return HENKA_ERROR_LIMIT;
+    sandbox3d_game_authoring_binding* bindings=henka_calloc(capacity,sizeof(*bindings));
+    henka_mesh** meshes=henka_calloc(capacity,sizeof(*meshes));
+    henka_prefab** prefabs=henka_calloc(capacity,sizeof(*prefabs));
+    henka_prefab_instance** instances=henka_calloc(capacity,sizeof(*instances));
+    bool* owned=henka_calloc(capacity,sizeof(*owned));
+    if(!bindings||!meshes||!prefabs||!instances||!owned)
+    {
+        henka_free(bindings);henka_free(meshes);henka_free(prefabs);henka_free(instances);henka_free(owned);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    if(a->binding_count)memcpy(bindings,a->bindings,a->binding_count*sizeof(*bindings));
+    if(a->owned_project_mesh_count)memcpy(meshes,a->owned_project_meshes,a->owned_project_mesh_count*sizeof(*meshes));
+    if(a->project_prefab_count)
+    {
+        memcpy(prefabs,a->project_prefabs,a->project_prefab_count*sizeof(*prefabs));
+        memcpy(instances,a->project_prefab_instances,a->project_prefab_count*sizeof(*instances));
+        memcpy(owned,a->project_prefab_manager_owned,a->project_prefab_count*sizeof(*owned));
+    }
+    henka_free(a->bindings);henka_free(a->owned_project_meshes);henka_free(a->project_prefabs);
+    henka_free(a->project_prefab_instances);henka_free(a->project_prefab_manager_owned);
+    a->bindings=bindings;a->owned_project_meshes=meshes;a->project_prefabs=prefabs;
+    a->project_prefab_instances=instances;a->project_prefab_manager_owned=owned;a->inventory_capacity=capacity;
+    return HENKA_SUCCESS;
+}
 
 static void sandbox3d_native_play_release(sandbox3d_native_play_animation* entry)
 {
@@ -2400,8 +2432,9 @@ static void sandbox3d_native_source_cache_init(
     sandbox3d_native_source_cache* cache, size_t count)
 {
     size_t capacity = 1U;
-    if (count == 0U || count > SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS) return;
-    while (capacity < count * 2U) capacity *= 2U;
+    size_t required;
+    if(count==0U||!henka_checked_size_multiply(count,2U,&required)||
+       !henka_checked_array_capacity(0U,required,1U,sizeof(*cache->entries),SIZE_MAX,&capacity))return;
     cache->entries = henka_calloc(capacity, sizeof(*cache->entries));
     if (cache->entries != NULL) cache->capacity = capacity;
 }
@@ -2876,7 +2909,7 @@ static henka_result sandbox3d_game_authoring_materialize_prefab(
         root_object->source.prefab_source_revision == 0U ||
         root_object->source.path[0] == '\0' ||
         authoring->project_prefab_count >=
-            SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+            authoring->inventory_capacity)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -3008,7 +3041,7 @@ static henka_result sandbox3d_game_authoring_materialize_prefab(
                 authoring->bridge, object.id, entity);
         }
         if (result != HENKA_SUCCESS ||
-            authoring->binding_count >= SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+            authoring->binding_count >= authoring->inventory_capacity)
         {
             result = result == HENKA_SUCCESS ? HENKA_ERROR_LIMIT : result;
             goto cleanup;
@@ -3562,6 +3595,12 @@ static henka_result sandbox3d_game_authoring_open_project_internal(
             project_root,
             selected_relative_path);
     }
+    if(result==HENKA_SUCCESS)
+    {
+        failure_stage="reserve_candidate_inventory";
+        result=sandbox3d_game_authoring_reserve_inventory(candidate_authoring,
+            henka_scene_document_get_object_count(candidate_authoring->document));
+    }
     if (result == HENKA_SUCCESS)
     {
         sandbox3d_native_source_cache cache = {0};
@@ -3609,7 +3648,7 @@ static henka_result sandbox3d_game_authoring_open_project_internal(
                 continue;
             }
             if (candidate_authoring->binding_count >=
-                SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+                candidate_authoring->inventory_capacity)
             {
                 failure_stage = "reserve_object_binding";
                 result = HENKA_ERROR_LIMIT;
@@ -3642,7 +3681,7 @@ static henka_result sandbox3d_game_authoring_open_project_internal(
                 if (owned_mesh != NULL)
                 {
                     if (candidate_authoring->owned_project_mesh_count >=
-                        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+                        candidate_authoring->inventory_capacity)
                     {
                         failure_stage = "reserve_owned_mesh";
                         henka_mesh_destroy(owned_mesh);
@@ -3900,6 +3939,9 @@ void sandbox3d_game_authoring_destroy(
         authoring->owned_project_meshes[
             authoring->owned_project_mesh_count] = NULL;
     }
+    henka_free(authoring->bindings);henka_free(authoring->owned_project_meshes);
+    henka_free(authoring->project_prefabs);henka_free(authoring->project_prefab_instances);
+    henka_free(authoring->project_prefab_manager_owned);
     henka_free(authoring);
 }
 
@@ -3918,10 +3960,10 @@ static henka_result sandbox3d_game_authoring_register_entity_once(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (authoring->binding_count >= SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
+    size_t required;
+    if(!henka_checked_size_add(authoring->binding_count,1U,&required))return HENKA_ERROR_LIMIT;
+    result=sandbox3d_game_authoring_reserve_inventory(authoring,required);
+    if(result!=HENKA_SUCCESS)return result;
     if (sandbox3d_game_authoring_find_binding(authoring, entity) != SIZE_MAX)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -3969,7 +4011,8 @@ henka_result sandbox3d_game_authoring_register_entity(
     henka_entity entity,
     henka_scene_document_id* out_document_id)
 {
-    henka_entity chain[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
+    henka_entity inline_chain[16U],*chain=inline_chain;
+    size_t chain_capacity=16U;
     henka_entity current_entity;
     henka_scene_document_object target_object;
     henka_scene_document_id document_id;
@@ -4013,35 +4056,46 @@ henka_result sandbox3d_game_authoring_register_entity(
         henka_scene_document_object preflight_object;
         henka_entity parent_entity = HENKA_INVALID_ENTITY;
 
-        if (chain_count >= SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+        if(chain_count==chain_capacity)
         {
-            return HENKA_ERROR_LIMIT;
+            size_t cap,bytes;
+            if(!henka_checked_array_capacity(chain_capacity,chain_count+1U,16U,sizeof(*chain),
+                HENKA_SCENE_ENTITY_SLOT_CAPACITY,&cap)||
+                !henka_checked_size_multiply(cap,sizeof(*chain),&bytes))
+            {result=HENKA_ERROR_LIMIT;goto register_cleanup;}
+            henka_entity* grown=henka_malloc(bytes);
+            if(!grown){result=HENKA_ERROR_OUT_OF_MEMORY;goto register_cleanup;}
+            memcpy(grown,chain,chain_count*sizeof(*chain));
+            if(chain!=inline_chain)henka_free(chain);
+            chain=grown;chain_capacity=cap;
         }
         for (index = 0U; index < chain_count; ++index)
         {
             if (chain[index] == current_entity)
             {
-                return HENKA_ERROR_INVALID_ARGUMENT;
+                result=HENKA_ERROR_INVALID_ARGUMENT;goto register_cleanup;
             }
         }
         result = sandbox3d_game_authoring_build_object(
             authoring, current_entity, &preflight_object);
         if (result != HENKA_SUCCESS)
         {
-            return result;
+            goto register_cleanup;
         }
         if (henka_scene_get_entity_parent(
                 authoring->scene, current_entity, &parent_entity) != HENKA_SUCCESS)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            result=HENKA_ERROR_INVALID_ARGUMENT;goto register_cleanup;
         }
         chain[chain_count++] = current_entity;
         current_entity = parent_entity;
     }
-    if (chain_count > SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS - authoring->binding_count)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
+    size_t required;
+    if(!henka_checked_size_add(authoring->binding_count,chain_count,&required)){result=HENKA_ERROR_LIMIT;goto register_cleanup;}
+    result=sandbox3d_game_authoring_reserve_inventory(authoring,required);
+    if(result==HENKA_SUCCESS)result=sandbox3d_scene_document_bridge_reserve_bindings(authoring->bridge,required);
+    if(result==HENKA_SUCCESS)result=henka_scene_document_reserve_object_capacity(authoring->document,required);
+    if(result!=HENKA_SUCCESS)goto register_cleanup;
 
     initial_binding_count = authoring->binding_count;
     for (index = chain_count; index > 0U; --index)
@@ -4057,24 +4111,27 @@ henka_result sandbox3d_game_authoring_register_entity(
                 if (sandbox3d_game_authoring_unregister_entity(
                         authoring, rollback_entity) != HENKA_SUCCESS)
                 {
-                    return HENKA_ERROR_UNKNOWN;
+                    result=HENKA_ERROR_UNKNOWN;goto register_cleanup;
                 }
             }
-            return result;
+            goto register_cleanup;
         }
     }
 
     index = sandbox3d_game_authoring_find_binding(authoring, entity);
     if (index == SIZE_MAX)
     {
-        return HENKA_ERROR_UNKNOWN;
+        result=HENKA_ERROR_UNKNOWN;goto register_cleanup;
     }
     if (chain_count > 0U)
     {
         sandbox3d_game_authoring_clear_history(authoring);
     }
     *out_document_id = authoring->bindings[index].document_id;
-    return HENKA_SUCCESS;
+    result=HENKA_SUCCESS;
+register_cleanup:
+    if(chain!=inline_chain)henka_free(chain);
+    return result;
 }
 
 henka_result sandbox3d_game_authoring_register_duplicate_entity(
@@ -4179,9 +4236,8 @@ static henka_result sandbox3d_game_authoring_instantiate_prefab_asset_internal(
 {
     henka_prefab* prefab = NULL;
     henka_prefab_instance* instance = NULL;
-    henka_entity entities[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    henka_scene_document_id document_ids[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
+    henka_entity* entities=NULL;
+    henka_scene_document_id* document_ids=NULL;
     size_t initial_binding_count;
     size_t entity_count;
     size_t index;
@@ -4202,9 +4258,7 @@ static henka_result sandbox3d_game_authoring_instantiate_prefab_asset_internal(
         authoring->document == NULL || authoring->bridge == NULL ||
         authoring->project_assets == NULL || asset_path == NULL ||
         asset_path[0] == '\0' || out_root_entity == NULL ||
-        sandbox3d_game_authoring_is_play_locked(authoring) ||
-        authoring->project_prefab_count >=
-            SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+        sandbox3d_game_authoring_is_play_locked(authoring))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4233,13 +4287,14 @@ static henka_result sandbox3d_game_authoring_instantiate_prefab_asset_internal(
     }
     entity_count = henka_prefab_get_entity_count(prefab);
     initial_binding_count = authoring->binding_count;
-    if (entity_count == 0U ||
-        entity_count > SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS ||
-        initial_binding_count >
-            SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS - entity_count)
-    {
-        return HENKA_ERROR_LIMIT;
-    }
+    size_t required;
+    if(entity_count==0U||
+       !henka_checked_size_add(initial_binding_count,entity_count,&required))return HENKA_ERROR_LIMIT;
+    result=sandbox3d_game_authoring_reserve_inventory(authoring,required);
+    if(result!=HENKA_SUCCESS)return result;
+    entities=henka_calloc(entity_count,sizeof(*entities));document_ids=henka_calloc(entity_count,sizeof(*document_ids));
+    if(!entities||!document_ids)
+    {henka_free(entities);henka_free(document_ids);return HENKA_ERROR_OUT_OF_MEMORY;}
 
     if (placement_parent_entity == HENKA_INVALID_ENTITY)
     {
@@ -4257,6 +4312,7 @@ static henka_result sandbox3d_game_authoring_instantiate_prefab_asset_internal(
     }
     if (result != HENKA_SUCCESS || instance == NULL)
     {
+        henka_free(entities);henka_free(document_ids);
         return result == HENKA_SUCCESS ? HENKA_ERROR_UNKNOWN : result;
     }
     result = henka_prefab_instance_get_root_entity(instance, &root_entity);
@@ -4379,6 +4435,7 @@ static henka_result sandbox3d_game_authoring_instantiate_prefab_asset_internal(
         authoring->project_prefab_count] = true;
     authoring->project_prefab_count += 1U;
     *out_root_entity = root_entity;
+    henka_free(entities);henka_free(document_ids);
     return HENKA_SUCCESS;
 
 rollback:
@@ -4394,6 +4451,7 @@ rollback:
     }
     (void)henka_prefab_instance_destroy_entities(instance);
     henka_prefab_instance_destroy(instance);
+    henka_free(entities);henka_free(document_ids);
     return result;
 }
 
@@ -4510,12 +4568,9 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
     henka_scene_document_object root_object;
     henka_prefab_instance* instance = NULL;
     henka_entity resolved_entity = HENKA_INVALID_ENTITY;
-    henka_entity entities[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    henka_scene_document_id document_ids[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    henka_scene_document_id parent_ids[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    bool removed[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS] = {false};
+    henka_entity* entities=NULL;
+    henka_scene_document_id *document_ids=NULL,*parent_ids=NULL;
+    bool* removed=NULL;
     size_t entity_count;
     size_t document_count;
     size_t index;
@@ -4556,11 +4611,11 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
     }
 
     entity_count = henka_prefab_instance_get_entity_count(instance);
-    if (entity_count == 0U ||
-        entity_count > SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    if(entity_count==0U)return HENKA_ERROR_INVALID_ARGUMENT;
+    entities=henka_calloc(entity_count,sizeof(*entities));document_ids=henka_calloc(entity_count,sizeof(*document_ids));
+    parent_ids=henka_calloc(entity_count,sizeof(*parent_ids));removed=henka_calloc(entity_count,sizeof(*removed));
+    if(!entities||!document_ids||!parent_ids||!removed)
+    {result=HENKA_ERROR_OUT_OF_MEMORY;goto destroy_cleanup;}
     if (root_object.id != instance_object.source.prefab_instance_root_id ||
         root_object.source.kind != HENKA_SCENE_DOCUMENT_SOURCE_ASSET ||
         root_object.source.asset_kind != HENKA_SCENE_DOCUMENT_ASSET_PREFAB ||
@@ -4571,7 +4626,7 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
             instance_object.source.prefab_source_revision ||
         strcmp(root_object.source.path, instance_object.source.path) != 0)
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        result=HENKA_ERROR_INVALID_ARGUMENT;goto destroy_cleanup;
     }
 
     for (index = 0U; index < entity_count; ++index)
@@ -4606,10 +4661,10 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
                 &bound_entity) != HENKA_SUCCESS ||
             bound_entity != entities[index])
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            result=HENKA_ERROR_INVALID_ARGUMENT;goto destroy_cleanup;
         }
         if(sandbox3d_game_authoring_dialogue_protects_object(authoring,document_ids[index]))
-            return HENKA_ERROR_INVALID_STATE;
+        {result=HENKA_ERROR_INVALID_STATE;goto destroy_cleanup;}
         parent_ids[index] = object.parent_id;
     }
 
@@ -4623,7 +4678,7 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
                 entities[index],
                 &child_count) != HENKA_SUCCESS)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            result=HENKA_ERROR_INVALID_ARGUMENT;goto destroy_cleanup;
         }
         for (child_index = 0U; child_index < child_count; ++child_index)
         {
@@ -4638,7 +4693,7 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
                     entity_count,
                     child_entity))
             {
-                return HENKA_ERROR_INVALID_ARGUMENT;
+                result=HENKA_ERROR_INVALID_ARGUMENT;goto destroy_cleanup;
             }
         }
     }
@@ -4652,7 +4707,7 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
         if (henka_scene_document_get_object_at(
                 authoring->document, index, &object) != HENKA_SUCCESS)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            result=HENKA_ERROR_INVALID_ARGUMENT;goto destroy_cleanup;
         }
         for (member_index = 0U; member_index < entity_count; ++member_index)
         {
@@ -4662,7 +4717,7 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
                     entity_count,
                     object.id))
             {
-                return HENKA_ERROR_INVALID_ARGUMENT;
+                result=HENKA_ERROR_INVALID_ARGUMENT;goto destroy_cleanup;
             }
         }
     }
@@ -4670,12 +4725,12 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
     if (!henka_scene_has_render_revision_capacity(
             authoring->scene, (uint64_t)entity_count))
     {
-        return HENKA_ERROR_LIMIT;
+        result=HENKA_ERROR_LIMIT;goto destroy_cleanup;
     }
     result = henka_prefab_instance_destroy_entities(instance);
     if (result != HENKA_SUCCESS)
     {
-        return result;
+        goto destroy_cleanup;
     }
 
     remaining = entity_count;
@@ -4712,7 +4767,7 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
                 (binding_index = sandbox3d_game_authoring_find_binding(
                      authoring, entities[index])) == SIZE_MAX)
             {
-                return HENKA_ERROR_UNKNOWN;
+                result=HENKA_ERROR_UNKNOWN;goto destroy_cleanup;
             }
             sandbox3d_game_authoring_remove_binding_at(authoring, binding_index);
             removed[index] = true;
@@ -4722,11 +4777,14 @@ henka_result sandbox3d_game_authoring_destroy_prefab_instance(
         }
         if (!removed_one)
         {
-            return HENKA_ERROR_UNKNOWN;
+            result=HENKA_ERROR_UNKNOWN;goto destroy_cleanup;
         }
     }
     sandbox3d_game_authoring_clear_history(authoring);
-    return HENKA_SUCCESS;
+    result=HENKA_SUCCESS;
+destroy_cleanup:
+    henka_free(entities);henka_free(document_ids);henka_free(parent_ids);henka_free(removed);
+    return result;
 }
 
 static henka_result sandbox3d_game_authoring_prepare_unpacked_source(
@@ -4792,9 +4850,9 @@ henka_result sandbox3d_game_authoring_unpack_prefab_instance(
     henka_scene_document_object instance_object;
     henka_prefab_instance* instance = NULL;
     henka_entity resolved_entity = HENKA_INVALID_ENTITY;
-    henka_entity entities[SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
-    henka_scene_document_id document_ids[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
+    henka_entity* entities=NULL;
+    henka_scene_document_id* document_ids=NULL;
+    henka_scene_document_id instance_document_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
     henka_scene_document_object* unpacked_objects = NULL;
     henka_scene_document_id root_document_id =
         HENKA_INVALID_SCENE_DOCUMENT_ID;
@@ -4813,7 +4871,7 @@ henka_result sandbox3d_game_authoring_unpack_prefab_instance(
         sandbox3d_game_authoring_get_object_for_entity(
             authoring,
             instance_entity,
-            &document_ids[0],
+            &instance_document_id,
             &instance_object) != HENKA_SUCCESS)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -4851,17 +4909,11 @@ henka_result sandbox3d_game_authoring_unpack_prefab_instance(
     }
 
     entity_count = henka_prefab_instance_get_entity_count(instance);
-    if (entity_count == 0U ||
-        entity_count > SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    unpacked_objects = (henka_scene_document_object*)henka_calloc(
-        entity_count, sizeof(*unpacked_objects));
-    if (unpacked_objects == NULL)
-    {
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
+    if(entity_count==0U)return HENKA_ERROR_INVALID_ARGUMENT;
+    entities=henka_calloc(entity_count,sizeof(*entities));document_ids=henka_calloc(entity_count,sizeof(*document_ids));
+    unpacked_objects = henka_calloc(entity_count, sizeof(*unpacked_objects));
+    if(!entities||!document_ids||!unpacked_objects)
+    {result=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
 
     result = henka_scene_document_create(&candidate);
     if (result == HENKA_SUCCESS)
@@ -5035,13 +5087,13 @@ henka_result sandbox3d_game_authoring_unpack_prefab_instance(
 
     sandbox3d_game_authoring_clear_history(authoring);
     henka_scene_document_destroy(candidate);
-    henka_free(unpacked_objects);
+    henka_free(unpacked_objects);henka_free(entities);henka_free(document_ids);
     return HENKA_SUCCESS;
 
 cleanup:
     sandbox3d_scene_document_bridge_destroy(candidate_bridge);
     henka_scene_document_destroy(candidate);
-    henka_free(unpacked_objects);
+    henka_free(unpacked_objects);henka_free(entities);henka_free(document_ids);
     return result;
 }
 henka_result sandbox3d_game_authoring_unregister_entity(
@@ -5721,8 +5773,7 @@ henka_result sandbox3d_game_authoring_update_prefab_asset_from_entity(
     henka_prefab* prefab = NULL;
     henka_prefab* candidate_prefab = NULL;
     henka_prefab* reloaded_prefab = NULL;
-    henka_prefab_instance* instances[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS];
+    henka_prefab_instance** instances=NULL;
     henka_scene_document* candidate_document = NULL;
     sandbox3d_scene_document_bridge* candidate_bridge = NULL;
     size_t instance_count = 0U;
@@ -5819,6 +5870,11 @@ henka_result sandbox3d_game_authoring_update_prefab_asset_from_entity(
         goto cleanup;
     }
 
+    if(authoring->project_prefab_count)
+    {
+        instances=henka_calloc(authoring->project_prefab_count,sizeof(*instances));
+        if(!instances){result=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup;}
+    }
     for (prefab_index = 0U;
          prefab_index < authoring->project_prefab_count;
          ++prefab_index)
@@ -5830,8 +5886,7 @@ henka_result sandbox3d_game_authoring_update_prefab_asset_from_entity(
 
         if (tracked_prefab == prefab && tracked_instance != NULL)
         {
-            if (instance_count >=
-                SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+            if(instance_count>=authoring->project_prefab_count)
             {
                 result = HENKA_ERROR_LIMIT;
                 goto cleanup;
@@ -5841,8 +5896,8 @@ henka_result sandbox3d_game_authoring_update_prefab_asset_from_entity(
     }
 
     /* Prepare every allocation-bearing document/bridge object before the
-     * manager authority or live instances are changed. The fixed-storage
-     * document writes below are then part of the same prepared publication. */
+     * manager authority or live instances are changed. The candidate's
+     * existing records are modified without growing the document. */
     result = henka_scene_document_create(&candidate_document);
     if (result == HENKA_SUCCESS)
     {
@@ -5992,6 +6047,7 @@ cleanup:
     sandbox3d_scene_document_bridge_destroy(candidate_bridge);
     henka_scene_document_destroy(candidate_document);
     henka_prefab_destroy(candidate_prefab);
+    henka_free(instances);
     return result;
 }
 
@@ -7424,10 +7480,9 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
     const char* relative_path,const sandbox3d_game_authoring_reload_hooks* hooks,
     bool load_project_settings)
 {
-    henka_mesh* candidate_owned_meshes[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS] = {0};
-    henka_mesh* published_owned_meshes[
-        SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS] = {0};
+    henka_mesh** candidate_owned_meshes=NULL;
+    henka_mesh** published_owned_meshes=NULL;
+    size_t published_capacity=0U;
     henka_scene_document* candidate = NULL;
     henka_scene* candidate_scene = NULL;
     sandbox3d_scene_document_bridge* candidate_bridge = NULL;
@@ -7517,6 +7572,16 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
         henka_settings_destroy(loaded_manifest);loaded_manifest=NULL;
         if(result!=HENKA_SUCCESS) goto load_cleanup;
     }
+    if(!henka_checked_size_add(authoring->binding_count,authoring->owned_project_mesh_count,&published_capacity))
+    {result=HENKA_ERROR_LIMIT;goto load_cleanup;}
+    if(authoring->binding_count)
+        candidate_owned_meshes=henka_calloc(authoring->binding_count,sizeof(*candidate_owned_meshes));
+    if(published_capacity)
+        published_owned_meshes=henka_calloc(published_capacity,sizeof(*published_owned_meshes));
+    if((authoring->binding_count&&!candidate_owned_meshes)||(published_capacity&&!published_owned_meshes))
+    {result=HENKA_ERROR_OUT_OF_MEMORY;goto load_cleanup;}
+    result=sandbox3d_game_authoring_reserve_inventory(authoring,published_capacity);
+    if(result!=HENKA_SUCCESS)goto load_cleanup;
     result = henka_scene_clone(authoring->scene, &candidate_scene);
     if (result != HENKA_SUCCESS)
     {
@@ -7598,8 +7663,7 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
         }
         if (result == HENKA_SUCCESS && owned_mesh != NULL)
         {
-            if (candidate_owned_mesh_count >=
-                SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+            if (candidate_owned_mesh_count >= authoring->binding_count)
             {
                 henka_mesh_destroy(owned_mesh);
                 result = HENKA_ERROR_LIMIT;
@@ -7679,7 +7743,7 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
             (hooks && hooks->retains_mesh && hooks->retains_mesh(hooks->user_data,old_mesh))) &&
             !sandbox3d_game_authoring_mesh_in_list(published_owned_meshes,published_owned_mesh_count,old_mesh))
         {
-            if (published_owned_mesh_count>=SANDBOX3D_GAME_AUTHORING_MAX_BINDINGS)
+            if (published_owned_mesh_count>=published_capacity)
             { result=HENKA_ERROR_LIMIT; goto load_cleanup; }
             published_owned_meshes[published_owned_mesh_count++]=old_mesh;
         }
@@ -7738,14 +7802,11 @@ static henka_result sandbox3d_game_authoring_load_relative_path(
             henka_mesh_destroy(old_mesh);
         }
     }
-    memset(
-        authoring->owned_project_meshes,
-        0,
-        sizeof(authoring->owned_project_meshes));
-    memcpy(
-        authoring->owned_project_meshes,
-        published_owned_meshes,
-        published_owned_mesh_count * sizeof(published_owned_meshes[0]));
+    if(authoring->inventory_capacity)memset(authoring->owned_project_meshes,0,
+        authoring->inventory_capacity*sizeof(*authoring->owned_project_meshes));
+    if(published_owned_mesh_count)memcpy(authoring->owned_project_meshes,published_owned_meshes,
+        published_owned_mesh_count*sizeof(*published_owned_meshes));
+    henka_free(candidate_owned_meshes);henka_free(published_owned_meshes);
     authoring->owned_project_mesh_count = published_owned_mesh_count;
     memcpy(
         authoring->project_root,
@@ -7775,6 +7836,7 @@ load_cleanup:
     sandbox3d_game_authoring_destroy_mesh_list(
         candidate_owned_meshes,
         candidate_owned_mesh_count);
+    henka_free(candidate_owned_meshes);henka_free(published_owned_meshes);
     return result;
 }
 
