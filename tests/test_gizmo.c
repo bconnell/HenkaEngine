@@ -390,8 +390,33 @@ static void henka_test_gizmo_uniform_step(float travel, float expected)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(output.scale.z, 4.0f * expected, 0.00001f);
 }
 
+static void henka_test_gizmo_rotation_no_step(bool snapped)
+{
+    henka_gizmo_drag_state drag = {0};
+    henka_gizmo_snap_settings snap = {0};
+    henka_transform output;
+    drag.dragging = true;
+    drag.active_mode = HENKA_GIZMO_MODE_ROTATE;
+    drag.active_axis = HENKA_GIZMO_AXIS_Z;
+    drag.drag_start_transform = henka_transform_identity();
+    drag.drag_start_mouse_local = (henka_vec2){100, 0};
+    snap.enabled = snapped;
+    snap.rotate_snap_increment = 0.25f;
+    const henka_vec2 cursor = {120, snapped ? 1.0f : 0.0f};
+    for (int i = 1; i <= 256; ++i)
+    {
+        const henka_quat original = henka_quat_from_axis_angle((henka_vec3){1, 2, 3}, (float)i * 0.01f);
+        drag.drag_start_transform.rotation = original;
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, cursor, &snap, &output) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(output.rotation.x == original.x && output.rotation.y == original.y &&
+            output.rotation.z == original.z && output.rotation.w == original.w);
+    }
+}
+
 void henka_test_gizmo(void)
 {
+    henka_test_gizmo_rotation_no_step(false);
+    henka_test_gizmo_rotation_no_step(true);
     henka_test_gizmo_uniform_step(1.0f, 1.0f);
     henka_test_gizmo_uniform_step(-1.0f, 1.0f);
     henka_test_gizmo_uniform_step(6.0f, 1.3f);

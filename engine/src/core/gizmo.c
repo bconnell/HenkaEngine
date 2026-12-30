@@ -1385,6 +1385,10 @@ henka_result henka_gizmo_apply_drag_to_transform(
                     return snap_result;
                 }
             }
+            /* Radial travel and sub-step snaps must preserve the authored
+             * quaternion exactly. Even an identity multiply normalizes it. */
+            if (delta == 0.0f)
+                break;
             transform.rotation = henka_quat_multiply(henka_quat_from_axis_angle(axis_direction, delta), transform.rotation);
             break;
         }
