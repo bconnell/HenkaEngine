@@ -147,6 +147,8 @@ if(HENKA_BUILD_CLIENT)
         src/renderer/renderer_opengl.c
         src/renderer/shader.c
         src/renderer/texture.c
+        src/renderer/video_avi.c
+        src/renderer/video_player.c
         $<$<BOOL:${HENKA_ENABLE_KTX2_TRANSCODER}>:src/renderer/ktx_boundary.c>
         src/scene/camera.c
         src/scene/camera_follow.c

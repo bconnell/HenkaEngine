@@ -7,6 +7,7 @@
 #include "editor_automation_frame_capture.h"
 #include "project_progress.h"
 #include "project_routes.h"
+#include "project_screen_runtime.h"
 #include "project_residence_clock.h"
 
 /* Direct project playback uses the editor's isolated Play clone. No editor
@@ -16,6 +17,7 @@ typedef struct sandbox3d_project_player
     sandbox3d_game_authoring* coordinator;
     henka_scene* edit;
     sandbox3d_audio_runtime* audio;
+    sandbox3d_screen_runtime screens;
     henka_result result;
     bool check;
     bool submitted;
@@ -485,9 +487,8 @@ static henka_result sandbox3d_project_player_route_allowed(
 {
     *allowed=false;
     if(route->travel.project_condition)
-        return sandbox3d_route_travel_project_condition(&route->travel,player->routes->project_state_enabled,
-            player->route_scene->project_grants,player->route_scene->project_grant_count,player->project_state,
-            route->condition_identity,route->condition_key,route->condition_value,allowed);
+        return sandbox3d_project_route_project_allowed(route,player->route_scene,
+            player->routes->project_state_enabled,player->project_state,allowed);
     henka_script_state_value actual={0};
     bool present=false;
     const henka_result result=sandbox3d_game_authoring_read_live_state(player->coordinator,
@@ -561,9 +562,8 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
      * No destination snapshot is registered before the recheck. */
     if(result==HENKA_SUCCESS)result=sandbox3d_project_player_route_allowed(player,route,&allowed);
     if(result==HENKA_SUCCESS && allowed && route->travel.project_condition)
-        result=sandbox3d_route_travel_project_condition(&route->travel,player->routes->project_state_enabled,
-            source->project_grants,source->project_grant_count,candidate.project_state,route->condition_identity,
-            route->condition_key,route->condition_value,&allowed);
+        result=sandbox3d_project_route_project_allowed(route,source,
+            player->routes->project_state_enabled,candidate.project_state,&allowed);
     if(result==HENKA_SUCCESS && !allowed)
     {
         sandbox3d_project_player_destroy_route_candidate(&candidate);
@@ -608,6 +608,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
     sandbox3d_project_dialogue_summary_release(&player->summary);
     if (player->dialogue_ui) henka_ui_set_visible(player->dialogue_ui,false);
     sandbox3d_game_authoring_destroy(player->coordinator);
+    sandbox3d_screen_retire(&player->screens);
     sandbox3d_audio_runtime_destroy(player->audio);
     henka_scene_destroy(player->edit);
     player->coordinator=candidate.coordinator;player->edit=candidate.edit;player->audio=candidate.audio;
@@ -685,6 +686,9 @@ static void sandbox3d_project_player_pump_audio(sandbox3d_project_player* player
             player->result = audio;
         }
     }
+    if(player->result==HENKA_SUCCESS)
+        player->result=sandbox3d_screen_update(&player->screens,elapsed,sandbox3d_automation_input_is_owned());
+
 }
 
 /* Combined pose publication reserves space for joint batch, light and camera
@@ -1060,6 +1064,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             player->result=sandbox3d_game_authoring_query_interaction(player->coordinator,ray,player_id,&target);
             if (player->result==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
                 (sandbox3d_project_player_has_dialogue(player,target.document_id) ||
+                 sandbox3d_project_scene_find_screen(player->route_scene,target.document_id) ||
                  sandbox3d_project_routes_find_exit(player->routes,player->route_scene,target.document_id) ||
                  (player->route_scene&&player->route_scene->billiards_declared&&
                     player->route_scene->billiards.table==target.document_id) ||
@@ -1078,7 +1083,27 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             player->route_scene->air_hockey_declared && player->route_scene->air_hockey.table==target.document_id;
         const bool open_foos=player->result==HENKA_SUCCESS&&target.result==HENKA_INTERACTION_RESULT_AVAILABLE&&
             player->route_scene&&player->route_scene->foosball_declared&&player->route_scene->foosball.table==target.document_id;
-        if(open_foos)
+        const sandbox3d_screen_binding* screen=player->result==HENKA_SUCCESS&&
+            target.result==HENKA_INTERACTION_RESULT_AVAILABLE?
+            sandbox3d_project_scene_find_screen(player->route_scene,target.document_id):NULL;
+        if(screen)
+        {
+            henka_entity display=HENKA_INVALID_ENTITY;bool on=false;
+            player->result=sandbox3d_game_authoring_get_play_entity_for_document_id(player->coordinator,screen->screen,&display);
+            if(player->result==HENKA_SUCCESS)
+            {
+                const henka_result media=sandbox3d_screen_toggle(&player->screens,engine,scene,
+                    sandbox3d_audio_runtime_get_system(player->audio),player->route_project_root,screen,display,&on);
+                if(media!=HENKA_SUCCESS)
+                    fprintf(stderr,"Screen power change unavailable (%s).\n",henka_result_to_string(media));
+                if(sandbox3d_automation_input_is_owned())
+                {
+                    printf("HENKA_AUTOMATION_DIAGNOSTIC project_screen_power document_id=%llu on=%d result=%d.\n",
+                        (unsigned long long)screen->screen,(int)on,(int)media);fflush(stdout);
+                }
+            }
+        }
+        else if(open_foos)
             player->result=sandbox3d_foosball_open(player,&camera,ray,player_id);
         else if(open_air)
             player->result=sandbox3d_air_hockey_open(player,&camera,ray,player_id);
@@ -1149,7 +1174,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
                 if (player->result!=HENKA_SUCCESS)
                 { henka_engine_request_exit(engine);return; }
             }
-            else player->result=sandbox3d_project_player_open_dialogue(player,target.document_id,player_id);
+            else if(!screen)player->result=sandbox3d_project_player_open_dialogue(player,target.document_id,player_id);
         }
     }
     if (player->result==HENKA_SUCCESS && sandbox3d_project_dialogue_captures(&player->dialogue))
@@ -1435,6 +1460,7 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         }
         sandbox3d_game_authoring_destroy(player.coordinator);
     }
+    sandbox3d_screen_retire(&player.screens);
     if (player.audio) sandbox3d_audio_runtime_destroy(player.audio);
     if (player.edit) henka_scene_destroy(player.edit);
     henka_script_state_store_destroy(player.project_state);

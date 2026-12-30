@@ -745,7 +745,22 @@ henka_result henka_renderer_create_texture_from_ktx2_memory(
         out_texture);
 }
 
+henka_result henka_renderer_update_rgba8_back_buffer(
+    struct henka_texture* texture,const unsigned char* pixels)
+{
+    if(!texture||!texture->renderer||!texture->renderer->backend_state||
+        !texture->owns_backend||!texture->backend_data||!pixels||
+        texture->gpu_format!=HENKA_TEXTURE_GPU_FORMAT_RGBA8||
+        texture->resident_mip_count!=1U)return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_opengl_renderer_update_rgba8_back_buffer(texture,pixels);
+}
+
 void henka_renderer_destroy_texture(struct henka_texture* texture)
 {
+    if(texture&&texture->stream_spare)
+    {
+        henka_opengl_renderer_destroy_texture(texture->stream_spare);
+        texture->stream_spare=NULL;
+    }
     henka_opengl_renderer_destroy_texture(texture);
 }

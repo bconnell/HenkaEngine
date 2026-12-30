@@ -254,6 +254,9 @@ henka_result sandbox3d_game_authoring_get_entity_for_document_id(
     const sandbox3d_game_authoring* authoring,
     henka_scene_document_id document_id,
     henka_entity* out_entity);
+/* Resolve only the currently published Play clone binding. */
+henka_result sandbox3d_game_authoring_get_play_entity_for_document_id(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,henka_entity* out_entity);
 /* Validate canonical nonphysical visual-only subtree. When require_play
  * is true, resolve the exact currently owned Play entity, never edit IDs. */
 henka_result sandbox3d_game_authoring_resolve_visual_rig(

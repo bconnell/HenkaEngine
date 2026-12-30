@@ -640,6 +640,60 @@ henka_result henka_texture_create_from_file_with_descriptor(
         out_texture);
 }
 
+henka_result henka_texture_create_stream_rgba8(
+    henka_engine* engine,int width,int height,const unsigned char* pixels,
+    size_t pixel_bytes,const henka_texture_descriptor* descriptor,
+    henka_texture** out_texture)
+{
+    if(out_texture) *out_texture=NULL;
+    size_t expected=0U;
+    if(!out_texture||!pixels||!descriptor||
+        henka_texture_descriptor_validate(descriptor)!=HENKA_SUCCESS||
+        descriptor->generate_mipmaps||descriptor->vertical_flip||
+        descriptor->min_filter==HENKA_TEXTURE_FILTER_LINEAR_MIPMAP_LINEAR||
+        !henka_checked_rgba8_size(width,height,&expected)||pixel_bytes!=expected)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_texture* front=NULL;
+    henka_texture* spare=NULL;
+    henka_result result=henka_texture_create_from_rgba8_with_descriptor(
+        engine,width,height,pixels,descriptor,&front);
+    if(result==HENKA_SUCCESS)
+        result=henka_texture_create_from_rgba8_with_descriptor(
+            engine,width,height,pixels,descriptor,&spare);
+    if(result==HENKA_SUCCESS &&
+        (!front||!spare||front->resident_mip_count!=1U||spare->resident_mip_count!=1U||
+         UINT64_MAX-front->resident_gpu_bytes<spare->resident_gpu_bytes))
+        result=HENKA_ERROR_RENDERER;
+    if(result!=HENKA_SUCCESS)
+    {
+        henka_texture_destroy(front);henka_texture_destroy(spare);
+        return result;
+    }
+    front->stream_spare=spare;
+    front->resident_gpu_bytes+=spare->resident_gpu_bytes;
+    *out_texture=front;return HENKA_SUCCESS;
+}
+
+henka_result henka_texture_stream_rgba8_update(
+    henka_texture* texture,const unsigned char* pixels,size_t pixel_bytes)
+{
+    if(!texture||!texture->stream_spare||!texture->owns_backend||
+        texture->asset_manager_owned||!pixels||pixel_bytes!=texture->source_byte_size)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if(texture->content_revision==UINT64_MAX)return HENKA_ERROR_LIMIT;
+    henka_texture* spare=texture->stream_spare;
+    /* Neither published metadata nor the currently visible allocation is
+       modified until the backend has restored its state and succeeded. */
+    const henka_result result=henka_renderer_update_rgba8_back_buffer(spare,pixels);
+    if(result!=HENKA_SUCCESS)return result;
+    void* old=texture->backend_data;
+    texture->backend_data=spare->backend_data;
+    spare->backend_data=old;
+    texture->alpha_mode=henka_texture_classify_alpha(pixels,pixel_bytes/4U);
+    ++texture->content_revision;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_texture_get_info(
     const henka_texture* texture,
     henka_texture_info* out_info)
@@ -683,6 +737,7 @@ henka_result henka_texture_create_borrowed_alias(
 
     if (source == NULL ||
         source->renderer == NULL ||
+        source->stream_spare != NULL ||
         source->backend_data == NULL ||
         source->width <= 0 ||
         source->height <= 0 ||
@@ -727,7 +782,7 @@ henka_result henka_texture_adopt_owned_payload(
 {
     if (target == NULL ||
         replacement == NULL ||
-        target == replacement ||
+        target == replacement || target->stream_spare || replacement->stream_spare ||
         target->renderer == NULL ||
         target->renderer != replacement->renderer ||
         target->owns_backend ||
@@ -776,7 +831,7 @@ henka_result henka_texture_replace_owned_payload(
     henka_texture* old_payload;
 
     if (target == NULL || replacement == NULL || target == replacement ||
-        target->renderer == NULL || target->renderer != replacement->renderer ||
+        target->stream_spare || replacement->stream_spare || target->renderer == NULL || target->renderer != replacement->renderer ||
         !target->owns_backend || target->backend_data == NULL ||
         !replacement->owns_backend || replacement->backend_data == NULL ||
         replacement->width <= 0 || replacement->height <= 0)
