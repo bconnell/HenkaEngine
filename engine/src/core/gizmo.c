@@ -1433,11 +1433,28 @@ henka_result henka_gizmo_apply_drag_to_transform(
              * radius is deliberately bounded for stable sensitivity; measure
              * displacement from the actual press, rather than treating
              * that artificial radius as the original pointer position. */
-            scale_factor = affected_scale == NULL
-                ? 1.0f + henka_gizmo_vec2_dot(
+            if (affected_scale == NULL)
+            {
+                float change = henka_gizmo_vec2_dot(
                     henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_start_mouse_local),
-                    drag->drag_axis_screen_direction) / drag->drag_start_projection
-                : current_projection / drag->drag_start_projection;
+                    drag->drag_axis_screen_direction) / drag->drag_start_projection;
+                if (!isfinite(change))
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+                /* Anchor uniform steps at the original size. Snapping the
+                 * multiplier itself can shrink an outward drag when the
+                 * increment does not divide one evenly. */
+                if (change != 0.0f && snap_settings != NULL && snap_settings->enabled)
+                {
+                    snap_result = henka_gizmo_snap_value(change, snap_settings->scale_snap_increment, &change);
+                    if (snap_result != HENKA_SUCCESS)
+                        return snap_result;
+                }
+                scale_factor = 1.0f + change;
+            }
+            else
+            {
+                scale_factor = current_projection / drag->drag_start_projection;
+            }
             if (!isfinite(scale_factor))
             {
                 return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1452,53 +1469,23 @@ henka_result henka_gizmo_apply_drag_to_transform(
 
             if (affected_scale == NULL)
             {
-                transform.scale.x = drag->drag_start_transform.scale.x * scale_factor;
-                transform.scale.y = drag->drag_start_transform.scale.y * scale_factor;
-                transform.scale.z = drag->drag_start_transform.scale.z * scale_factor;
-            }
-            else
-            {
-                *affected_scale = original_axis_scale * scale_factor;
+                transform.scale = henka_vec3_scale(drag->drag_start_transform.scale, scale_factor);
+                break;
             }
 
+            *affected_scale = original_axis_scale * scale_factor;
             minimum_scale = (snap_settings != NULL && isfinite(snap_settings->minimum_scale) &&
                 snap_settings->minimum_scale > 0.0f) ? snap_settings->minimum_scale : 0.01f;
             if (snap_settings != NULL && snap_settings->enabled)
             {
-                if (affected_scale != NULL)
-                {
-                    const float scale_sign = signbit(original_axis_scale) ? -1.0f : 1.0f;
-                    snap_result = henka_gizmo_snap_scale(
-                        fabsf(*affected_scale),
-                        snap_settings->scale_snap_increment,
-                        minimum_scale,
-                        &snapped_value);
-                    if (snap_result != HENKA_SUCCESS)
-                    {
-                        return snap_result;
-                    }
-                    *affected_scale = scale_sign * snapped_value;
-                }
-                else
-                {
-                    /* Snap one common multiplier, not the X extent into
-                     * all three extents. Nonuniform and mirrored objects
-                     * retain their original proportions and handedness. */
-                    snap_result = henka_gizmo_snap_scale(
-                        scale_factor,
-                        snap_settings->scale_snap_increment,
-                        0.05f,
-                        &snapped_value);
-                    if (snap_result != HENKA_SUCCESS)
-                    {
-                        return snap_result;
-                    }
-
-                    transform.scale = henka_vec3_scale(
-                        drag->drag_start_transform.scale, snapped_value);
-                }
+                const float scale_sign = signbit(original_axis_scale) ? -1.0f : 1.0f;
+                snap_result = henka_gizmo_snap_scale(
+                    fabsf(*affected_scale), snap_settings->scale_snap_increment, minimum_scale, &snapped_value);
+                if (snap_result != HENKA_SUCCESS)
+                    return snap_result;
+                *affected_scale = scale_sign * snapped_value;
             }
-            else if (affected_scale != NULL && fabsf(*affected_scale) < minimum_scale)
+            else if (fabsf(*affected_scale) < minimum_scale)
             {
                 *affected_scale = signbit(original_axis_scale) ? -minimum_scale : minimum_scale;
             }
