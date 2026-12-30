@@ -574,6 +574,43 @@ static henka_result scene_air_hockey_field(sandbox3d_runtime_scene* scene,const 
     *slot=id;scene->air_hockey_declared=true;return HENKA_SUCCESS;
 }
 
+static henka_result scene_foosball_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
+{
+    henka_scene_document_id* slot=NULL;
+    uint64_t id=0,index=0;const char* suffix=NULL;
+    henka_result r=numeric_id(value,UINT64_MAX,&id);
+    if(r!=HENKA_SUCCESS)return r;
+    if(!strcmp(field,"table"))slot=&scene->foosball.table;
+    else if(!strcmp(field,"ball"))slot=&scene->foosball.ball;
+    else
+    {
+        r=namespace_key(field,"rail",&suffix);
+        if(r!=HENKA_SUCCESS)return r;
+        if(suffix)
+        {
+            r=numeric_id(suffix,6U,&index);if(r!=HENKA_SUCCESS)return r;
+            slot=&scene->foosball.boxes[index-1U];
+        }
+        else
+        {
+            r=namespace_key(field,"goal",&suffix);if(r!=HENKA_SUCCESS)return r;
+            if(suffix)
+            {
+                r=numeric_id(suffix,2U,&index);if(r!=HENKA_SUCCESS)return r;
+                slot=&scene->foosball.boxes[5U+index];
+            }
+            else
+            {
+                r=namespace_key(field,"actor",&suffix);if(r!=HENKA_SUCCESS||!suffix)return HENKA_ERROR_INVALID_ARGUMENT;
+                r=numeric_id(suffix,SANDBOX3D_FOOS_ACTORS,&index);if(r!=HENKA_SUCCESS)return r;
+                slot=&scene->foosball.actors[index-1U];
+            }
+        }
+    }
+    if(!slot||*slot)return HENKA_ERROR_INVALID_ARGUMENT;
+    *slot=id;scene->foosball_declared=true;return HENKA_SUCCESS;
+}
+
 static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
 {
     if (!strcmp(field,"path")) return copy_path(scene->path,value);
@@ -585,6 +622,10 @@ static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field
     const henka_result hockey_result=namespace_key(field,"air_hockey",&hockey_key);
     if(hockey_result!=HENKA_SUCCESS)return hockey_result;
     if(hockey_key)return scene_air_hockey_field(scene,hockey_key,value);
+    const char* foos_key=NULL;
+    const henka_result foos_result=namespace_key(field,"foosball",&foos_key);
+    if(foos_result!=HENKA_SUCCESS)return foos_result;
+    if(foos_key)return scene_foosball_field(scene,foos_key,value);
     const char* grant_key=NULL;
     const henka_result result=namespace_key(field,"project_state",&grant_key);
     if (result!=HENKA_SUCCESS) return result;
@@ -695,9 +736,17 @@ static bool air_hockey_owns_object(const sandbox3d_runtime_scene* scene,henka_sc
     return false;
 }
 
+static bool foosball_owns_object(const sandbox3d_runtime_scene* scene,henka_scene_document_id id)
+{
+    if(!scene->foosball_declared||!id)return false;
+    for(size_t i=0;i<SANDBOX3D_FOOS_BINDING_IDS;++i)
+        if(sandbox3d_foosball_binding_id(&scene->foosball,i)==id)return true;
+    return false;
+}
+
 static henka_result validate_project_grant_document(const sandbox3d_runtime_scene* scene,const char* root)
 {
-    if (!scene->project_grant_count&&!scene->door_state_count&&!scene->billiards_declared&&!scene->air_hockey_declared) return HENKA_SUCCESS;
+    if (!scene->project_grant_count&&!scene->door_state_count&&!scene->billiards_declared&&!scene->air_hockey_declared&&!scene->foosball_declared) return HENKA_SUCCESS;
     henka_scene_document* document=NULL;
     henka_result result=henka_scene_document_create(&document);
     if (result==HENKA_SUCCESS) result=henka_scene_document_load_file(document,root,scene->path);
@@ -730,6 +779,25 @@ static henka_result validate_project_grant_document(const sandbox3d_runtime_scen
             const henka_scene_document_id id=i?scene->air_hockey.bodies[i-1U]:scene->air_hockey.table;
             char key[32];(void)snprintf(key,sizeof key,"dialogue.%llu",(unsigned long long)id);
             if(id==scene->player_id||henka_settings_has_key(scene->scope,key))
+                result=HENKA_ERROR_INVALID_ARGUMENT;
+            if(scene->billiards_declared)
+            {
+                if(scene->billiards.table==id||scene->billiards.surface==id)result=HENKA_ERROR_INVALID_ARGUMENT;
+                for(size_t j=0;j<SANDBOX3D_BILLIARDS_BALLS;++j)
+                    if(scene->billiards.balls[j]==id)result=HENKA_ERROR_INVALID_ARGUMENT;
+                for(size_t j=0;j<SANDBOX3D_BILLIARDS_POCKETS;++j)
+                    if(scene->billiards.pockets[j]==id)result=HENKA_ERROR_INVALID_ARGUMENT;
+            }
+        }
+    }
+    if(result==HENKA_SUCCESS&&scene->foosball_declared)
+    {
+        result=sandbox3d_foosball_validate_binding(document,&scene->foosball);
+        for(size_t i=0;result==HENKA_SUCCESS&&i<SANDBOX3D_FOOS_BINDING_IDS;++i)
+        {
+            const henka_scene_document_id id=sandbox3d_foosball_binding_id(&scene->foosball,i);
+            char key[32];(void)snprintf(key,sizeof key,"dialogue.%llu",(unsigned long long)id);
+            if(id==scene->player_id||henka_settings_has_key(scene->scope,key)||air_hockey_owns_object(scene,id))
                 result=HENKA_ERROR_INVALID_ARGUMENT;
             if(scene->billiards_declared)
             {
@@ -1309,7 +1377,7 @@ static henka_result validate_routes(sandbox3d_project_routes* routes)
             return HENKA_ERROR_INVALID_ARGUMENT;
         const sandbox3d_runtime_scene* source=&routes->scenes[route->source];
         if((source->billiards_declared&&source->billiards.table==route->exit_id)||
-            air_hockey_owns_object(source,route->exit_id))return HENKA_ERROR_INVALID_ARGUMENT;
+            (air_hockey_owns_object(source,route->exit_id)||foosball_owns_object(source,route->exit_id)))return HENKA_ERROR_INVALID_ARGUMENT;
         henka_result result=sandbox3d_route_travel_validate_condition(&route->travel,routes->project_state_enabled,
             source->project_grants,source->project_grant_count,route->condition_identity,route->condition_key,
             route->condition_value.type);

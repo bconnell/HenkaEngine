@@ -176,12 +176,16 @@ static henka_result sandbox3d_air_hockey_save(sandbox3d_play_session* s)
     henka_script_state_store_destroy(stage);return r;
 }
 
-/* Keep the two opted-in native games in the same state transaction. */
+/* Keep all opted-in native games in the same state transaction. */
 static henka_result sandbox3d_save_native_recreation(sandbox3d_play_session* s)
 {
     if(!s->script_state_store)return HENKA_SUCCESS;
-    if(!s->air_hockey.rules.world||!s->air_hockey.dirty)return sandbox3d_billiards_save(s);
-    if(!s->billiards_binding.table)return sandbox3d_air_hockey_save(s);
+    const bool foos=s->foosball.rules.world&&s->foosball.dirty;
+    if(!foos)
+    {
+        if(!s->air_hockey.rules.world||!s->air_hockey.dirty)return sandbox3d_billiards_save(s);
+        if(!s->billiards_binding.table)return sandbox3d_air_hockey_save(s);
+    }
     henka_script_state_store* live=s->script_state_store,*candidate=NULL;
     henka_result result=henka_script_state_store_clone(live,&candidate);
     if(result==HENKA_SUCCESS)
@@ -189,6 +193,7 @@ static henka_result sandbox3d_save_native_recreation(sandbox3d_play_session* s)
         s->script_state_store=candidate;
         result=sandbox3d_billiards_save(s);
         if(result==HENKA_SUCCESS)result=sandbox3d_air_hockey_save(s);
+        if(result==HENKA_SUCCESS)result=sandbox3d_foosball_save(s);
         s->script_state_store=live;
         if(result==HENKA_SUCCESS)result=henka_script_state_store_commit_candidate(live,candidate);
     }
@@ -264,7 +269,7 @@ henka_result sandbox3d_play_session_air_hockey_get_view(const sandbox3d_play_ses
 
 henka_result sandbox3d_play_session_air_hockey_open(sandbox3d_play_session* s,henka_ray ray,henka_scene_document_id actor)
 {
-    if(!s||!s->air_hockey.rules.world||s->air_hockey.active||s->billiards.active||
+    if(!s||!s->air_hockey.rules.world||s->air_hockey.active||s->billiards.active||s->foosball.active||
         s->state!=SANDBOX3D_PLAY_SESSION_RUNNING||!actor||
         (s->player_controller_id&&actor!=s->player_controller_id))return HENKA_ERROR_INVALID_STATE;
     sandbox3d_play_interaction_target target={0};

@@ -10,6 +10,13 @@ else()
     add_compile_options("-include${CMAKE_CURRENT_SOURCE_DIR}/test_assertions.h")
 endif()
 
+add_executable(henka_sandbox3d_foosball_rules_tests
+    ../examples/sandbox3d/foosball_rules.c
+    test_sandbox3d_foosball_rules.c)
+target_link_libraries(henka_sandbox3d_foosball_rules_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_foosball_rules_tests)
+add_test(NAME henka_sandbox3d_foosball_rules_tests COMMAND henka_sandbox3d_foosball_rules_tests)
+
 add_executable(henka_sandbox3d_air_hockey_rules_tests
     ../examples/sandbox3d/air_hockey_rules.c
     test_sandbox3d_air_hockey_rules.c)
@@ -573,6 +580,7 @@ add_executable(henka_sandbox3d_play_session_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     test_sandbox3d_play_session.c
 )
 
@@ -592,6 +600,7 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_scene_catalog.c
@@ -643,6 +652,7 @@ add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -666,6 +676,7 @@ add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/script_editor_model.c
     ../examples/sandbox3d/project_path.c
@@ -707,6 +718,7 @@ add_executable(henka_sandbox3d_game_authoring_camera_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -729,6 +741,7 @@ add_executable(henka_sandbox3d_game_authoring_hierarchy_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -751,6 +764,7 @@ add_executable(henka_sandbox3d_project_manifest_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -774,6 +788,7 @@ if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
         ../examples/sandbox3d/scene_document_bridge.c
         ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
         ../examples/sandbox3d/game_authoring.c
         ../examples/sandbox3d/project_path.c
         ../examples/sandbox3d/project_save_transaction.c
@@ -837,6 +852,7 @@ add_executable(henka_sandbox3d_game_authoring_identity_tests
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c

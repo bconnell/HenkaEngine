@@ -92,6 +92,7 @@ struct sandbox3d_game_authoring
     size_t door_state_count;
     sandbox3d_billiards_binding billiards_binding;
     sandbox3d_air_hockey_binding air_hockey_binding;
+    sandbox3d_foosball_binding foosball_binding;
     /* Edit-owned state is never borrowed by a live Play host.  The last
      * stopped Play store is retained only for an explicit save operation. */
     henka_script_state_store* play_script_state_store;
@@ -8295,6 +8296,26 @@ henka_result sandbox3d_game_authoring_air_hockey_reset(sandbox3d_game_authoring*
 henka_result sandbox3d_game_authoring_air_hockey_get_view(const sandbox3d_game_authoring* a,sandbox3d_air_hockey_view* out)
 {return sandbox3d_play_session_air_hockey_get_view(a?a->play_session:NULL,out);}
 
+henka_result sandbox3d_game_authoring_configure_foosball(sandbox3d_game_authoring* a,const sandbox3d_foosball_binding* b)
+{
+    if(!a||!a->runtime_scope||a->foosball_binding.table||a->play_script_state_store||
+        sandbox3d_game_authoring_is_play_locked(a))return HENKA_ERROR_INVALID_STATE;
+    const henka_result r=sandbox3d_foosball_validate_binding(a->document,b);
+    if(r==HENKA_SUCCESS)a->foosball_binding=*b;
+    return r;
+}
+henka_result sandbox3d_game_authoring_foosball_open(sandbox3d_game_authoring* a,henka_ray ray,henka_scene_document_id actor)
+{return a?sandbox3d_play_session_foosball_open(a->play_session,ray,actor):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_foosball_close(sandbox3d_game_authoring* a)
+{return a?sandbox3d_play_session_foosball_close(a->play_session):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_foosball_input(sandbox3d_game_authoring* a,unsigned row,henka_vec2 d)
+{return a?sandbox3d_play_session_foosball_input(a->play_session,row,d):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_foosball_serve(sandbox3d_game_authoring* a)
+{return a?sandbox3d_play_session_foosball_serve(a->play_session):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_foosball_reset(sandbox3d_game_authoring* a)
+{return a?sandbox3d_play_session_foosball_reset(a->play_session):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_foosball_get_view(const sandbox3d_game_authoring* a,sandbox3d_foosball_view* out)
+{return sandbox3d_play_session_foosball_get_view(a?a->play_session:NULL,out);}
 henka_result sandbox3d_game_authoring_start_play(
     sandbox3d_game_authoring* authoring)
 {
@@ -8362,6 +8383,8 @@ henka_result sandbox3d_game_authoring_start_play(
         result=sandbox3d_play_session_set_billiards(play_session,&authoring->billiards_binding);
     if(result==HENKA_SUCCESS&&authoring->air_hockey_binding.table)
         result=sandbox3d_play_session_set_air_hockey(play_session,&authoring->air_hockey_binding);
+    if(result==HENKA_SUCCESS&&authoring->foosball_binding.table)
+        result=sandbox3d_play_session_set_foosball(play_session,&authoring->foosball_binding);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_set_audio_system(

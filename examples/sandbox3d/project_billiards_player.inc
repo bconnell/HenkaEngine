@@ -4,7 +4,7 @@
 static bool sandbox3d_table_input_held(henka_engine* engine)
 {
     const henka_key keys[]={HENKA_KEY_F,HENKA_KEY_ENTER,HENKA_KEY_R,HENKA_KEY_G,HENKA_KEY_LEFT,
-        HENKA_KEY_RIGHT,HENKA_KEY_UP,HENKA_KEY_DOWN};
+        HENKA_KEY_RIGHT,HENKA_KEY_UP,HENKA_KEY_DOWN,HENKA_KEY_TAB};
     for(size_t i=0U;i<sizeof keys/sizeof keys[0];++i)
         if(henka_input_is_key_down(engine,keys[i]))return true;
     return false;

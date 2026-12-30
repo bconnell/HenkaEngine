@@ -48,6 +48,14 @@ typedef struct sandbox3d_play_air_hockey
     bool active,dirty;
 } sandbox3d_play_air_hockey;
 
+typedef struct sandbox3d_play_foosball
+{
+    sandbox3d_foos_rules rules;
+    henka_vec2 input;
+    unsigned row;
+    bool active,dirty;
+} sandbox3d_play_foosball;
+
 struct sandbox3d_play_session
 {
     sandbox3d_scene_document_bridge* bridge;
@@ -57,6 +65,8 @@ struct sandbox3d_play_session
     sandbox3d_play_billiards billiards;
     sandbox3d_air_hockey_binding air_hockey_binding;
     sandbox3d_play_air_hockey air_hockey;
+    sandbox3d_foosball_binding foosball_binding;
+    sandbox3d_play_foosball foosball;
     bool physics_mode_applied,previous_ccd,previous_angular;
     size_t collider_override_count,joint_count;
     sandbox3d_play_collider_override collider_overrides[SANDBOX3D_PLAY_MAX_COLLIDER_OVERRIDES];
@@ -109,7 +119,9 @@ static size_t sandbox3d_play_session_find_snapshot(
 }
 
 #include "billiards_runtime.inc"
+static henka_result sandbox3d_foosball_save(sandbox3d_play_session* s);
 #include "air_hockey_runtime.inc"
+#include "foosball_runtime.inc"
 
 static const sandbox3d_door_state_binding* sandbox3d_play_door_state(
     const sandbox3d_play_session* session,henka_scene_document_id id)
@@ -916,6 +928,7 @@ static henka_result sandbox3d_play_session_abort_start(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     sandbox3d_air_hockey_retire(session);
+    sandbox3d_foosball_retire(session);
     sandbox3d_play_session_destroy_audio_emitters(session);
     if (session->behavior_runtime != NULL)
     {
@@ -1056,6 +1069,7 @@ void sandbox3d_play_session_destroy(sandbox3d_play_session* session)
         (void)sandbox3d_play_session_stop(session);
     }
     sandbox3d_air_hockey_retire(session);
+    sandbox3d_foosball_retire(session);
     henka_free(session->snapshots);
     henka_free(session->audio_emitters);
     henka_free(session->character_controllers);
@@ -1300,6 +1314,18 @@ static henka_result sandbox3d_play_session_resolve_interaction(
                         id=session->air_hockey_binding.table;
                         break;
                     }
+                }
+                if(sandbox3d_foosball_part(&session->foosball_binding,id))
+                {
+                    const size_t owner=sandbox3d_play_session_find_snapshot(session,session->foosball_binding.table);
+                    if(owner==SIZE_MAX||!henka_scene_is_entity_visible(scene,session->snapshots[owner].entity)||
+                        !henka_scene_is_entity_renderer_enabled(scene,session->snapshots[owner].entity))
+                    {out_target->result=HENKA_INTERACTION_RESULT_UNAVAILABLE;return HENKA_SUCCESS;}
+                    hit=session->snapshots[owner].entity;
+                    out_target->result=henka_scene_can_interact(scene,hit,observer);
+                    if(out_target->result!=HENKA_INTERACTION_RESULT_AVAILABLE)
+                    {if(availability_only)out_target->result=HENKA_INTERACTION_RESULT_UNAVAILABLE;return HENKA_SUCCESS;}
+                    id=session->foosball_binding.table;
                 }
                 out_target->document_id = id;
                 out_target->runtime_entity = hit;
@@ -1892,6 +1918,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
     result=sandbox3d_billiards_prepare(session);
     if(result!=HENKA_SUCCESS)return sandbox3d_play_session_abort_start_with_error(session,result);
     result=sandbox3d_air_hockey_prepare(session);
+    if(result==HENKA_SUCCESS)result=sandbox3d_foosball_prepare(session);
     if(result!=HENKA_SUCCESS)return sandbox3d_play_session_abort_start_with_error(session,result);
     result=sandbox3d_play_materialize_joints(session);
     if (result!=HENKA_SUCCESS) return sandbox3d_play_session_abort_start_with_error(session,result);
@@ -2183,6 +2210,7 @@ static henka_result sandbox3d_play_session_run_fixed_tick(
     }
     if (result==HENKA_SUCCESS)result=sandbox3d_billiards_observe(session);
     if (result==HENKA_SUCCESS)result=sandbox3d_air_hockey_observe(session);
+    if (result==HENKA_SUCCESS)result=sandbox3d_foosball_observe(session);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_sync_character_controllers(session);
@@ -2361,6 +2389,7 @@ henka_result sandbox3d_play_session_stop(sandbox3d_play_session* session)
         (session->state==SANDBOX3D_PLAY_SESSION_RUNNING||session->state==SANDBOX3D_PLAY_SESSION_PAUSED)
         ?sandbox3d_save_native_recreation(session):HENKA_SUCCESS;
     sandbox3d_air_hockey_retire(session);
+    sandbox3d_foosball_retire(session);
     sandbox3d_play_session_destroy_audio_emitters(session);
     restore_result = sandbox3d_play_session_restore_scene(session);
     body_result = sandbox3d_play_session_destroy_bodies(session);
