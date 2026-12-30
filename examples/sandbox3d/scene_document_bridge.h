@@ -21,6 +21,10 @@ henka_result sandbox3d_scene_document_bridge_create(
 henka_result sandbox3d_scene_document_bridge_set_asset_manager(
     sandbox3d_scene_document_bridge* bridge,
     henka_asset_manager* assets);
+/* Also retains the trusted stable project root by value. */
+henka_result sandbox3d_scene_document_bridge_set_project_assets(
+    sandbox3d_scene_document_bridge* bridge, henka_asset_manager* assets,
+    const char* project_root);
 void sandbox3d_scene_document_bridge_destroy(
     sandbox3d_scene_document_bridge* bridge);
 size_t sandbox3d_scene_document_bridge_get_binding_count(
@@ -61,6 +65,9 @@ henka_result sandbox3d_scene_document_bridge_overlay_material(
 bool sandbox3d_scene_document_bridge_material_scalars_equal(
     const henka_material* left,const henka_material* right);
 /* Candidate-first resolution; preserve input material on failure. */
+henka_result sandbox3d_scene_document_bridge_apply_project_texture_overrides(
+    henka_asset_manager* assets, const char* root,
+    const henka_scene_document_renderer* renderer, henka_material* in_out_material);
 henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
     henka_asset_manager* assets, const henka_scene_document_renderer* renderer,
     henka_material* in_out_material);

@@ -47,6 +47,8 @@ typedef struct henka_asset_metadata
     const char* error_summary;
     bool has_texture_descriptor;
     henka_texture_descriptor texture_descriptor;
+    /* Borrowed trusted root for a scoped file texture; NULL for legacy engine assets. */
+    const char* source_root;
 } henka_asset_metadata;
 
 typedef enum henka_texture_residency_progression_mode
@@ -218,6 +220,32 @@ henka_result henka_assets_load_texture_with_descriptor(
     const char* path,
     const henka_texture_descriptor* descriptor,
     henka_texture** out_texture);
+/* Scoped identities include the caller-trusted stable root, relative source
+ * and descriptor. Paths undergo confined regular-file preflight at each I/O;
+ * callers must own the root and exclude concurrent path substitution.
+ * Project resolution prefers present scoped files, retaining the legacy
+ * engine-base namespace only for absent dependencies with no known
+ * project source. A known source retains its root across descriptor changes.
+ * Verified aliases of the same trusted directory share the texture owner;
+ * distinct directories remain independent, even for identical filenames. */
+henka_result henka_assets_load_texture_in_root(
+    henka_asset_manager* manager,const char* root,const char* path,
+    const henka_texture_descriptor* descriptor,henka_texture** out_texture);
+henka_result henka_assets_load_project_texture(
+    henka_asset_manager* manager,const char* root,const char* path,
+    const henka_texture_descriptor* descriptor,henka_texture** out_texture);
+/* Rejects a file-backed texture whose pointer cannot be reconstructed in
+ * the supplied project namespace without silently switching its source. */
+henka_result henka_assets_validate_project_texture_source(
+    henka_asset_manager* manager,const char* root,const henka_texture* texture);
+henka_result henka_assets_validate_project_material_texture_sources(
+    henka_asset_manager* manager,const char* root,const henka_material* material);
+henka_result henka_assets_reload_texture_in_root(
+    henka_asset_manager* manager,const char* root,const char* path,
+    const henka_texture_descriptor* descriptor,henka_texture** out_texture);
+henka_result henka_assets_retry_failed_texture_in_root(
+    henka_asset_manager* manager,const char* root,const char* path,
+    const henka_texture_descriptor* descriptor,henka_texture** out_texture);
 /* Reloads an existing manager-owned file-backed texture in place. The
  * descriptor-aware form selects the exact cache entry when one source path
  * has multiple semantic descriptors; the convenience form selects the
@@ -440,6 +468,9 @@ henka_result henka_assets_adopt_runtime_material(
  * dependencies. The decode template supplies shader/name as for file load. */
 henka_result henka_assets_encode_native_material_settings(
     henka_asset_manager* manager,const henka_material* material,henka_settings** out_settings);
+henka_result henka_assets_decode_native_material_settings_in_root(
+    henka_asset_manager* manager,const char* root,const henka_settings* settings,
+    const henka_material* material_template,henka_material* out_material);
 henka_result henka_assets_decode_native_material_settings(
     henka_asset_manager* manager,const henka_settings* settings,
     const henka_material* material_template,henka_material* out_material);
@@ -645,6 +676,10 @@ henka_result henka_assets_retry_failed_obj_mesh(henka_asset_manager* manager, co
 henka_result henka_assets_retry_failed_gltf_mesh(henka_asset_manager* manager, const char* path, henka_mesh** out_mesh);
 const char* henka_assets_get_type_label(henka_asset_type type);
 size_t henka_assets_get_metadata_count(const henka_asset_manager* manager);
+/* Resolves the exact manager-owned texture represented by a metadata row.
+ * Use the current row index; metadata indices may shift when assets are added. */
+henka_result henka_assets_get_texture_at_metadata_index(
+    const henka_asset_manager* manager,size_t index,henka_texture** out_texture);
 henka_result henka_assets_get_metadata_at_index(const henka_asset_manager* manager, size_t index, henka_asset_metadata* out_metadata);
 henka_result henka_assets_get_shader_metadata(const henka_asset_manager* manager, const henka_shader* shader, henka_asset_metadata* out_metadata);
 /*

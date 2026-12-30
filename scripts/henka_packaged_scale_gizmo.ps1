@@ -317,6 +317,35 @@ function Invoke-PackagedScaleToolbarClick {
     return Get-HenkaModelingToolbarFields -Path $StdoutPath
 }
 
+# Match the authoritative field tokens, not their position at the end of a
+# line. Keep options_only's current binary contract and allow additional
+# diagnostic fields without accepting duplicated/conflicting state fields.
+function Get-PackagedScaleToolbarSelectionPattern {
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('Vertex','Face')][string]$Mode,
+        [Parameter(Mandatory = $true)][uint32]$Selected,
+        [ValidateSet('Select','Move','Rotate','Scale')][string]$Transform
+    )
+    $token = '[A-Za-z][A-Za-z0-9_]*=[^ \t\r\n]+'
+    $preceding = '(?:' + $token + '[ \t]+)*'
+    $pattern = '^HENKA_AUTOMATION_DIAGNOSTIC modeling_toolbar '
+    $expected = [ordered]@{
+        authoring = '1'
+        mode = [Regex]::Escape($Mode)
+        selected = $Selected.ToString([Globalization.CultureInfo]::InvariantCulture)
+        options_only = '[01]'
+    }
+    if (-not [string]::IsNullOrEmpty($Transform)) {
+        $expected['transform'] = [Regex]::Escape($Transform)
+    }
+    foreach ($name in $expected.Keys) {
+        # Every required field must appear once with the entire expected value.
+        $pattern += '(?=' + $preceding + $name + '=' + $expected[$name] + '(?:[ \t]|$))'
+        $pattern += '(?!' + $preceding + $name + '=[^ \t\r\n]+[ \t]+' + $preceding + $name + '=)'
+    }
+    return $pattern + $token + '(?:[ \t]+' + $token + ')*$'
+}
+
 function Invoke-PackagedScaleGizmoWorkflow {
     param(
         [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
@@ -332,7 +361,6 @@ function Invoke-PackagedScaleGizmoWorkflow {
 
     $entity = [Regex]::Escape([string]$EntityId)
     $number = '[-+0-9.eE]+'
-    $toolbarPattern = '^HENKA_AUTOMATION_DIAGNOSTIC modeling_toolbar '
     $toolbar = Get-HenkaModelingToolbarFields -Path $StdoutPath
     if ($null -eq $toolbar) {
         throw 'The product did not report current modeling-toolbar geometry before scale-gizmo validation.'
@@ -407,7 +435,7 @@ function Invoke-PackagedScaleGizmoWorkflow {
         }
         if (-not (Wait-FileContainsAfterOffset `
                 -Path $StdoutPath `
-                -Pattern ($toolbarPattern + '.*authoring=1.*mode=Face.*selected=1$') `
+                -Pattern (Get-PackagedScaleToolbarSelectionPattern -Mode Face -Selected 1) `
                 -StartingOffset $pickOffset `
                 -TimeoutMilliseconds 5000)) {
             throw 'The product toolbar did not reflect the newly selected Cube face as authoritative component state.'
@@ -539,8 +567,13 @@ function Invoke-PackagedScaleGizmoWorkflow {
                 -FramebufferX ($selection.X+$selection.Width/6.0) -FramebufferY ($selection.Y+$selection.Height*0.5) `
                 -Description 'visible Vertex selection mode to clear active face'
             if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath `
-                -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC modeling_toolbar .*mode=Vertex transform=Scale .*selected=0$' `
+                -Pattern (Get-PackagedScaleToolbarSelectionPattern -Mode Vertex -Transform Scale -Selected 0) `
                 -StartingOffset $modeOffset -TimeoutMilliseconds 5000)) { throw 'Object Scale proof requires explicitly cleared component selection.' }
+            $toolbar = Get-HenkaModelingToolbarFields -Path $StdoutPath
+            if ($null -eq $toolbar -or $toolbar.authoring -ne '1' -or $toolbar.mode -ne 'Vertex' -or
+                $toolbar.transform -ne 'Scale' -or [int]$toolbar.selected -ne 0) {
+                throw 'The current authoritative toolbar did not confirm empty Vertex selection with Scale armed.'
+            }
             $scalePattern='^HENKA_AUTOMATION_DIAGNOSTIC scale_gizmo entity=' + $entity + ' mode=Scale space=Local '
             if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $scalePattern `
                 -StartingOffset $modeOffset -TimeoutMilliseconds 5000)) { throw 'Missing separate whole-object Local Scale gizmo.' }

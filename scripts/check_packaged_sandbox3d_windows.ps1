@@ -3,6 +3,10 @@ param(
 
     [switch]$ContractOnly,
 
+    [switch]$RuntimeSmokeOnly,
+
+    [switch]$RuntimeStressOnly,
+
     [switch]$TerrainStartupOnly,
 
     [switch]$ProductStartupPrimitiveOnly,
@@ -14,11 +18,20 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+if (($RuntimeSmokeOnly -or $RuntimeStressOnly) -and (-not $NonInteractive -or $ContractOnly)) {
+    throw "Runtime smoke/stress profiles require NonInteractive without ContractOnly."
+}
+if ($RuntimeSmokeOnly -and $RuntimeStressOnly) {
+    throw "Choose one packaged runtime smoke/stress profile."
+}
 if ($ContractOnly -and -not $NonInteractive) {
     throw "ContractOnly requires NonInteractive."
 }
-if ($ScaleGizmoOnly -and $NonInteractive) {
-    throw "ScaleGizmoOnly requires the packaged UI interaction path and cannot run NonInteractive."
+if ($NonInteractive -and ($TerrainStartupOnly -or $ProductStartupPrimitiveOnly -or $ScaleGizmoOnly)) {
+    throw "Packaged UI interaction profiles cannot run NonInteractive."
+}
+if ($TerrainStartupOnly -and ($ProductStartupPrimitiveOnly -or $ScaleGizmoOnly)) {
+    throw "Choose one packaged UI interaction profile."
 }
 if ($ScaleGizmoOnly) {
     $ProductStartupPrimitiveOnly = $true
@@ -1347,6 +1360,65 @@ function Send-HenkaBackgroundFramebufferScroll {
     }
 }
 
+function Find-HenkaPackagedDetailsControl {
+    param(
+        [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
+        [Parameter(Mandatory = $true)][int]$FramebufferWidth,
+        [Parameter(Mandatory = $true)][int]$FramebufferHeight,
+        [Parameter(Mandatory = $true)][double]$DetailsX,
+        [Parameter(Mandatory = $true)][double]$DetailsY,
+        [Parameter(Mandatory = $true)][double]$DetailsWidth,
+        [Parameter(Mandatory = $true)][double]$DetailsHeight,
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][string]$Pattern,
+        [Parameter(Mandatory = $true)][long]$StartingOffset,
+        [Parameter(Mandatory = $true)][string]$Description,
+        [switch]$Rewind
+    )
+    $offset = $StartingOffset
+    $previousProgress = $null
+    $direction = if ($Rewind) { -1 } else { 1 }
+    $scrollPattern = '^HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=[0-9]+ point=\([^\r\n]+\) content=[-0-9.]+ viewport=[-0-9.]+ delta=[-0-9.]+ offset=[-0-9.]+->[-0-9.]+ handled=[01] authored=[01] document=[0-9]+$'
+    while ($true) {
+        # A row from before the current selection/scroll is not click authority.
+        if ($direction -eq 1 -and (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $Pattern -StartingOffset $offset -TimeoutMilliseconds 350)) {
+            $control = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $Pattern
+            if ($null -ne $control) { return [PSCustomObject]@{ Match = $control; Offset = $offset } }
+        }
+        $offset = Get-FileLengthSafe -Path $StdoutPath
+        $wheelRecord = [long]([System.IO.File]::ReadAllLines($automationInputPath).Length) + 2L
+        $scrollArguments = @{
+            Handle = $Handle; FramebufferWidth = $FramebufferWidth; FramebufferHeight = $FramebufferHeight
+            FramebufferX = ($DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0))
+            FramebufferY = ($DetailsY + [Math]::Max(30.0, $DetailsHeight * 0.55))
+            WheelDelta = (-$direction)
+        }
+        Send-HenkaBackgroundFramebufferScroll @scrollArguments
+        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern ('input_frame_complete record=' + $wheelRecord + ' frame=[0-9]+') -StartingOffset $offset -TimeoutMilliseconds 5000) -or
+            -not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $scrollPattern -StartingOffset $offset -TimeoutMilliseconds 1500)) {
+            throw "The product did not complete a native Details scroll frame while locating $Description."
+        }
+        $receipt = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $scrollPattern
+        if ($null -eq $receipt) { throw "Missing measured Details scroll while locating $Description." }
+        # Record the exact native receipt even on failure; CI stdout must
+        # diagnose the measured boundary without needing a retired workspace.
+        Write-Host "[measured] $Description | $($receipt.Value)"
+        $progress = Get-HenkaMeasuredDetailsScrollState -Line $receipt.Value -Direction $direction -Previous $previousProgress
+        $previousProgress = $progress
+        if ($direction -lt 0) {
+            if ($progress.AtBoundary) { $direction = 1 }
+            continue
+        }
+        # The final boundary frame may expose the row. Check that frame before
+        # failing, without ever exceeding the existing input-record safety gate.
+        if (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $Pattern -StartingOffset $offset -TimeoutMilliseconds 350) {
+            $control = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $Pattern
+            if ($null -ne $control) { return [PSCustomObject]@{ Match = $control; Offset = $offset } }
+        }
+        if ($progress.AtBoundary) { throw "Object Details reached its measured bottom without exposing $Description." }
+    }
+}
+
 function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     param(
         [Parameter(Mandatory = $true)][string]$Name,
@@ -1380,11 +1452,22 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     $escapedName = [Regex]::Escape($Name)
     $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=(?<entity>\d+) name=' +
         $escapedName + ' display=(?<display>[^\r\n]*) lines=(?<lines>\d+) hidden=(?<hidden>[01]) selected=(?<selected>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
-    $row = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
-    if ($null -eq $row) {
-        throw "The packaged Scene Objects UI did not expose the '$Name' row."
+    # The last legacy row establishes canonical identity only. Restoring
+    # the divider and selecting a hidden object on another page can leave
+    # a historical selected=1 record for this target. Resolve the actual
+    # current page and row before using any selection or click geometry.
+    $identity = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
+    if ($null -eq $identity) {
+        throw "The packaged Scene Objects UI did not expose the '$Name' row identity."
     }
-    $entity = $row.Groups['entity'].Value
+    $entity = $identity.Groups['entity'].Value
+    $row = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Name $Name -Entity $entity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath
+    if ($null -eq $row -or $row.Groups['entity'].Value -ne $entity) {
+        throw "The current product page did not establish fresh row authority for '$Name'."
+    }
     if ($row.Groups['hidden'].Value -ne '0') {
         throw "The isolated packaged startup did not provide '$Name' in its expected visible baseline state."
     }
@@ -1392,7 +1475,9 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
         throw "The hidden-row selection control requires a distinct alternate object."
     }
     if ($row.Groups['hidden'].Value -ne '1') {
-        if ($row.Groups['selected'].Value -ne '1') {
+        $selectionOffset = Get-FileLengthSafe -Path $StdoutPath
+        $rewindDetails = $row.Groups['selected'].Value -eq '1'
+        if (-not $rewindDetails) {
             $rowX = [double]$row.Groups['x'].Value
             $rowY = [double]$row.Groups['y'].Value
             $rowWidth = [double]$row.Groups['width'].Value
@@ -1408,9 +1493,14 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
                 throw "$Name row hit geometry was outside the visible Scene Objects panel."
             }
             $selectionOffset = Get-FileLengthSafe -Path $StdoutPath
-            Send-HenkaBackgroundFramebufferClick `
+            Send-HenkaBackgroundFramebufferClickAndWait `
                 -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($rowX + $rowWidth * 0.5) -FramebufferY ($rowY + $rowHeight * 0.5)
+                -FramebufferX ($rowX + $rowWidth * 0.5) -FramebufferY ($rowY + $rowHeight * 0.5) `
+                -StdoutPath $StdoutPath -Description "Selecting $Name before Details seek"
+            $selectionRecord = [IO.File]::ReadAllLines($automationInputPath).Length
+            if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern ('input_frame_complete record=' + $selectionRecord + ' frame=[0-9]+') -StartingOffset $selectionOffset -TimeoutMilliseconds 5000)) {
+                throw "Selection of '$Name' did not complete a native frame."
+            }
             $selectionPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_click entity=' +
                 $entity + ' name=' + $escapedName + ' hidden=0 selected_entity=' + $entity + ' selected=1\.'
             if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $selectionPattern `
@@ -1420,31 +1510,34 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
         }
 
         $actionsPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=' +
-            $entity + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=28\.0 expanded=(?<expanded>[01])\.'
-        $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsPattern
-        for ($attempt = 0; $attempt -lt 14 -and $null -eq $actions; ++$attempt) {
-            Send-HenkaBackgroundFramebufferScroll `
-                -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0)) `
-                -FramebufferY ($DetailsY + [Math]::Max(30.0, $DetailsHeight * 0.55)) `
-                -WheelDelta -1.0
-            $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsPattern
+            $entity + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+) expanded=(?<expanded>[01])\.'
+        $detailsSeekArguments = @{
+            Handle = $Handle; FramebufferWidth = $FramebufferWidth; FramebufferHeight = $FramebufferHeight
+            DetailsX = $DetailsX; DetailsY = $DetailsY; DetailsWidth = $DetailsWidth; DetailsHeight = $DetailsHeight
+            StdoutPath = $StdoutPath
         }
-        if ($null -eq $actions) {
-            throw "Object Details > Actions for '$Name' did not become visible after bounded, consumed scrolling."
-        }
+        $actionsEvidence = Find-HenkaPackagedDetailsControl @detailsSeekArguments -Pattern $actionsPattern -StartingOffset $selectionOffset -Description "Actions for '$Name'" -Rewind:$rewindDetails
+        $actions = $actionsEvidence.Match
+        $visibilityOffset = $actionsEvidence.Offset
         if ($actions.Groups['expanded'].Value -ne '1') {
             $actionsX = [double]$actions.Groups['x'].Value
             $actionsY = [double]$actions.Groups['y'].Value
             $actionsWidth = [double]$actions.Groups['width'].Value
+            $actionsHeight = [double]$actions.Groups['height'].Value
             Assert-FramebufferRect `
                 -Name "$Name Object Details Actions disclosure" `
                 -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -X $actionsX -Y $actionsY -Width $actionsWidth -Height 28.0
+                -X $actionsX -Y $actionsY -Width $actionsWidth -Height $actionsHeight
             $expandOffset = Get-FileLengthSafe -Path $StdoutPath
-            Send-HenkaBackgroundFramebufferClick `
+            $visibilityOffset = $expandOffset
+            Send-HenkaBackgroundFramebufferClickAndWait `
                 -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($actionsX + $actionsWidth * 0.5) -FramebufferY ($actionsY + 14.0)
+                -FramebufferX ($actionsX + $actionsWidth * 0.5) -FramebufferY ($actionsY + $actionsHeight * 0.5) `
+                -StdoutPath $StdoutPath -Description "Expanding Actions for $Name"
+            $expandRecord = [IO.File]::ReadAllLines($automationInputPath).Length
+            if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern ('input_frame_complete record=' + $expandRecord + ' frame=[0-9]+') -StartingOffset $expandOffset -TimeoutMilliseconds 5000)) {
+                throw "Actions expansion for '$Name' did not complete a native frame."
+            }
             $expandedPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=' +
                 $entity + ' .* expanded=1\.'
             if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $expandedPattern `
@@ -1455,18 +1548,8 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
 
         $visibilityPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_visibility_control entity=' +
             $entity + ' name=' + $escapedName + ' label=Hide Object visible=1 x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
-        $visibility = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $visibilityPattern
-        for ($attempt = 0; $attempt -lt 8 -and $null -eq $visibility; ++$attempt) {
-            Send-HenkaBackgroundFramebufferScroll `
-                -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0)) `
-                -FramebufferY ($DetailsY + [Math]::Max(30.0, $DetailsHeight * 0.55)) `
-                -WheelDelta -1.0
-            $visibility = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $visibilityPattern
-        }
-        if ($null -eq $visibility) {
-            throw "The visible Hide Object control for '$Name' did not appear after bounded scrolling."
-        }
+        $visibilityEvidence = Find-HenkaPackagedDetailsControl @detailsSeekArguments -Pattern $visibilityPattern -StartingOffset $visibilityOffset -Description "Hide Object for '$Name'"
+        $visibility = $visibilityEvidence.Match
         $visibilityX = [double]$visibility.Groups['x'].Value
         $visibilityY = [double]$visibility.Groups['y'].Value
         $visibilityWidth = [double]$visibility.Groups['width'].Value
@@ -1503,13 +1586,36 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     $alternateEscaped = [Regex]::Escape($AlternateName)
     $alternatePattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=(?<entity>\d+) name=' +
         $alternateEscaped + ' display=(?<display>[^\r\n]*) lines=(?<lines>\d+) hidden=(?<hidden>[01]) selected=(?<selected>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
-    $alternate = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $alternatePattern
-    if ($null -eq $alternate -or $alternate.Groups['selected'].Value -ne '0') {
-        throw "A distinct, currently unselected '$AlternateName' row was not observable before the selection-transition control."
+    # Earlier row telemetry establishes identity only: hiding a row expands
+    # it and can push the alternate onto a new page. The old hitbox is unsafe.
+    $alternateIdentity = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $alternatePattern
+    if ($null -eq $alternateIdentity) {
+        throw "No canonical '$AlternateName' row identity was observed."
     }
-    $alternateEntity = $alternate.Groups['entity'].Value
+    $alternateEntity = $alternateIdentity.Groups['entity'].Value
     if ($alternateEntity -eq $entity) {
         throw "The alternate row resolved to the same canonical entity as '$Name'."
+    }
+    if (-not (Wait-HenkaSceneObjectsRowDrawAfterOffset -Path $StdoutPath `
+            -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
+        throw "No fresh Scene Objects row draw followed the real Hide action."
+    }
+    $postHideLayout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $postHideLayout) { throw "No current Scene Objects layout after hiding '$Name'." }
+    if ($postHideLayout.PageCount -gt 1) {
+        $pagerPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=' +
+            $postHideLayout.Page + ' page_count=' + $postHideLayout.PageCount + ' .+\.$'
+        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pagerPattern `
+                -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
+            throw "The hidden-row reflow did not report its current pager."
+        }
+    }
+    $alternate = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Name $AlternateName -Entity $alternateEntity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath
+    if ($null -eq $alternate -or $alternate.Groups['selected'].Value -ne '0') {
+        throw "A distinct, currently unselected '$AlternateName' row was not observable on its actual page."
     }
     $alternateX = [double]$alternate.Groups['x'].Value
     $alternateY = [double]$alternate.Groups['y'].Value
@@ -1533,6 +1639,30 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $alternateClickPattern `
             -StartingOffset $alternateClickOffset -TimeoutMilliseconds 5000)) {
         throw "The real Scene Objects click did not move selection away from hidden '$Name' to '$AlternateName'."
+    }
+    # Return to the actual hidden row before compacting its layout. Paging
+    # must leave the hidden object unselected after real alternate selection.
+    if (-not (Wait-HenkaSceneObjectsRowDrawAfterOffset -Path $StdoutPath `
+            -StartingOffset $alternateClickOffset -TimeoutMilliseconds 5000)) {
+        throw "The alternate selection did not produce a fresh production row draw."
+    }
+    $postSelectLayout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $postSelectLayout) { throw "No current Scene Objects layout after alternate selection." }
+    if ($postSelectLayout.PageCount -gt 1) {
+        $pagerPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=' +
+            $postSelectLayout.Page + ' page_count=' + $postSelectLayout.PageCount + ' .+\.$'
+        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pagerPattern `
+                -StartingOffset $alternateClickOffset -TimeoutMilliseconds 5000)) {
+            throw "The alternate selection did not report its current pager."
+        }
+    }
+    $row = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Name $Name -Entity $entity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath
+    if ($null -eq $row -or $row.Groups['hidden'].Value -ne '1' -or
+        $row.Groups['selected'].Value -ne '0') {
+        throw "The hidden '$Name' row was not found unselected after returning to its real page."
     }
 
     $rowStartY = [double]$row.Groups['y'].Value
@@ -2434,168 +2564,173 @@ if ($NonInteractive) {
         return
     }
 
-    Write-Step "Running deterministic packaged startup smoke test"
-    $smoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged sandbox smoke test"
-
-    if ($smoke.Stdout -notmatch "Henka Engine Sandbox 3D") {
-        throw "The packaged smoke test did not print the startup heading."
-    }
-    if ($smoke.Stdout -notmatch "Runtime mode: Packaged") {
-        throw "The packaged smoke test did not report Packaged mode."
-    }
-    if ($smoke.Stdout -notmatch "Showcase assets: Anatomical Giraffe Study \(15 parts\), Original Realistic Rocket \(15 parts\)") {
-        throw "The packaged smoke test did not load both showcase glTF scenes."
-    }
-    $terrainPassMatch = [regex]::Match($smoke.Stdout, "Terrain Rendered pass diagnostics: mask=0x([0-9a-fA-F]+) required=0x([0-9a-fA-F]+)")
-    if (-not $terrainPassMatch.Success -or
-        (([Convert]::ToUInt32($terrainPassMatch.Groups[1].Value, 16) -band
-          [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16)) -ne
-         [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16))) {
-        throw "The packaged smoke test did not prove the required Terrain Rendered pass participation mask."
-    }
-    if ($smoke.Stdout -notmatch "Sandbox smoke test completed\.") {
-        throw "The packaged smoke test did not reach its deterministic exit."
-    }
-    if ($smoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged smoke test did not leave the engine run loop cleanly."
-    }
-
-    Write-Output "[pass] Deterministic packaged startup smoke test completed."
-
-    Write-Step "Running packaged Physics QA smoke"
-    $physicsSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--physics-smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Physics QA smoke"
-
-    if ($physicsSmoke.Stdout -notmatch "Physics smoke: real scene-linked bodies exercised static, dynamic, and kinematic paths; capsule collider, heightfield contact/raycast, kinematic sphere/capsule/box plane/heightfield contact, triangle-mesh dynamic/kinematic sphere/capsule/box contact/raycast, character-controller Play movement/jump, fixed-step contact/events, trigger state, raycast, and reset passed\.") {
-        throw "The packaged Physics smoke test did not report its complete production scenario."
-    }
-    if ($physicsSmoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged Physics smoke test did not leave the engine run loop cleanly."
-    }
-
-    Write-Output "[pass] Packaged Physics QA smoke completed."
-
-    Write-Step "Running packaged Physics rendered capture"
-    $physicsCapture = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--capture-physics-view", "wide", "rendered", $logDir) `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Physics rendered capture"
-
-    if ($physicsCapture.Stdout -notmatch "PHYSICS_CAPTURE_READY mode=rendered view=wide .*body_count=[1-9][0-9]* .*showcase_visible=0 .*debug_colliders=1 debug_contacts=1 .*draw_expected=1") {
-        throw "The packaged Physics capture did not report a real-body rendered readiness marker."
-    }
-    if (-not (Test-Path -LiteralPath $physicsCapturePath -PathType Leaf)) {
-        throw "The packaged Physics capture did not create its application-owned framebuffer image."
-    }
-    if ((Get-Item -LiteralPath $physicsCapturePath).Length -le 0) {
-        throw "The packaged Physics capture image is empty."
-    }
-
-    Write-Output "[pass] Packaged Physics rendered capture completed."
-
-    Write-Step "Running packaged Audio fixture smoke"
-    $audioSmoke = Invoke-HenkaIsolatedPackageNativeCapture -FilePath $packagedExe -Arguments @("--audio-smoke-test") -WorkingDirectory $packageRoot -Label "Run packaged Audio fixture smoke"
-
-    if ($audioSmoke.Stdout -notmatch "Audio smoke: packaged resident and streamed WAV fixture paths loaded through the asset manager; real scene object emitters mixed and reached the SDL output boundary\.") {
-        throw "The packaged Audio smoke test did not prove the real fixture-to-SDL production path."
-    }
-    if ($audioSmoke.Stdout -notmatch "Sandbox smoke test completed\.") {
-        throw "The packaged Audio smoke test did not reach its deterministic exit."
-    }
-    if ($audioSmoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged Audio smoke test did not leave the engine run loop cleanly."
-    }
-
-    Write-Output "[pass] Packaged Audio fixture smoke completed."
-    Write-Step "Running packaged Prefab public API smoke"
-    $prefabSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--prefab-smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Prefab public API smoke" `
-        -RequireIsolatedUserData:$false `
-        -RequireHiddenWindowStartup:$false
-
-    if ($prefabSmoke.Stdout -notmatch "Prefab package smoke: public save/load/instantiate/override/duplicate/detach workflow passed\.") {
-        throw "The packaged Prefab smoke test did not prove the public Prefab workflow."
-    }
-    Write-Output "[pass] Packaged Prefab public API smoke completed."
-
-    Write-Step "Running packaged Prefab Game Authoring smoke"
-    $prefabAuthoringSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--prefab-authoring-smoke-test") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Prefab Game Authoring smoke"
-
-    if ($prefabAuthoringSmoke.Stdout -notmatch "Prefab Game Authoring smoke: real source capture, mapped instance refresh, save/load, and Play restart workflow passed\.") {
-        throw "The packaged Prefab Game Authoring smoke test did not prove the product-native workflow."
-    }
-    if ($prefabAuthoringSmoke.Stderr -notmatch "leaving engine run loop") {
-        throw "The packaged Prefab Game Authoring smoke test did not leave the engine run loop cleanly."
-    }
-    Write-Output "[pass] Packaged Prefab Game Authoring smoke completed."
-
-    Write-Step "Running bounded packaged Terrain stream stress"
-    $terrainStreamStress = Invoke-HenkaIsolatedPackageNativeCapture `
-        -FilePath $packagedExe `
-        -Arguments @("--terrain-stream-stress") `
-        -WorkingDirectory $packageRoot `
-        -Label "Run packaged Terrain stream stress"
-
-    if ($terrainStreamStress.Stdout -notmatch "Terrain stream stress: seeded=2x2 camera-window=\(0,0\)\+1 crossed=\(2,0\)->\(2,2\)->\(0,0\)" -or
-        $terrainStreamStress.Stdout -notmatch "failed=0" -or
-        $terrainStreamStress.Stdout -notmatch "render-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "diagonal-render-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "collision-overlap-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "diagonal-collision-return=valid" -or
-        $terrainStreamStress.Stdout -notmatch "Sandbox smoke test completed\.") {
-        throw "The packaged Terrain stream stress did not prove the bounded camera crossing contract."
-    }
-    Write-Output "[pass] Bounded packaged Terrain stream stress completed."
-
-    foreach ($stressCase in @(
-        @{
-            Name = "texture residency"
-            Arguments = @("--residency-stress")
-            Pattern = "Residency stress: .*"
-        }
-        @{
-            Name = "temporal presentation"
-            Arguments = @("--temporal-stress")
-            Pattern = "Temporal stress: .*"
-        }
-        @{
-            Name = "material instance"
-            Arguments = @("--material-stress")
-            Pattern = "Material stress: typed-overrides=all-supported invalid-edit=retained entity-commit=valid refresh=valid reset=valid\."
-        }
-        @{
-            Name = "environment"
-            Arguments = @("--environment-stress")
-            Pattern = "Environment stress: .*"
-        }
-    )) {
-        Write-Step "Running packaged $($stressCase.Name) stress"
-        $stress = Invoke-HenkaIsolatedPackageNativeCapture `
+    if (-not $RuntimeStressOnly) {
+        Write-Step "Running deterministic packaged startup smoke test"
+        $smoke = Invoke-HenkaIsolatedPackageNativeCapture `
             -FilePath $packagedExe `
-            -Arguments $stressCase.Arguments `
+            -Arguments @("--smoke-test") `
             -WorkingDirectory $packageRoot `
-            -Label "Run packaged $($stressCase.Name) stress"
+            -Label "Run packaged sandbox smoke test"
 
-        if ($stress.Stdout -notmatch $stressCase.Pattern -or
-            $stress.Stdout -notmatch "Sandbox smoke test completed\.") {
-            throw "The packaged $($stressCase.Name) stress did not complete its bounded runtime contract."
+        if ($smoke.Stdout -notmatch "Henka Engine Sandbox 3D") {
+            throw "The packaged smoke test did not print the startup heading."
         }
-        Write-Output "[pass] Packaged $($stressCase.Name) stress completed."
+        if ($smoke.Stdout -notmatch "Runtime mode: Packaged") {
+            throw "The packaged smoke test did not report Packaged mode."
+        }
+        if ($smoke.Stdout -notmatch "Showcase assets: Anatomical Giraffe Study \(15 parts\), Original Realistic Rocket \(15 parts\)") {
+            throw "The packaged smoke test did not load both showcase glTF scenes."
+        }
+        $terrainPassMatch = [regex]::Match($smoke.Stdout, "Terrain Rendered pass diagnostics: mask=0x([0-9a-fA-F]+) required=0x([0-9a-fA-F]+)")
+        if (-not $terrainPassMatch.Success -or
+            (([Convert]::ToUInt32($terrainPassMatch.Groups[1].Value, 16) -band
+              [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16)) -ne
+             [Convert]::ToUInt32($terrainPassMatch.Groups[2].Value, 16))) {
+            throw "The packaged smoke test did not prove the required Terrain Rendered pass participation mask."
+        }
+        if ($smoke.Stdout -notmatch "Sandbox smoke test completed\.") {
+            throw "The packaged smoke test did not reach its deterministic exit."
+        }
+        if ($smoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged smoke test did not leave the engine run loop cleanly."
+        }
+
+        Write-Output "[pass] Deterministic packaged startup smoke test completed."
+
+        Write-Step "Running packaged Physics QA smoke"
+        $physicsSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--physics-smoke-test") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Physics QA smoke"
+
+        if ($physicsSmoke.Stdout -notmatch "Physics smoke: real scene-linked bodies exercised static, dynamic, and kinematic paths; capsule collider, heightfield contact/raycast, kinematic sphere/capsule/box plane/heightfield contact, triangle-mesh dynamic/kinematic sphere/capsule/box contact/raycast, character-controller Play movement/jump, fixed-step contact/events, trigger state, raycast, and reset passed\.") {
+            throw "The packaged Physics smoke test did not report its complete production scenario."
+        }
+        if ($physicsSmoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged Physics smoke test did not leave the engine run loop cleanly."
+        }
+
+        Write-Output "[pass] Packaged Physics QA smoke completed."
+
+        Write-Step "Running packaged Physics rendered capture"
+        $physicsCapture = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--capture-physics-view", "wide", "rendered", $logDir) `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Physics rendered capture"
+
+        if ($physicsCapture.Stdout -notmatch "PHYSICS_CAPTURE_READY mode=rendered view=wide .*body_count=[1-9][0-9]* .*showcase_visible=0 .*debug_colliders=1 debug_contacts=1 .*draw_expected=1") {
+            throw "The packaged Physics capture did not report a real-body rendered readiness marker."
+        }
+        if (-not (Test-Path -LiteralPath $physicsCapturePath -PathType Leaf)) {
+            throw "The packaged Physics capture did not create its application-owned framebuffer image."
+        }
+        if ((Get-Item -LiteralPath $physicsCapturePath).Length -le 0) {
+            throw "The packaged Physics capture image is empty."
+        }
+
+        Write-Output "[pass] Packaged Physics rendered capture completed."
+
+        Write-Step "Running packaged Audio fixture smoke"
+        $audioSmoke = Invoke-HenkaIsolatedPackageNativeCapture -FilePath $packagedExe -Arguments @("--audio-smoke-test") -WorkingDirectory $packageRoot -Label "Run packaged Audio fixture smoke"
+
+        if ($audioSmoke.Stdout -notmatch "Audio smoke: packaged resident and streamed WAV fixture paths loaded through the asset manager; real scene object emitters mixed and reached the SDL output boundary\.") {
+            throw "The packaged Audio smoke test did not prove the real fixture-to-SDL production path."
+        }
+        if ($audioSmoke.Stdout -notmatch "Sandbox smoke test completed\.") {
+            throw "The packaged Audio smoke test did not reach its deterministic exit."
+        }
+        if ($audioSmoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged Audio smoke test did not leave the engine run loop cleanly."
+        }
+
+        Write-Output "[pass] Packaged Audio fixture smoke completed."
+        Write-Step "Running packaged Prefab public API smoke"
+        $prefabSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--prefab-smoke-test") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Prefab public API smoke" `
+            -RequireIsolatedUserData:$false `
+            -RequireHiddenWindowStartup:$false
+
+        if ($prefabSmoke.Stdout -notmatch "Prefab package smoke: public save/load/instantiate/override/duplicate/detach workflow passed\.") {
+            throw "The packaged Prefab smoke test did not prove the public Prefab workflow."
+        }
+        Write-Output "[pass] Packaged Prefab public API smoke completed."
+
+        Write-Step "Running packaged Prefab Game Authoring smoke"
+        $prefabAuthoringSmoke = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--prefab-authoring-smoke-test") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Prefab Game Authoring smoke"
+
+        if ($prefabAuthoringSmoke.Stdout -notmatch "Prefab Game Authoring smoke: real source capture, mapped instance refresh, save/load, and Play restart workflow passed\.") {
+            throw "The packaged Prefab Game Authoring smoke test did not prove the product-native workflow."
+        }
+        if ($prefabAuthoringSmoke.Stderr -notmatch "leaving engine run loop") {
+            throw "The packaged Prefab Game Authoring smoke test did not leave the engine run loop cleanly."
+        }
+        Write-Output "[pass] Packaged Prefab Game Authoring smoke completed."
+
+        Write-Step "Running bounded packaged Terrain stream stress"
+        $terrainStreamStress = Invoke-HenkaIsolatedPackageNativeCapture `
+            -FilePath $packagedExe `
+            -Arguments @("--terrain-stream-stress") `
+            -WorkingDirectory $packageRoot `
+            -Label "Run packaged Terrain stream stress"
+
+        if ($terrainStreamStress.Stdout -notmatch "Terrain stream stress: seeded=2x2 camera-window=\(0,0\)\+1 crossed=\(2,0\)->\(2,2\)->\(0,0\)" -or
+            $terrainStreamStress.Stdout -notmatch "failed=0" -or
+            $terrainStreamStress.Stdout -notmatch "render-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "diagonal-render-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "collision-overlap-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "diagonal-collision-return=valid" -or
+            $terrainStreamStress.Stdout -notmatch "Sandbox smoke test completed\.") {
+            throw "The packaged Terrain stream stress did not prove the bounded camera crossing contract."
+        }
+        Write-Output "[pass] Bounded packaged Terrain stream stress completed."
+
+    }
+
+    if (-not $RuntimeSmokeOnly) {
+        foreach ($stressCase in @(
+            @{
+                Name = "texture residency"
+                Arguments = @("--residency-stress")
+                Pattern = "Residency stress: .*"
+            }
+            @{
+                Name = "temporal presentation"
+                Arguments = @("--temporal-stress")
+                Pattern = "Temporal stress: .*"
+            }
+            @{
+                Name = "material instance"
+                Arguments = @("--material-stress")
+                Pattern = "Material stress: typed-overrides=all-supported invalid-edit=retained entity-commit=valid refresh=valid reset=valid\."
+            }
+            @{
+                Name = "environment"
+                Arguments = @("--environment-stress")
+                Pattern = "Environment stress: .*"
+            }
+        )) {
+            Write-Step "Running packaged $($stressCase.Name) stress"
+            $stress = Invoke-HenkaIsolatedPackageNativeCapture `
+                -FilePath $packagedExe `
+                -Arguments $stressCase.Arguments `
+                -WorkingDirectory $packageRoot `
+                -Label "Run packaged $($stressCase.Name) stress"
+
+            if ($stress.Stdout -notmatch $stressCase.Pattern -or
+                $stress.Stdout -notmatch "Sandbox smoke test completed\.") {
+                throw "The packaged $($stressCase.Name) stress did not complete its bounded runtime contract."
+            }
+            Write-Output "[pass] Packaged $($stressCase.Name) stress completed."
+        }
     }
     return
 }

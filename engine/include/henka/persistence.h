@@ -37,6 +37,11 @@ henka_result henka_path_resolve_confined(const char* base_path, const char* rela
 henka_result henka_path_resolve_confined_file(const char* root, const char* relative,
     bool allow_missing, char** out_path);
 
+/* The same regular-file preflight distinguishes an absent file from a
+ * present file that is unreadable or otherwise invalid. */
+henka_result henka_path_probe_confined_file(const char* root, const char* relative,
+    char** out_path, bool* exists);
+
 /* Preserves a filesystem root as the parent of its direct children. */
 henka_result henka_path_parent_directory(const char* path, char** out_parent_directory);
 /* Creates the parent directory tree when a path has one. */

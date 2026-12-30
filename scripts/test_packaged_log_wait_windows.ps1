@@ -213,6 +213,15 @@ foreach ($componentFunctionName in @('Get-PackagedComponentScaleState','Assert-P
     if ($null -eq $componentFunction) { throw "Missing component Scale evidence contract: $componentFunctionName" }
     . ([ScriptBlock]::Create($componentFunction.Extent.Text))
 }
+$scaleToolbarPatternFunction = $scaleGizmoAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-PackagedScaleToolbarSelectionPattern'
+}, $true)
+if ($null -eq $scaleToolbarPatternFunction) {
+    throw 'Scale toolbar selection checks must use the shared current-schema state pattern.'
+}
+. ([ScriptBlock]::Create($scaleToolbarPatternFunction.Extent.Text))
 . $sceneObjectsHelperPath
 
 $temporaryRoot = New-HenkaTemporaryDirectory `
@@ -269,6 +278,62 @@ try {
         throw "The Scale gizmo checker accepted identity telemetry for an unselected or absent target entity."
     }
     Write-Output "[pass] Scale gizmo face-pick validation follows the selected product entity name and rejects wrong-entity, wrong-face, and stale-selection records"
+
+    # Producer's current modeling_toolbar schema includes options_only after
+    # selected. Fixture is based on the exact hosted diagnostic line, with
+    # changed authority/mode/count values to exercise both expected states.
+    $toolbarRecord = 'HENKA_AUTOMATION_DIAGNOSTIC modeling_toolbar scene_frame=536.0x688.0 compact=1 authoring=0 options_expanded=0 hidden_controls_zero=1 bounds=294.0,92.0,516.0,52.0 options=0.0,0.0,0.0,0.0 selection=0.0,0.0,0.0,0.0 orientation_rect=0.0,0.0,0.0,0.0 pivot_rect=0.0,0.0,0.0,0.0 select=0.0,0.0,0.0,0.0 move=0.0,0.0,0.0,0.0 rotate=0.0,0.0,0.0,0.0 scale=0.0,0.0,0.0,0.0 snap=0.0,0.0,0.0,0.0 xray=0.0,0.0,0.0,0.0 mode=Face transform=Select orientation=World pivot=Median snap_enabled=1 xray_enabled=0 selected=0 options_only=0'
+    $faceRecord = $toolbarRecord.Replace('authoring=0','authoring=1').Replace('selected=0','selected=1')
+    $vertexRecord = $faceRecord.Replace('mode=Face transform=Select','mode=Vertex transform=Scale').Replace('selected=1','selected=0')
+    $facePattern = Get-PackagedScaleToolbarSelectionPattern -Mode Face -Selected 1
+    $vertexPattern = Get-PackagedScaleToolbarSelectionPattern -Mode Vertex -Transform Scale -Selected 0
+    foreach ($case in @(
+        @{ Record=$faceRecord; Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord.Replace('options_only=0','options_only=1'); Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord + ' future_field=7'; Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord.Replace('selected=1 options_only=0','options_only=0 selected=1'); Pattern=$facePattern; Expected=$true },
+        @{ Record=$faceRecord + ' selected=0'; Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord + ' mode=Vertex'; Pattern=$facePattern; Expected=$false },
+        @{ Record=$vertexRecord; Pattern=$vertexPattern; Expected=$true },
+        @{ Record=$faceRecord.Replace('selected=1','selected=10'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('selected=1','selected=0'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('authoring=1','authoring=0'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('mode=Face','mode=Edge'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace('options_only=0','options_only=2'); Pattern=$facePattern; Expected=$false },
+        @{ Record=$faceRecord.Replace(' options_only=0',''); Pattern=$facePattern; Expected=$false },
+        @{ Record=$vertexRecord.Replace('transform=Scale','transform=Move'); Pattern=$vertexPattern; Expected=$false },
+        @{ Record=$vertexRecord.Replace('selected=0','selected=1'); Pattern=$vertexPattern; Expected=$false }
+    )) {
+        if ([Regex]::IsMatch($case.Record,$case.Pattern) -ne $case.Expected) {
+            throw 'Scale toolbar current-schema selection boundary regression.'
+        }
+    }
+    $toolbarLog = Join-Path $temporaryRoot 'scale-toolbar-current-schema.log'
+    [IO.File]::WriteAllText($toolbarLog,$faceRecord + "`r`n",$encoding)
+    $faceOffset = Get-FileLengthSafe -Path $toolbarLog
+    [IO.File]::AppendAllText($toolbarLog,$vertexRecord + "`r`n",$encoding)
+    if ((Wait-FileContainsAfterOffset -Path $toolbarLog -Pattern $facePattern -StartingOffset $faceOffset -TimeoutMilliseconds 200) -or
+        -not (Wait-FileContainsAfterOffset -Path $toolbarLog -Pattern $vertexPattern -StartingOffset $faceOffset -TimeoutMilliseconds 500)) {
+        throw 'Scale toolbar accepted stale Face state or rejected fresh Vertex clear with options_only suffix.'
+    }
+    # Both actual callers must consume the same schema pattern rather than
+    # independently reintroduce a selected-at-end assumption.
+    $workflowFunction = $scaleGizmoAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'Invoke-PackagedScaleGizmoWorkflow'
+    }, $true)
+    $patterns = @($workflowFunction.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Get-PackagedScaleToolbarSelectionPattern'
+    },$true) | ForEach-Object { $_.Extent.Text })
+    if ($patterns.Count -ne 2 -or
+        ($patterns -join '|') -notmatch 'Mode Face -Selected 1' -or
+        ($patterns -join '|') -notmatch 'Mode Vertex -Transform Scale -Selected 0') {
+        throw 'Scale workflow does not retain both authoritative selection state checks.'
+    }
+    Write-Output '[pass] Native toolbar current schema and both fresh Scale selection states; exact counts, mode, transform, authority and stale controls verified'
 
     # Component-scale receipts prove actual committed versus displayed
     # geometry, not a requested transform or an object-scale success.
@@ -675,6 +740,61 @@ try {
         [System.IO.File]::AppendAllText($StdoutPath, $pageChange + "`r`n", [System.Text.UTF8Encoding]::new($false))
     }
 
+    # Actual hidden-row failure chain: the last legacy New Cube row was
+    # selected on page 2, but the live page 1 now selects hidden Ground.
+    # Invoke the real packaged hide workflow up to its Details seek, with
+    # only the external window actions replaced by recorded native events.
+    & {
+        $hiddenFunction = $checkerAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq 'Assert-HenkaPackagedHiddenNamedObjectSelectable'
+        }, $true)
+        if ($null -eq $hiddenFunction) { throw 'Hidden-object workflow missing.' }
+        . ([scriptblock]::Create($hiddenFunction.Extent.Text))
+        $fixtureLog = Join-Path $temporaryRoot 'hidden-seek-stale-selection.log'
+        $automationInputPath = Join-Path $temporaryRoot 'hidden-seek-stale-input.txt'
+        [IO.File]::WriteAllText($automationInputPath, "move 1 1  `r`n", $encoding)
+        $oldRow = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=2097154 name=New Cube display=New Cube lines=1 hidden=0 selected=1 x=10.0 y=20.0 width=100.0 height=28.0.'
+        $layout0 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=0.0 panel_y=0.0 panel_width=320.0 panel_height=400.0 row_start_y=20.0 footer_y=366.0 available_row_height=346.0 line_height=20.0 requested_page=0 page=0 page_count=2 first_visible=0 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=2.'
+        $layout1 = $layout0 -replace 'requested_page=0 page=0','requested_page=1 page=1' -replace 'first_visible=0','first_visible=1'
+        $row1 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097154 name=New Cube display=New Cube label_lines=1 hidden=0 selected=0 page=1 page_count=2 row_index=1 first_visible=1 visible_count=1 available_row_height=30.0 line_height=20.0 natural_height=28.0 row_x=10.0 row_y=20.0 row_width=100.0 row_height=28.0 visible_line_capacity=1 formatter=bounded-text text_x=18.0 text_y=25.0 hitbox_uses_same_row_rect=1 clicked=0.'
+        $pager0 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=0 page_count=2 can_previous=0 can_next=1 previous_rect=30.0,305.0,74.0,24.0 next_rect=184.0,305.0,74.0,24.0.'
+        $pager1 = $pager0 -replace 'page=0','page=1' -replace 'can_previous=0 can_next=1','can_previous=1 can_next=0'
+        $groundRow = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097153 name=Ground display=Ground [Hidden] label_lines=1 hidden=1 selected=1 page=0 page_count=2 row_index=0 first_visible=0 visible_count=1 available_row_height=30.0 line_height=20.0 natural_height=28.0 row_x=10.0 row_y=20.0 row_width=100.0 row_height=28.0 visible_line_capacity=1 formatter=hidden-one-line text_x=18.0 text_y=25.0 hitbox_uses_same_row_rect=1 clicked=0.'
+        [IO.File]::WriteAllText($fixtureLog, (@($layout1,($row1 -replace 'selected=0','selected=1'),$oldRow,$pager1,$layout0,$groundRow,$pager0) -join "`r`n") + "`r`n", $encoding)
+        $steps = [Collections.Generic.List[string]]::new()
+        function Get-HenkaWorkspaceTopologyReport {
+            param($StdoutPath,$FramebufferWidth,$FramebufferHeight,[switch]$RequireToolsVisible,[switch]$RequireDivider)
+            [pscustomobject]@{SceneObjects=[pscustomobject]@{X=0.0;Y=0.0;Width=320.0;Height=400.0}}
+        }
+        function Send-HenkaBackgroundFramebufferClickAndWait {
+            param($Handle,$FramebufferWidth,$FramebufferHeight,$FramebufferX,$FramebufferY,$StdoutPath,$Description)
+            if ($Description -match 'Navigating to Scene Objects page 2') {
+                if ([Math]::Abs($FramebufferX-221.0) -gt 0.1 -or [Math]::Abs($FramebufferY-317.0) -gt 0.1) { throw 'Fixture pager click not based on current geometry.' }
+                $steps.Add('page')
+                [IO.File]::AppendAllText($StdoutPath,(@($layout1,$row1,$pager1) -join "`r`n") + "`r`n",$encoding)
+            } elseif ($Description -eq 'Selecting New Cube before Details seek') {
+                if ([Math]::Abs($FramebufferX-60.0) -gt 0.1 -or [Math]::Abs($FramebufferY-34.0) -gt 0.1) { throw 'Fixture object click not based on current geometry.' }
+                $steps.Add('select')
+                [IO.File]::AppendAllText($automationInputPath,"button left up 60 34`r`n",$encoding)
+                [IO.File]::AppendAllText($StdoutPath,"HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_click entity=2097154 name=New Cube hidden=0 selected_entity=2097154 selected=1.`r`nHENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=2 frame=20`r`n",$encoding)
+            } else { throw "Unexpected fixture click: $Description" }
+        }
+        function Find-HenkaPackagedDetailsControl {
+            param($Handle,$FramebufferWidth,$FramebufferHeight,$DetailsX,$DetailsY,$DetailsWidth,$DetailsHeight,$StdoutPath,$Pattern,$StartingOffset,$Description,[switch]$Rewind)
+            if (($steps -join ',') -cne 'page,select' -or $Rewind) { throw 'STALE_SELECTION: Details sought before current New Cube page and canonical selection.' }
+            throw 'FIXTURE_REACHED_DETAILS'
+        }
+        try {
+            Assert-HenkaPackagedHiddenNamedObjectSelectable -Name 'New Cube' -AlternateName 'Ground' -Handle ([IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 -SceneObjectsX 0 -SceneObjectsY 0 -SceneObjectsWidth 320 -SceneObjectsHeight 400 -DetailsX 900 -DetailsY 0 -DetailsWidth 380 -DetailsHeight 400 -StdoutPath $fixtureLog
+            throw 'Fixture should stop after real selection authority is obtained.'
+        } catch {
+            if ($_.Exception.Message -ne 'FIXTURE_REACHED_DETAILS') { throw }
+        }
+        Write-Output '[pass] Hidden-object workflow navigates to the current target page and clicks its unselected row before seeking Details, despite stale selected legacy telemetry'
+    }
+
     $rowAuthorityLogPath = Join-Path $temporaryRoot "scene-objects-row-authority.log"
     $rowAuthorityLog = @(
         "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=0.0 panel_y=0.0 panel_width=320.0 panel_height=400.0 row_start_y=20.0 footer_y=366.0 available_row_height=346.0 line_height=20.0 requested_page=0 page=0 page_count=2 first_visible=0 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=2.",
@@ -698,6 +818,80 @@ try {
         throw "The checker failed to correlate product row geometry with its layout when the pager record follows the row draw."
     }
     Write-Output "[pass] Visible row identity, hidden state, line count, and hitbox geometry are correlated to the current product page despite draw-order telemetry"
+
+    # Single-page reflow can follow a previously paged list. The current
+    # layout and row, not the historical pager, establish authority.
+    $singlePagePath = Join-Path $temporaryRoot "scene-objects-single-after-paging.log"
+    $singlePageLines = ($rowAuthorityLog -split "\r?\n") |
+        Where-Object { $_ -notmatch 'scene_objects_pager' } |
+        ForEach-Object { $_ -replace 'page_count=2','page_count=1' }
+    $singlePageText = $rowAuthorityLog + [Environment]::NewLine +
+        ($singlePageLines -join [Environment]::NewLine) + [Environment]::NewLine
+    [System.IO.File]::WriteAllText($singlePagePath, $singlePageText, $encoding)
+    $singlePageRow = Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $singlePagePath
+    if ($null -eq $singlePageRow -or $singlePageRow.Groups['pageCount'].Value -ne '1') {
+        throw "A stale multipage pager prevented use of the current single-page row."
+    }
+    [System.IO.File]::WriteAllText($singlePagePath, $rowAuthorityLog + [Environment]::NewLine +
+        $singlePageLines[0] + [Environment]::NewLine, $encoding)
+    if ($null -ne (Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+            -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+            -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+            -StdoutPath $singlePagePath)) {
+        throw "A stale row incorrectly authorized a selection after single-page reflow without a current draw."
+    }
+    Write-Output "[pass] Current single-page authority ignores historical pager and rejects pre-reflow rows"
+
+    # Windows package logs are CRLF and may contain thousands of prior
+    # diagnostics before the current layout. All LogIndex comparisons must
+    # use the same normalized character coordinate system, not file-byte
+    # offsets or raw CRLF character positions.
+    $longPrefix = "Prior native diagnostic.`r`n" * 2400
+    $longPagerPath = Join-Path $temporaryRoot "scene-objects-long-crlf-pager.log"
+    [System.IO.File]::WriteAllText($longPagerPath, $longPrefix + $rowAuthorityLog + "`r`n", $encoding)
+    $longLayout = Get-HenkaSceneObjectsLayoutReport -Path $longPagerPath
+    $longLayoutMatch = Get-LastLogRegexMatch -Path $longPagerPath -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready .+\.$'
+    $longPager = Get-HenkaSceneObjectsPagerReport -Path $longPagerPath
+    $longRow = Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $longPagerPath
+    if ($null -eq $longRow -or $longLayout.LogIndex -ne $longLayoutMatch.Index -or
+        $longRow.Index -le $longLayout.LogIndex -or $longRow.Index -ge $longPager.LogIndex) {
+        throw "A genuine current paged row was rejected after a long CRLF log prefix; layout and pager must share normalized indices."
+    }
+    [System.IO.File]::WriteAllText($longPagerPath, $longPrefix + $singlePageText.Replace("`r`n", "`n").Replace("`n", "`r`n"), $encoding)
+    $longSingle = Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $longPagerPath
+    if ($null -eq $longSingle -or $longSingle.Groups['pageCount'].Value -ne '1') {
+        throw "Long CRLF log rejected a fresh current single-page row."
+    }
+    $longUnselected = Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath `
+        -ExcludedEntity "999" -AfterLogIndex ($longSingle.Index - 1)
+    if ($null -eq $longUnselected -or $longUnselected.LogIndex -ne $longSingle.Index -or
+        $null -ne (Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath `
+            -ExcludedEntity "999" -AfterLogIndex $longSingle.Index)) {
+        throw "A normalized current-row index was not honored by the unselected-row helper."
+    }
+    [System.IO.File]::AppendAllText($longPagerPath, "`r`n" + $singlePageLines[0] + "`r`n", $encoding)
+    if ($null -ne (Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $longPagerPath) -or
+        $null -ne (Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath -ExcludedEntity "999")) {
+        throw "A pre-reflow row authorized a click in a long CRLF log after the layout changed."
+    }
+    Write-Output "[pass] Long CRLF paged/single-page and unselected-row authority use normalized indices and reject stale draws"
+    [System.IO.File]::WriteAllText($longPagerPath, "", $encoding)
+    if ($null -ne (Get-HenkaSceneObjectsLayoutReport -Path $longPagerPath) -or
+        $null -ne (Get-HenkaSceneObjectsUnselectedVisibleRow -Path $longPagerPath -ExcludedEntity "999")) {
+        throw "An empty live log incorrectly supplied Scene Objects authority."
+    }
 
     $staleRowLogPath = Join-Path $temporaryRoot "scene-objects-row-authority-stale.log"
     $staleRowLog = @(
@@ -867,6 +1061,127 @@ try {
 } finally {
     if (Test-Path -LiteralPath $temporaryRoot -PathType Container) {
         Remove-Item -LiteralPath $temporaryRoot -Recurse -Force
+    }
+}
+
+# Actual red expanded New Cube trace: scrolling formerly changed semantic layout.
+# Individual receipt parsing remains useful, but a single seek must reject reflow.
+$scroll14 = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=1022 point=(1246.0,394.0) content=1946.0 viewport=540.0 delta=48.0 offset=624.0->672.0 handled=1 authored=1 document=2'
+$scroll15 = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=1082 point=(1246.0,394.0) content=2048.0 viewport=540.0 delta=48.0 offset=672.0->720.0 handled=1 authored=1 document=2'
+$state14 = Get-HenkaMeasuredDetailsScrollState -Line $scroll14 -Direction 1
+$state15 = Get-HenkaMeasuredDetailsScrollState -Line $scroll15 -Direction 1
+if (-not $state14.Advanced -or $state14.AtBoundary -or $state14.Maximum -ne 1406.0 -or
+    -not $state15.Advanced -or $state15.Maximum -ne 1508.0 -or $state15.AtBoundary) {
+    throw 'Measured Details progress failed to account for live reflow beyond the old fixed attempt count.'
+}
+$bottom = Get-HenkaMeasuredDetailsScrollState -Line ($scroll15.Replace('672.0->720.0','1488.0->1508.0')) -Direction 1
+$top = Get-HenkaMeasuredDetailsScrollState -Line ($scroll15.Replace('delta=48.0','delta=-48.0').Replace('672.0->720.0','0.0->0.0')) -Direction -1
+if (-not $bottom.AtBoundary -or -not $bottom.Advanced -or -not $top.AtBoundary -or $top.Advanced) {
+    throw 'Measured Details boundary classification did not preserve the last valid row search.'
+}
+foreach ($line in @(
+    $scroll15.Replace('handled=1','handled=0'),
+    $scroll15.Replace('672.0->720.0','672.0->672.0'),
+    $scroll15.Replace('672.0->720.0','672.0->1600.0'),
+    $scroll15.Replace('delta=48.0','delta=-48.0'),
+    $scroll15.Replace('viewport=540.0','viewport=0.0'),
+    $scroll15.Replace('content=2048.0','content=NaN')
+)) {
+    $rejected = $false
+    try { $null = Get-HenkaMeasuredDetailsScrollState -Line $line -Direction 1 } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Invalid/stalled Details scroll was admitted.' }
+}
+$reflowRejected = $false
+try { $null = Get-HenkaMeasuredDetailsScrollState -Line $scroll15 -Direction 1 -Previous $state14 } catch {
+    $reflowRejected = $_.Exception.Message -like 'Details scroll geometry changed without a semantic edit:*'
+}
+if (-not $reflowRejected) { throw 'Actual Red Details trace did not reject visibility-driven reflow.' }
+$green14 = $scroll14.Replace('content=1946.0','content=2150.0')
+$green15 = $scroll15.Replace('content=2048.0','content=2150.0')
+$stable = Get-HenkaMeasuredDetailsScrollState -Line $green14 -Direction 1
+$stable = Get-HenkaMeasuredDetailsScrollState -Line $green15 -Direction 1 -Previous $stable
+if (-not $stable.Advanced -or $stable.Content -ne 2150.0) { throw 'Stable Details geometry rejected valid sequential input.' }
+Write-Output '[pass] Actual Details reflow is rejected, stable receipt continuity and direction/bounds remain enforced.'
+
+
+# Exercise the actual measured seeker rather than only its receipt parser.
+# This fixture models a stable native flow and separately rejects a reflow; no product click is synthesized.
+# Exact native application interaction is independently required by the
+# packaged product gate.
+& {
+    $finder = $checkerAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'Find-HenkaPackagedDetailsControl'
+    }, $true)
+    if ($null -eq $finder) { throw 'Packaged Details seeker is missing.' }
+    . ([scriptblock]::Create($finder.Extent.Text))
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('henka-details-seeker-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($root) | Out-Null
+    try {
+        $automationInputPath = Join-Path $root 'input.events'
+        $stdoutPath = Join-Path $root 'stdout.log'
+        $encoding = [Text.UTF8Encoding]::new($false)
+        [IO.File]::WriteAllText($automationInputPath, '', $encoding)
+        $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=17 .* expanded=0\.$'
+        $row = 'HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=17 x=846.0 y=484.0 width=295.0 height=28.0 expanded=0.'
+        [IO.File]::WriteAllText($stdoutPath, $row + [Environment]::NewLine, $encoding)
+        $start = Get-FileLengthSafe -Path $stdoutPath
+        # This callback represents a synchronous deterministic fixture, not
+        # a timeout waiver for the real product. Shared log-wait tests above
+        # separately cover true partial writes and bounded waiting.
+        function Wait-FileContainsAfterOffset {
+            param($Path, $Pattern, $StartingOffset, $TimeoutMilliseconds)
+            $bytes = [IO.File]::ReadAllBytes($Path)
+            if ($bytes.Length -le $StartingOffset) { return $false }
+            $text = [Text.Encoding]::UTF8.GetString($bytes, [int]$StartingOffset, $bytes.Length - [int]$StartingOffset)
+            return [Regex]::IsMatch((Normalize-HenkaLogLineEndings -Text $text), $Pattern, [Text.RegularExpressions.RegexOptions]::Multiline)
+        }
+        $fixtureReflow = $false
+        function Send-HenkaBackgroundFramebufferScroll {
+            param($Handle, $FramebufferWidth, $FramebufferHeight, $FramebufferX, $FramebufferY, $WheelDelta)
+            if ($WheelDelta -ne -1) { throw 'Unexpected fixture scroll direction.' }
+            $nl = [Environment]::NewLine
+            [IO.File]::AppendAllText($automationInputPath, 'move 1246 394' + $nl + 'wheel 0 -1' + $nl, $encoding)
+            $record = [IO.File]::ReadAllLines($automationInputPath).Length
+            $step = [int]($record / 2)
+            if ($step -gt 17) { throw 'Measured seeker overshot the newly exposed row.' }
+            $content = if ($fixtureReflow -and $step -le 14) { 1946 } else { 2048 }
+            $before = ($step - 1) * 48
+            $after = $step * 48
+            $line = "HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=$record point=(1246.0,394.0) content=$content.0 viewport=540.0 delta=48.0 offset=$before.0->$after.0 handled=1 authored=1 document=2"
+            [IO.File]::AppendAllText($stdoutPath, $line + $nl, $encoding)
+            if ($step -eq 17) { [IO.File]::AppendAllText($stdoutPath, $row + $nl, $encoding) }
+            [IO.File]::AppendAllText($stdoutPath, "input_frame_complete record=$record frame=$record" + $nl, $encoding)
+        }
+        $arguments = @{
+            Handle = [IntPtr]::new(1); FramebufferWidth = 1280; FramebufferHeight = 720
+            DetailsX = 830; DetailsY = 97; DetailsWidth = 435; DetailsHeight = 540
+            StdoutPath = $stdoutPath; Pattern = $rowPattern; StartingOffset = $start
+            Description = 'fixture Actions'
+        }
+        $result = Find-HenkaPackagedDetailsControl @arguments
+        if (-not $result.Match.Success -or [IO.File]::ReadAllLines($automationInputPath).Length -ne 34) {
+            throw 'Measured seeker reused the stale pre-selection row or stopped at the old 14-scroll budget.'
+        }
+        Write-Output '[pass] Packaged Details seeker rejects stale geometry and reaches stable content beyond 14 native scrolls.'
+        # Same mocked native events, now with the actual previously observed
+        # geometry change at event 15. No new semantic edit occurred.
+        $fixtureReflow = $true
+        [IO.File]::WriteAllText($automationInputPath, '', $encoding)
+        [IO.File]::WriteAllText($stdoutPath, $row + [Environment]::NewLine, $encoding)
+        $rejected = $false
+        try { $null = Find-HenkaPackagedDetailsControl @arguments } catch {
+            $rejected = $_.Exception.Message -like 'Details scroll geometry changed without a semantic edit:*'
+        }
+        if (-not $rejected -or [IO.File]::ReadAllLines($automationInputPath).Length -ne 30) {
+            throw 'Measured seeker accepted reflow or rejected before its exact causal change.'
+        }
+        Write-Output '[pass] Packaged Details seeker rejects actual visibility-driven reflow on its exact causal input.'
+    } finally {
+        [IO.File]::Delete((Join-Path $root 'stdout.log'))
+        [IO.File]::Delete((Join-Path $root 'input.events'))
+        [IO.Directory]::Delete($root, $false)
     }
 }
 

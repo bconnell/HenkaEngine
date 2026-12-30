@@ -198,7 +198,7 @@ static inline henka_result sandbox3d_capture_scene_material(
  * equality, including reloadable texture descriptors. A collision or corrupt
  * checkpoint never mutates the cached definition. */
 static inline henka_result sandbox3d_restore_scene_material_definition(
-    henka_asset_manager* assets,const sandbox3d_native_scene_metadata* decoded,const henka_material* base_template)
+    henka_asset_manager* assets,const char* root,const sandbox3d_native_scene_metadata* decoded,const henka_material* base_template)
 {
     if (!assets || !decoded || !decoded->definition || !base_template) return HENKA_ERROR_INVALID_ARGUMENT;
     const henka_material_asset* cached=NULL;
@@ -212,9 +212,11 @@ static inline henka_result sandbox3d_restore_scene_material_definition(
         if (r==HENKA_SUCCESS && (meta.reload_supported || !meta.loaded || meta.fallback)) r=HENKA_ERROR_ASSET_SOURCE;
         if (r==HENKA_SUCCESS) r=henka_assets_get_material_asset_material(cached,&base);
         if (r==HENKA_SUCCESS && !sandbox3d_native_basic_material(assets,&base)) r=HENKA_ERROR_ASSET_SOURCE;
+        if (r==HENKA_SUCCESS)
+            r=henka_assets_validate_project_material_texture_sources(assets,root,&base);
     }
     else if (r==HENKA_ERROR_UNKNOWN)
-        r=henka_assets_decode_native_material_settings(assets,decoded->definition,base_template,&base);
+        r=henka_assets_decode_native_material_settings_in_root(assets,root,decoded->definition,base_template,&base);
     henka_settings* canonical=NULL;
     if (r==HENKA_SUCCESS) r=henka_assets_encode_native_material_settings(assets,&base,&canonical);
     if (r==HENKA_SUCCESS && !henka_settings_equal(canonical,decoded->definition)) r=HENKA_ERROR_ASSET_SOURCE;

@@ -59,8 +59,7 @@ typedef struct authoring_edge_lookup_entry
 typedef enum authoring_id_lookup_state
 {
     AUTHORING_ID_LOOKUP_EMPTY = 0U,
-    AUTHORING_ID_LOOKUP_OCCUPIED,
-    AUTHORING_ID_LOOKUP_DELETED
+    AUTHORING_ID_LOOKUP_OCCUPIED
 } authoring_id_lookup_state;
 
 typedef struct authoring_id_lookup_entry
@@ -568,7 +567,6 @@ static bool authoring_id_lookup_insert(
     size_t physical_slot)
 {
     size_t probe;
-    size_t deleted = SIZE_MAX;
 
     if (entries == NULL || capacity == 0U || id == 0U || id == HENKA_AUTHORING_INVALID_ID ||
         physical_slot == SIZE_MAX)
@@ -587,28 +585,14 @@ static bool authoring_id_lookup_insert(
                 return false;
             }
         }
-        else if (entry->state == AUTHORING_ID_LOOKUP_DELETED)
-        {
-            if (deleted == SIZE_MAX) deleted = probe;
-        }
         else
         {
-            if (deleted != SIZE_MAX) entry = &entries[deleted];
             entry->id = id;
             entry->physical_slot = physical_slot;
             entry->state = AUTHORING_ID_LOOKUP_OCCUPIED;
             return true;
         }
         probe = (probe + 1U) & (capacity - 1U);
-    }
-
-    if (deleted != SIZE_MAX)
-    {
-        authoring_id_lookup_entry* entry = &entries[deleted];
-        entry->id = id;
-        entry->physical_slot = physical_slot;
-        entry->state = AUTHORING_ID_LOOKUP_OCCUPIED;
-        return true;
     }
     return false;
 }
@@ -628,16 +612,37 @@ static bool authoring_id_lookup_remove(
     probe = authoring_id_lookup_hash(id, capacity);
     for (size_t attempt = 0U; attempt < capacity; ++attempt)
     {
-        authoring_id_lookup_entry* entry = &entries[probe];
+        const authoring_id_lookup_entry* entry = &entries[probe];
         if (entry->state == AUTHORING_ID_LOOKUP_EMPTY)
         {
             return false;
         }
         if (entry->state == AUTHORING_ID_LOOKUP_OCCUPIED && entry->id == id)
         {
-            entry->id = 0U;
-            entry->physical_slot = SIZE_MAX;
-            entry->state = AUTHORING_ID_LOOKUP_DELETED;
+            /* Back-shift only mappings whose linear probe path crosses the
+             * hole. Distances are modulo this power-of-two capacity, so
+             * clusters wrapping at the end of the table remain searchable.
+             * No tombstones accumulate during long-lived mesh editing, and
+             * neither physical components nor their logical IDs are moved. */
+            const size_t mask = capacity - 1U;
+            size_t hole = probe;
+            size_t scan = (probe + 1U) & mask;
+            for (size_t count = 1U; count < capacity; ++count)
+            {
+                const authoring_id_lookup_entry* next = &entries[scan];
+                if (next->state == AUTHORING_ID_LOOKUP_EMPTY)
+                {
+                    break;
+                }
+                const size_t home = authoring_id_lookup_hash(next->id, capacity);
+                if (((hole - home) & mask) < ((scan - home) & mask))
+                {
+                    entries[hole] = *next;
+                    hole = scan;
+                }
+                scan = (scan + 1U) & mask;
+            }
+            entries[hole] = (authoring_id_lookup_entry){0};
             return true;
         }
         probe = (probe + 1U) & (capacity - 1U);
@@ -655,20 +660,44 @@ static void authoring_id_lookup_clear(authoring_id_lookup_entry* entries, size_t
 
 static size_t authoring_vertex_slot(const henka_authoring_mesh* mesh, henka_authoring_vertex_id id)
 {
-    return mesh == NULL ? SIZE_MAX : authoring_id_lookup_find(
-        mesh->vertex_lookup, mesh->vertex_lookup_capacity, id);
+    if (mesh == NULL || id == 0U || id == HENKA_AUTHORING_INVALID_ID)
+        return SIZE_MAX;
+    /* Fresh and unchanged dense meshes commonly retain their original
+     * physical slot. Verify the exact component identity before avoiding a
+     * hash probe; reused/holey/high-ID storage still uses the canonical map. */
+    const size_t direct = (size_t)id - 1U;
+    if (direct < mesh->desc.max_vertices && mesh->vertices[direct].active &&
+        mesh->vertices[direct].id == id)
+        return direct;
+    return authoring_id_lookup_find(mesh->vertex_lookup, mesh->vertex_lookup_capacity, id);
 }
 
 static size_t authoring_edge_slot(const henka_authoring_mesh* mesh, henka_authoring_edge_id id)
 {
-    return mesh == NULL ? SIZE_MAX : authoring_id_lookup_find(
-        mesh->edge_id_lookup, mesh->edge_id_lookup_capacity, id);
+    if (mesh == NULL || id == 0U || id == HENKA_AUTHORING_INVALID_ID)
+        return SIZE_MAX;
+    /* Fresh and unchanged dense meshes commonly retain their original
+     * physical slot. Verify the exact component identity before avoiding a
+     * hash probe; reused/holey/high-ID storage still uses the canonical map. */
+    const size_t direct = (size_t)id - 1U;
+    if (direct < mesh->desc.max_edges && mesh->edges[direct].active &&
+        mesh->edges[direct].id == id)
+        return direct;
+    return authoring_id_lookup_find(mesh->edge_id_lookup, mesh->edge_id_lookup_capacity, id);
 }
 
 static size_t authoring_face_slot(const henka_authoring_mesh* mesh, henka_authoring_face_id id)
 {
-    return mesh == NULL ? SIZE_MAX : authoring_id_lookup_find(
-        mesh->face_lookup, mesh->face_lookup_capacity, id);
+    if (mesh == NULL || id == 0U || id == HENKA_AUTHORING_INVALID_ID)
+        return SIZE_MAX;
+    /* Fresh and unchanged dense meshes commonly retain their original
+     * physical slot. Verify the exact component identity before avoiding a
+     * hash probe; reused/holey/high-ID storage still uses the canonical map. */
+    const size_t direct = (size_t)id - 1U;
+    if (direct < mesh->desc.max_faces && mesh->faces[direct].active &&
+        mesh->faces[direct].id == id)
+        return direct;
+    return authoring_id_lookup_find(mesh->face_lookup, mesh->face_lookup_capacity, id);
 }
 
 static size_t authoring_lookup_capacity_for(size_t max_components)
@@ -1568,7 +1597,7 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         if (!vertex->active)
         {
             if (index < mesh->next_free_vertex_slot || vertex->id != 0U ||
-                authoring_vertex_slot(mesh, vertex->id) != SIZE_MAX)
+                authoring_id_lookup_find(mesh->vertex_lookup, mesh->vertex_lookup_capacity, vertex->id) != SIZE_MAX)
             {
                 return false;
             }
@@ -1576,7 +1605,7 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         }
         ++active_vertices;
         if (vertex->id == 0U || vertex->id == HENKA_AUTHORING_INVALID_ID ||
-            authoring_vertex_slot(mesh, vertex->id) != index ||
+            authoring_id_lookup_find(mesh->vertex_lookup, mesh->vertex_lookup_capacity, vertex->id) != index ||
             (mesh->next_vertex_id != HENKA_AUTHORING_INVALID_ID && vertex->id >= mesh->next_vertex_id) ||
             !authoring_finite_vec3(vertex->position) || !authoring_finite_vec2(vertex->uv))
         {
@@ -1589,7 +1618,7 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         size_t face_index;
         if (!edge->active)
         {
-            if (edge->id != 0U || authoring_edge_slot(mesh, edge->id) != SIZE_MAX)
+            if (edge->id != 0U || authoring_id_lookup_find(mesh->edge_id_lookup, mesh->edge_id_lookup_capacity, edge->id) != SIZE_MAX)
             {
                 return false;
             }
@@ -1597,7 +1626,7 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         }
         ++active_edges;
         if (edge->id == 0U || edge->id == HENKA_AUTHORING_INVALID_ID ||
-            authoring_edge_slot(mesh, edge->id) != index ||
+            authoring_id_lookup_find(mesh->edge_id_lookup, mesh->edge_id_lookup_capacity, edge->id) != index ||
             (mesh->next_edge_id != HENKA_AUTHORING_INVALID_ID && edge->id >= mesh->next_edge_id) ||
             edge->vertices[0] >= edge->vertices[1] || edge->face_count > 2U ||
             henka_authoring_mesh_get_vertex(mesh, edge->vertices[0]) == NULL ||
@@ -1643,7 +1672,7 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         size_t corner;
         if (!face->active)
         {
-            if (face->id != 0U || authoring_face_slot(mesh, face->id) != SIZE_MAX ||
+            if (face->id != 0U || authoring_id_lookup_find(mesh->face_lookup, mesh->face_lookup_capacity, face->id) != SIZE_MAX ||
                 face->vertices != NULL || face->edges != NULL || face->uvs != NULL)
             {
                 return false;
@@ -1652,7 +1681,7 @@ bool henka_authoring_mesh_validate(const henka_authoring_mesh* mesh)
         }
         ++active_faces;
         if (face->id == 0U || face->id == HENKA_AUTHORING_INVALID_ID ||
-            authoring_face_slot(mesh, face->id) != index ||
+            authoring_id_lookup_find(mesh->face_lookup, mesh->face_lookup_capacity, face->id) != index ||
             (mesh->next_face_id != HENKA_AUTHORING_INVALID_ID && face->id >= mesh->next_face_id) ||
             face->corner_count < 3U ||
             face->corner_count > mesh->desc.max_face_corners || face->vertices == NULL ||
@@ -3043,28 +3072,6 @@ static henka_vec3 authoring_face_normal(const henka_authoring_mesh* mesh, const 
     return (henka_vec3){(float)n[0], (float)n[1], (float)n[2]};
 }
 
-static bool authoring_face_has_hard_edge_at_vertex(
-    const henka_authoring_mesh* mesh,
-    const henka_authoring_face* face,
-    henka_authoring_vertex_id vertex_id)
-{
-    size_t corner;
-    if (mesh == NULL || face == NULL || !face->active || !face->smooth)
-    {
-        return false;
-    }
-    for (corner = 0U; corner < face->corner_count; ++corner)
-    {
-        const henka_authoring_edge* edge = authoring_edge_const(mesh, face->edges[corner]);
-        if (edge != NULL && edge->hard &&
-            (edge->vertices[0] == vertex_id || edge->vertices[1] == vertex_id))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 henka_result henka_authoring_mesh_face_tessellation(
     const henka_authoring_mesh* mesh, henka_authoring_face_id id,
     henka_authoring_triangle_corners** out)
@@ -3139,6 +3146,7 @@ henka_result henka_authoring_mesh_face_tessellation(
 
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data)
 {
+    enum { SMOOTH_NORMAL_PRESENT = 1U, FACE_HARD_ENDPOINT = 2U };
     henka_vec3* face_normals = NULL;
     henka_vec3* smooth_vertex_normals = NULL;
     unsigned char* smooth_vertex_normal_valid = NULL;
@@ -3270,6 +3278,31 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
         {
             continue;
         }
+        /* Mark hard-edge endpoints once for this face, using a transient
+         * second bit in the already-owned vertex status array. This also
+         * handles repeated vertex references in accepted legacy meshes;
+         * unlike scanning every edge for every corner, the work is linear
+         * in the polygon's corner count. Clear the transient marks before
+         * proceeding to the next face. */
+        bool hard_edge_seen = false;
+        for (corner = 0U; corner < face->corner_count; ++corner)
+        {
+            const henka_authoring_edge* edge = authoring_edge_const(mesh, face->edges[corner]);
+            if (edge != NULL && edge->hard)
+            {
+                for (size_t endpoint = 0U; endpoint < 2U; ++endpoint)
+                {
+                    const size_t slot = authoring_vertex_slot(mesh, edge->vertices[endpoint]);
+                    if (slot >= mesh->desc.max_vertices)
+                    {
+                        result = HENKA_ERROR_INVALID_ARGUMENT;
+                        goto cleanup;
+                    }
+                    smooth_vertex_normal_valid[slot] |= FACE_HARD_ENDPOINT;
+                }
+                hard_edge_seen = true;
+            }
+        }
         for (corner = 0U; corner < face->corner_count; ++corner)
         {
             const henka_authoring_vertex_id vertex_id = face->vertices[corner];
@@ -3279,12 +3312,20 @@ henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, hen
                 result = HENKA_ERROR_INVALID_ARGUMENT;
                 goto cleanup;
             }
-            if (!authoring_face_has_hard_edge_at_vertex(mesh, face, vertex_id))
+            if ((smooth_vertex_normal_valid[vertex_index] & FACE_HARD_ENDPOINT) == 0U)
             {
                 smooth_vertex_normals[vertex_index] = henka_vec3_add(
                     smooth_vertex_normals[vertex_index],
                     face_normals[face_index]);
-                smooth_vertex_normal_valid[vertex_index] = 1U;
+                smooth_vertex_normal_valid[vertex_index] |= SMOOTH_NORMAL_PRESENT;
+            }
+        }
+        if (hard_edge_seen)
+        {
+            for (corner = 0U; corner < face->corner_count; ++corner)
+            {
+                const size_t slot = authoring_vertex_slot(mesh, face->vertices[corner]);
+                smooth_vertex_normal_valid[slot] &= SMOOTH_NORMAL_PRESENT;
             }
         }
     }

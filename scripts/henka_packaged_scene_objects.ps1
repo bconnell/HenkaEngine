@@ -93,7 +93,11 @@ function Get-HenkaSceneObjectsLayoutReport {
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    # LogIndex is a character index in the canonical LF-normalized log,
+    # matching Get-LastLogRegexMatch. Raw CRLF indexes drift over long runs.
     $text = Read-HenkaSharedText -Path $Path
+    if ([string]::IsNullOrEmpty($text)) { return $null }
+    $text = Normalize-HenkaLogLineEndings -Text $text
     $number = '[-0-9.]+'
     $layoutPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready ' +
         'panel_x=(?<panelX>' + $number + ') panel_y=(?<panelY>' + $number + ') ' +
@@ -145,7 +149,11 @@ function Get-HenkaSceneObjectsUnselectedVisibleRow {
     )
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    # LogIndex is a character index in the canonical LF-normalized log,
+    # matching Get-LastLogRegexMatch. Raw CRLF indexes drift over long runs.
     $text = Read-HenkaSharedText -Path $Path
+    if ([string]::IsNullOrEmpty($text)) { return $null }
+    $text = Normalize-HenkaLogLineEndings -Text $text
     $layoutReport = Get-HenkaSceneObjectsLayoutReport -Path $Path
     if ($null -eq $layoutReport) { return $null }
     $layout = $layoutReport.Match
@@ -521,12 +529,25 @@ function Find-HenkaSceneObjectsRowAuthorityThroughPager {
         ') visible_line_capacity=(?<visibleCapacity>\d+) formatter=[a-z-]+ text_x=' + $number +
         ' text_y=' + $number + ' hitbox_uses_same_row_rect=(?<sameRect>1) clicked=[01]\.'
 
-    $pager = Get-HenkaSceneObjectsPagerReport -Path $StdoutPath
-    if ($null -eq $pager) {
+    $layout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $layout) { return $null }
+    $targetRow = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
+    # No current pager is drawn for a single-page layout. Historical pager
+    # telemetry cannot establish current row authority.
+    if ($layout.PageCount -eq 1) {
+        if ($null -ne $targetRow -and $targetRow.Index -gt $layout.LogIndex -and
+            $targetRow.Groups['page'].Value -eq '0' -and
+            $targetRow.Groups['pageCount'].Value -eq '1') {
+            return $targetRow
+        }
         return $null
     }
 
-    $targetRow = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
+    $pager = Get-HenkaSceneObjectsPagerReport -Path $StdoutPath
+    if ($null -eq $pager -or $pager.Page -ne $layout.Page -or
+        $pager.PageCount -ne $layout.PageCount -or $pager.LogIndex -le $layout.LogIndex) {
+        return $null
+    }
     if ($null -ne $targetRow -and
         (Test-HenkaSceneObjectsRowAuthorityCurrent -Path $StdoutPath -Row $targetRow -Pager $pager)) {
         return $targetRow

@@ -222,6 +222,7 @@ typedef struct henka_asset_texture_entry
     size_t runtime_recipe_size;
     char* key;
     char* source_path;
+    char* source_root;
     char* display_name;
     henka_texture* texture;
     bool owns_texture;
@@ -305,6 +306,7 @@ struct henka_material_asset
     char* key;
     char* source_path;
     char* resolved_path;
+    char* source_root;
     char* display_name;
     char* owned_runtime_name;
     henka_material material;
@@ -997,10 +999,10 @@ henka_result henka_material_asset_file_save(
     const char* resolved_path,
     const henka_material* material);
 henka_result henka_material_asset_settings_decode(
-    henka_asset_manager* manager,const henka_settings* settings,
+    henka_asset_manager* manager,const char* root,const henka_settings* settings,
     const henka_material* material_template,henka_material* out_material);
 henka_result henka_material_asset_file_load(
-    henka_asset_manager* manager,
+    henka_asset_manager* manager,const char* root,
     const char* resolved_path,
     const henka_material* material_template,
     henka_material* out_material);

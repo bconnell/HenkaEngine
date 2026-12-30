@@ -397,6 +397,94 @@ static double fixture_cyan_upper_centroid(const char* path)
     return sum/(double)count/(double)width;
 }
 
+static void test_native_source_transaction_sharing(henka_engine* engine, const char* parent)
+{
+    char root[256],path[512],shared_path[512];
+    assert(snprintf(root,sizeof(root),"%s/source-sharing",parent)>0 && CREATE_DIRECTORY(root)==0);
+    const henka_authoring_mesh_desc desc={16,32,16,4};
+    henka_authoring_mesh* box=NULL;
+    assert(henka_authoring_mesh_create_box(&desc,2,3,4,&box)==HENKA_SUCCESS);
+    assert(snprintf(shared_path,sizeof(shared_path),"%s/shared.hams",root)>0);
+    assert(henka_authoring_mesh_save_file_new(box,shared_path)==HENKA_SUCCESS);
+    assert(snprintf(path,sizeof(path),"%s/distinct.hams",root)>0);
+    assert(henka_authoring_mesh_save_file_new(box,path)==HENKA_SUCCESS);
+    henka_authoring_mesh_destroy(box);box=NULL;
+    henka_scene_document* document=NULL;
+    assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    henka_scene_document_id ids[3]={0};
+    for (size_t i=0;i<3;++i)
+    {
+        henka_scene_document_object object=henka_scene_document_object_default();
+        assert(snprintf(object.name,sizeof(object.name),"Native instance %zu",i)>0);
+        object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+        assert(snprintf(object.source.path,sizeof(object.source.path),"%s",i==2?"distinct.hams":"shared.hams")>0);
+        object.transform.position.x=(float)i*4.0f;
+        object.renderer.material_override=true;
+        object.renderer.base_color=(henka_vec4){0.2f+(float)i*.2f,0.3f,0.4f,1.0f};
+        assert(henka_scene_document_add_object(document,&object,&ids[i])==HENKA_SUCCESS);
+    }
+    assert(henka_scene_document_save_file(document,root,"scene.hscene")==HENKA_SUCCESS);
+    henka_scene* scene=NULL;sandbox3d_game_authoring* authoring=NULL;
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&scene,&authoring)==HENKA_SUCCESS);
+    henka_entity entities[3];henka_mesh* meshes[3]={0};
+    for (size_t i=0;i<3;++i)
+    {
+        henka_bounds bounds;henka_material material;henka_transform transform;
+        assert(sandbox3d_game_authoring_get_entity_for_document_id(authoring,ids[i],&entities[i])==HENKA_SUCCESS);
+        assert(henka_scene_get_entity_mesh(scene,entities[i],&meshes[i])==HENKA_SUCCESS && meshes[i]);
+        assert(henka_scene_get_entity_local_bounds(scene,entities[i],&bounds)==HENKA_SUCCESS && fabsf(bounds.extents.x-1)<1e-5f);
+        assert(henka_scene_get_entity_material(scene,entities[i],&material)==HENKA_SUCCESS && fabsf(material.base_color.x-(0.2f+(float)i*.2f))<1e-5f);
+        assert(henka_scene_get_entity_transform(scene,entities[i],&transform)==HENKA_SUCCESS && transform.position.x==(float)i*4.0f);
+    }
+    printf("Exact native source identity: same=%d distinct=%d\n",meshes[0]==meshes[1],meshes[0]!=meshes[2]);fflush(stdout);
+    assert(meshes[0]==meshes[1] && meshes[0]!=meshes[2]);
+    henka_entity borrower=henka_scene_create_entity_named(scene,"Non-document mesh borrower");
+    assert(borrower!=HENKA_INVALID_ENTITY);
+    henka_scene_geometry_change geometry={0};
+    geometry.entity=borrower;geometry.mesh=meshes[0];
+    assert(henka_scene_get_entity_local_bounds(scene,entities[0],&geometry.bounds)==HENKA_SUCCESS);
+    assert(henka_scene_set_geometry_batch(scene,&geometry,1)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_create_box(&desc,6,3,4,&box)==HENKA_SUCCESS);
+    henka_mesh* edited=NULL;
+    assert(henka_mesh_create_from_authoring_mesh(engine,box,&edited)==HENKA_SUCCESS);
+    geometry.entity=entities[0];geometry.mesh=edited;
+    assert(henka_authoring_mesh_get_bounds(box,&geometry.bounds.center,&geometry.bounds.extents)==HENKA_SUCCESS);
+    assert(henka_scene_set_geometry_batch(scene,&geometry,1)==HENKA_SUCCESS);
+    henka_mesh* check=NULL;
+    assert(henka_scene_get_entity_mesh(scene,entities[1],&check)==HENKA_SUCCESS && check==meshes[0]);
+    assert(henka_authoring_mesh_save_file(box,shared_path)==HENKA_SUCCESS);
+    henka_authoring_mesh_destroy(box);box=NULL;
+    assert(sandbox3d_game_authoring_reload(authoring,root)==HENKA_SUCCESS);
+    henka_mesh_destroy(edited);
+    henka_mesh* fresh[3]={0};
+    for(size_t i=0;i<3;++i)
+    {
+        henka_bounds bounds;
+        assert(henka_scene_get_entity_mesh(scene,entities[i],&fresh[i])==HENKA_SUCCESS && fresh[i]);
+        assert(henka_scene_get_entity_local_bounds(scene,entities[i],&bounds)==HENKA_SUCCESS);
+        assert(fabsf(bounds.extents.x-(i==2?1.0f:3.0f))<1e-5f);
+    }
+    assert(fresh[0]==fresh[1] && fresh[0]!=fresh[2] && fresh[0]!=meshes[0]);
+    assert(henka_scene_get_entity_mesh(scene,borrower,&check)==HENKA_SUCCESS && check==meshes[0]);
+    /* A later invalid source must not publish any earlier prepared mesh. */
+    henka_scene_document_object object;
+    assert(henka_scene_document_get_object(document,ids[2],&object)==HENKA_SUCCESS);
+    assert(snprintf(object.source.path,sizeof(object.source.path),"missing.hams")>0);
+    assert(henka_scene_document_set_object(document,&object)==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(document,root,"scene.hscene")==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_reload(authoring,root)!=HENKA_SUCCESS);
+    for(size_t i=0;i<3;++i)
+        assert(henka_scene_get_entity_mesh(scene,entities[i],&check)==HENKA_SUCCESS && check==fresh[i]);
+    assert(henka_scene_get_entity_mesh(scene,borrower,&check)==HENKA_SUCCESS && check==meshes[0]);
+    sandbox3d_game_authoring_destroy(authoring);henka_scene_destroy(scene);henka_scene_document_destroy(document);
+    assert(remove(shared_path)==0);
+    assert(snprintf(path,sizeof(path),"%s/distinct.hams",root)>0 && remove(path)==0);
+    assert(snprintf(path,sizeof(path),"%s/scene.hscene",root)>0 && remove(path)==0);
+    /* Explicit Open without Save should not create a project manifest. */
+    assert(REMOVE_DIRECTORY(root)==0);
+    puts("Native source sharing, independent instance edits, fresh reload, external borrower and rollback PASS");
+}
+
 static void test_native_play_animation(henka_engine* engine,const char* parent)
 {
     char root[256],path[512],captures[3][512];
@@ -1963,6 +2051,7 @@ int main(int argc,char** argv)
     const size_t external_baseline=henka_memory_get_allocation_count();
     assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
     test_native_terrain_reload(engine,root,box);
+    test_native_source_transaction_sharing(engine,root);
     test_native_play_animation(engine,root);
     assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,
         &reopened_scene,&reopened)==HENKA_SUCCESS);
@@ -2106,7 +2195,7 @@ int main(int argc,char** argv)
     henka_settings* runtime_settings=NULL;
     assert(sandbox3d_scene_metadata_load(root,&runtime_doc,&runtime_settings,&conflict)==HENKA_SUCCESS);
     assert(henka_settings_set_string(conflict.definition,"part.0.material.roughness","0.5")==HENKA_SUCCESS);
-    assert(sandbox3d_restore_scene_material_definition(assets,&conflict,&runtime_base)!=HENKA_SUCCESS);
+    assert(sandbox3d_restore_scene_material_definition(assets,root,&conflict,&runtime_base)!=HENKA_SUCCESS);
     assert(henka_assets_get_material_asset_material(previous_definition,&runtime_base)==HENKA_SUCCESS && runtime_base.roughness==0.25f);
     sandbox3d_scene_metadata_destroy(&conflict);henka_settings_destroy(runtime_settings);
     /* Entity identifiers can repeat across scenes. Content-derived definition

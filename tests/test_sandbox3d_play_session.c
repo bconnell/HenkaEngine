@@ -563,6 +563,31 @@ static void test_write_u32(unsigned char* bytes, size_t offset, uint32_t value)
     bytes[offset + 3U] = (unsigned char)((value >> 24U) & 0xffU);
 }
 
+static bool test_reserve_audio_path(char* path, size_t size)
+{
+    for (uint32_t i = 0U; ; ++i)
+    {
+        const int n = snprintf(path, size, "build/test_tmp/play_owned_%llu_%u.wav",
+            (unsigned long long)time(NULL), (unsigned)i);
+        if (n <= 0 || (size_t)n >= size) return false;
+        FILE* file = NULL;
+#if defined(_WIN32)
+        const int error = fopen_s(&file, path, "wbx");
+#else
+        errno = 0;
+        file = fopen(path, "wbx");
+        const int error = errno;
+#endif
+        if (file)
+        {
+            if (fclose(file) == 0) return true;
+            (void)remove(path);
+            return false;
+        }
+        if (error != EEXIST || i == UINT32_MAX) return false;
+    }
+}
+
 static bool test_write_audio_fixture(const char* path)
 {
     const size_t frame_count = 128U;
@@ -982,11 +1007,81 @@ done:
 #undef DOOR_PLAY
 }
 
+static bool test_project_audio_source(bool streaming, bool use_engine_fallback)
+{
+    const size_t baseline = henka_memory_get_allocation_count();
+    char path[96];
+    bool owned = false;
+    henka_engine engine = {0};
+    henka_asset_manager* assets = henka_calloc(1U, sizeof(*assets));
+    henka_scene_document* doc = NULL;
+    henka_scene* scene = NULL;
+    henka_physics_world* world = NULL;
+    henka_audio_system* system = NULL;
+    sandbox3d_scene_document_bridge* bridge = NULL;
+    sandbox3d_play_session* session = NULL;
+    henka_scene_document_object object = henka_scene_document_object_default();
+    henka_scene_document_id id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    float samples[HENKA_AUDIO_OUTPUT_CHANNELS] = {0};
+    bool ok = false;
+    if (!assets) return false;
+    engine.asset_base_path = use_engine_fallback ? "build/test_tmp" : ".";
+    assets->engine = &engine;
+    object.audio.enabled = true;
+    object.audio.streaming = streaming;
+    object.audio.looping = true;
+    owned = test_reserve_audio_path(path, sizeof(path));
+    if (!owned) goto cleanup;
+    const char* relative = path + sizeof("build/test_tmp/") - 1U;
+    if (strlen(relative) >= sizeof(object.audio.clip_path)) goto cleanup;
+    memcpy(object.audio.clip_path, relative, strlen(relative) + 1U);
+    if (!test_write_audio_fixture(path) ||
+        henka_scene_document_create(&doc) != HENKA_SUCCESS ||
+        henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_physics_world_create(&world) != HENKA_SUCCESS ||
+        henka_audio_system_create(&(henka_audio_system_config){0U}, &system) != HENKA_SUCCESS ||
+        henka_scene_document_add_object(doc, &object, &id) != HENKA_SUCCESS ||
+        (entity = henka_scene_create_entity_named(scene, "Project sound")) == HENKA_INVALID_ENTITY ||
+        sandbox3d_scene_document_bridge_create(doc, scene, &bridge) != HENKA_SUCCESS ||
+        sandbox3d_scene_document_bridge_bind(bridge, id, entity) != HENKA_SUCCESS ||
+        sandbox3d_scene_document_bridge_apply_object(bridge, id) != HENKA_SUCCESS ||
+        sandbox3d_play_session_create_with_project_root(bridge, world,
+            use_engine_fallback ? "." : "build/test_tmp", &session) != HENKA_SUCCESS ||
+        sandbox3d_play_session_set_audio_system(session, system) != HENKA_SUCCESS ||
+        sandbox3d_play_session_set_audio_asset_manager(session, assets) != HENKA_SUCCESS ||
+        sandbox3d_play_session_start(session) != HENKA_SUCCESS ||
+        henka_audio_system_get_active_voice_count(system) != 1U ||
+        henka_audio_system_mix(system, samples, 1U) != HENKA_SUCCESS ||
+        fabsf(samples[0]) <= 0.0001f || fabsf(samples[1]) <= 0.0001f ||
+        assets->audio_count != (use_engine_fallback ? 1U : 0U) ||
+        sandbox3d_play_session_stop(session) != HENKA_SUCCESS ||
+        henka_audio_system_get_active_voice_count(system) != 0U) goto cleanup;
+    ok = true;
+cleanup:
+    sandbox3d_play_session_destroy(session);
+    sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);
+    henka_audio_system_destroy(system);
+    henka_asset_manager_destroy(assets);
+    henka_scene_destroy(scene);
+    henka_scene_document_destroy(doc);
+    if (owned && remove(path) != 0) ok = false;
+    return ok && henka_memory_get_allocation_count() == baseline;
+}
+
 int main(void)
 {
+    if (!test_project_audio_source(false, false) || !test_project_audio_source(true, false) ||
+        !test_project_audio_source(false, true) || !test_project_audio_source(true, true))
+    {
+        fprintf(stderr, "Project audio ownership regression failed.\n");
+        return 1;
+    }
     if(!test_persisted_oriented_box_play())return 1;
     if(!test_authored_hinged_door_play())return 1;
-    const char* audio_path = "build/test_tmp/play_session_audio.wav";
+    char audio_path[96];
+    bool owns_audio = false;
     henka_scene_document* document = NULL;
     sandbox3d_scene_document_bridge* bridge = NULL;
     sandbox3d_play_session* session = NULL;
@@ -1059,6 +1154,8 @@ int main(void)
     object.audio.looping = true;
     object.audio.spatial = true;
     object.audio.streaming = true;
+    owns_audio = test_reserve_audio_path(audio_path, sizeof(audio_path));
+    if (!owns_audio) goto cleanup;
     (void)snprintf(object.audio.clip_path, sizeof(object.audio.clip_path), "%s", audio_path);
 
     memset(&asset_engine, 0, sizeof(asset_engine));
@@ -1342,6 +1439,6 @@ cleanup:
     henka_asset_manager_destroy(asset_manager);
     henka_scene_destroy(scene);
     henka_scene_document_destroy(document);
-    remove(audio_path);
+    if (owns_audio && remove(audio_path) != 0) exit_code = 1;
     return exit_code;
 }

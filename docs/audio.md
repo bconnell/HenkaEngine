@@ -21,6 +21,12 @@ service in `engine/include/henka/audio.h`.
   without loading the entire source into resident sample memory. Stream reads
   are single-owner and caller-synchronized, matching the current deterministic
   mixer contract.
+- Native Play checks each enabled emitter against the project root before
+  consulting the engine audio cache. The emitter owns a project clip or
+  stream for its Play lifetime. A missing local file can use packaged engine
+  audio. A rejected path or a malformed project file aborts startup without
+  substituting another recording. Project emitters do not share decoded
+  buffers through the engine cache.
 - The asset manager caches resident clips and metadata-first streams by
   canonical path. A path may expose both borrowed payload forms through one
   manager-owned asset identity; resident clips and streamed payloads can be
@@ -43,7 +49,7 @@ service in `engine/include/henka/audio.h`.
   borrowed objects.
 - Historically, HSCN v3 introduced per-object audio emitter settings and HSCN
   v4 introduced the document-level listener. The current writer emits HSCN
-  v33 with authored hinged doors, otherwise v32 with authored oriented boxes, v31 with interaction proxy parent IDs, v30 with authored precipitation, v29 with extended local lights or v28. The reader accepts HSCN v1 through v33; older versions default fields
+  v34 with custom texture descriptors, otherwise v33 with authored hinged doors, otherwise v32 with authored oriented boxes, v31 with interaction proxy parent IDs, v30 with authored precipitation, v29 with extended local lights or v28. The reader accepts HSCN v1 through v34; older versions default fields
   that were not yet present, and loading a legacy document does not rewrite it.
 
 The headless-safe mixer is the deterministic production-output boundary for

@@ -48,6 +48,7 @@
 #define HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D UINT32_C(4194304)
 #define HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA UINT32_C(8388608)
 #define HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY UINT32_C(16777216)
+#define HENKA_SCENE_DOCUMENT_FLAG_DESCRIPTORS UINT32_C(67108864)
 #define HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR UINT32_C(33554432)
 #define HENKA_SCENE_DOCUMENT_PARTICLE2D_BYTES 88U
 #define HENKA_SCENE_DOCUMENT_CAMERA_PROFILE2D_BYTES 44U
@@ -83,7 +84,7 @@
     HENKA_SCENE_DOCUMENT_FLAG_PLAYER2D | \
     HENKA_SCENE_DOCUMENT_FLAG_CAMERA_PROFILE2D | HENKA_SCENE_DOCUMENT_FLAG_PARALLAX2D | HENKA_SCENE_DOCUMENT_FLAG_REPEAT2D | \
     HENKA_SCENE_DOCUMENT_FLAG_LIGHT2D | HENKA_SCENE_DOCUMENT_FLAG_PARTICLE2D | HENKA_SCENE_DOCUMENT_FLAG_PASSIVE_ANIMATION2D | \
-    HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD | HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D | HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA | HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY | HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR)
+    HENKA_SCENE_DOCUMENT_FLAG_PHYSICS2D_WORLD | HENKA_SCENE_DOCUMENT_FLAG_CONTROLLER2D | HENKA_SCENE_DOCUMENT_FLAG_NATIVE_METADATA | HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY | HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR | HENKA_SCENE_DOCUMENT_FLAG_DESCRIPTORS)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED UINT32_C(1)
 #define HENKA_SCENE_DOCUMENT_BEHAVIOR_KNOWN_FLAGS \
     HENKA_SCENE_DOCUMENT_BEHAVIOR_FLAG_ENABLED
@@ -143,6 +144,9 @@ static bool henka_scene_document_has_precipitation(const henka_scene_document_st
 
 static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
 {
+    for (size_t i = 0U; i < storage->object_count; ++i)
+        if (storage->objects[i].renderer.texture_descriptor_mask)
+            return HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION;
     bool has_proxy=false,has_oriented=false;
     for(size_t i=0U;i<storage->object_count;++i)
     {
@@ -911,17 +915,28 @@ static henka_result henka_scene_document_validate_object(
     }
 
     {
-        if ((renderer->texture_override_mask &
+        if ((renderer->texture_descriptor_mask & ~renderer->texture_override_mask) != 0U ||
+            (renderer->texture_override_mask &
                 ~HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_KNOWN_MASK) != 0U ||
             (renderer->texture_override_mask != 0U &&
                 (!renderer->material_override || renderer->material_path[0] == '\0')))
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
+        size_t slot = 0U;
         for (uint32_t bit = HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_BASE_COLOR;
-             bit <= HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS; bit <<= 1U)
+             bit <= HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS; bit <<= 1U, ++slot)
         {
             const char* path = henka_scene_document_renderer_texture_path(renderer, bit);
+            if (renderer->texture_descriptor_mask & bit)
+            {
+                const henka_texture_descriptor* d = &renderer->texture_descriptors[slot];
+                const henka_texture_descriptor fallback = henka_texture_descriptor_default_color();
+                henka_texture_descriptor canonical;
+                if (!path || !path[0] || henka_texture_descriptor_normalize(d, &canonical) != HENKA_SUCCESS ||
+                    !henka_texture_descriptor_equal(d, &canonical) || henka_texture_descriptor_equal(d, &fallback) ||
+                    (d->anisotropy == 0.0f && signbit(d->anisotropy))) return HENKA_ERROR_INVALID_ARGUMENT;
+            }
             if (path == NULL || henka_scene_document_validate_path(path, true) != HENKA_SUCCESS ||
                 (path[0] != '\0' && (renderer->texture_override_mask & bit) == 0U))
                 return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2452,6 +2467,7 @@ static bool henka_scene_document_payload_size(
             object->renderer.transmission_texture_path,
             object->renderer.thickness_texture_path};
         size_t texture_identity_bytes = sizeof(uint32_t);
+        if (object->renderer.texture_descriptor_mask) texture_identity_bytes += sizeof(uint32_t);
         if (name_length > UINT16_MAX || source_path_length > UINT16_MAX ||
             material_path_length > UINT16_MAX || prompt_length > UINT16_MAX ||
             audio_path_length > UINT16_MAX)
@@ -2462,6 +2478,8 @@ static bool henka_scene_document_payload_size(
              texture_index < sizeof(texture_paths) / sizeof(texture_paths[0]);
              ++texture_index)
         {
+            if (object->renderer.texture_descriptor_mask & (UINT32_C(1) << texture_index))
+                texture_identity_bytes += 32U;
             const size_t texture_path_length = strlen(texture_paths[texture_index]);
             if (texture_path_length > UINT16_MAX ||
                 !henka_scene_document_size_add(
@@ -2715,6 +2733,8 @@ static void henka_scene_document_encode_player2d(henka_scene_document_writer* w,
     henka_scene_document_writer_string(w,p->animation_path);
 }
 
+static void henka_scene_document_encode_descriptor(henka_scene_document_writer* writer,
+    const henka_texture_descriptor* d, uint32_t flags);
 static void henka_scene_document_encode_sprite2d(henka_scene_document_writer* writer,
     const henka_scene_document_sprite2d* s);
 
@@ -2731,6 +2751,7 @@ static void henka_scene_document_encode_object(
     if (object->renderer.material_override) flags |= HENKA_SCENE_DOCUMENT_FLAG_MATERIAL_OVERRIDE;
     if (object->interaction.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_ENABLED;
     if (object->interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID) flags |= HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY;
+    if (object->renderer.texture_descriptor_mask) flags |= HENKA_SCENE_DOCUMENT_FLAG_DESCRIPTORS;
     if (object->hinged_door.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_HINGED_DOOR;
     if (object->physics.enabled) flags |= HENKA_SCENE_DOCUMENT_FLAG_PHYSICS_ENABLED;
     if (object->physics.is_trigger) flags |= HENKA_SCENE_DOCUMENT_FLAG_TRIGGER;
@@ -2898,6 +2919,17 @@ static void henka_scene_document_encode_object(
     henka_scene_document_writer_string(
         writer,
         object->renderer.thickness_texture_path);
+    if (object->renderer.texture_descriptor_mask)
+    {
+        henka_scene_document_writer_u32(writer, object->renderer.texture_descriptor_mask);
+        for (size_t i = 0U; i < 7U; ++i)
+        {
+            if (!(object->renderer.texture_descriptor_mask & (UINT32_C(1) << i))) continue;
+            const henka_texture_descriptor* d = &object->renderer.texture_descriptors[i];
+            henka_scene_document_encode_descriptor(writer, d,
+                (d->generate_mipmaps ? 1U : 0U) | (d->vertical_flip ? 2U : 0U));
+        }
+    }
     henka_scene_document_writer_float(writer, object->interaction.max_distance);
     henka_scene_document_writer_string(writer, object->interaction.prompt);
     if(object->interaction.proxy_parent_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
@@ -3819,6 +3851,21 @@ static bool henka_scene_document_decode_object(
             return false;
         }
     }
+    if (flags & HENKA_SCENE_DOCUMENT_FLAG_DESCRIPTORS)
+    {
+        uint32_t mask;
+        if (format_version < HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION ||
+            !henka_scene_document_reader_u32(reader, &mask) || !mask ||
+            (mask & ~object->renderer.texture_override_mask)) return false;
+        object->renderer.texture_descriptor_mask = mask;
+        for (size_t i = 0U; i < 7U; ++i)
+        {
+            uint32_t descriptor_flags;
+            if ((mask & (UINT32_C(1) << i)) &&
+                (!henka_scene_document_decode_descriptor(reader, &object->renderer.texture_descriptors[i],
+                    &descriptor_flags) || descriptor_flags > 3U)) return false;
+        }
+    }
     if (!henka_scene_document_reader_float(reader, &object->interaction.max_distance) ||
         !henka_scene_document_reader_string(reader, object->interaction.prompt, sizeof(object->interaction.prompt)) ||
         ((flags&HENKA_SCENE_DOCUMENT_FLAG_INTERACTION_PROXY)!=0U &&
@@ -4415,6 +4462,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)

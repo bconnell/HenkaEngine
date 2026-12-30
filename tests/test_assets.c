@@ -1,9 +1,15 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "test_suite.h"
 
 #include <errno.h>
 #include <float.h>
 #include <stdio.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 #include <henka/assets.h>
 #include <henka/engine.h>
@@ -377,6 +383,7 @@ static void henka_test_runtime_material_cannot_reload_matching_gltf_path(void)
     bool gltf_identity_collision_rejected = false;
     bool material_preserved = false;
     bool metadata_preserved = false;
+    const size_t allocation_count_before = henka_memory_get_allocation_count();
 
     memset(&manager, 0, sizeof(manager));
     memset(&engine, 0, sizeof(engine));
@@ -433,6 +440,7 @@ static void henka_test_runtime_material_cannot_reload_matching_gltf_path(void)
         henka_free(manager.material_entries[0]->key);
         henka_free(manager.material_entries[0]->source_path);
         henka_free(manager.material_entries[0]->display_name);
+        henka_free(manager.material_entries[0]->owned_runtime_name);
         henka_free(manager.material_entries[0]);
     }
     henka_free(manager.material_entries);
@@ -443,6 +451,7 @@ static void henka_test_runtime_material_cannot_reload_matching_gltf_path(void)
         gltf_identity_collision_rejected);
     HENKA_TEST_ASSERT(material_preserved);
     HENKA_TEST_ASSERT(metadata_preserved);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocation_count_before);
 }
 
 static bool henka_test_append_file(const char* path, const void* data, size_t size)
@@ -2436,6 +2445,209 @@ static void henka_test_mesh_fallback_retry_preserves_cached_identity(void)
     henka_scene_destroy(scene);
     henka_engine_destroy(engine);
 }
+/* A portable material's dependency is relative to the project, not the executable. */
+static void henka_test_project_material_texture_root(void)
+{
+    const char* root = "build/test_tmp/project-texture-root";
+    const char* relative = "root-only.ppm";
+    const char* path = "build/test_tmp/project-texture-root/root-only.ppm";
+    const char* peer_root = "build/test_tmp/project-texture-peer";
+    const char* peer_path = "build/test_tmp/project-texture-peer/root-only.ppm";
+    const char* retry_path = "build/test_tmp/project-texture-root/retry.ppm";
+    const char* wrong_material_path = "build/test_tmp/project-texture-peer/wrong-root.material";
+#if !defined(_WIN32)
+    const char* alias_path = "build/test_tmp/project-texture-root/alias.ppm";
+    bool owns_alias = false;
+#endif
+    const char* material_path = "build/test_tmp/project-texture-root/example.material";
+    static const char ppm[] = "P6\n2 1\n255\n\xff\x00\x00\x00\xff\x00";
+    static const char peer_ppm[] = "P6\n1 1\n255\n\x00\x00\xff";
+    henka_engine_config config = {0};
+    henka_engine* engine = NULL;
+    henka_asset_manager* manager;
+    henka_shader* shader = NULL;
+    henka_material material = henka_material_default();
+    henka_material loaded = henka_material_default();
+    henka_material_asset* asset = NULL;
+    henka_settings* settings = NULL;
+    henka_asset_metadata metadata = {0};
+    henka_texture_info info = {0};
+    henka_texture* peer = NULL;
+    henka_texture* same = NULL;
+    henka_texture* fallback = NULL;
+    henka_texture* replacement = NULL;
+    henka_material_asset* reloaded_asset = NULL;
+    const henka_texture_descriptor descriptor = henka_texture_descriptor_default_color();
+    bool success = false;
+    const size_t allocation_count_before = henka_memory_get_allocation_count();
+    config.application_name = "Project texture root regression";
+    config.window_width = 320;
+    config.window_height = 240;
+    config.asset_base_path = ".";
+    if (henka_path_ensure_parent_directory(path) != HENKA_SUCCESS ||
+        !henka_test_write_file(path, ppm, sizeof(ppm) - 1U) ||
+        henka_path_ensure_parent_directory(peer_path) != HENKA_SUCCESS ||
+        !henka_test_write_file(peer_path, peer_ppm, sizeof(peer_ppm) - 1U) ||
+        henka_engine_create(&config, &engine) != HENKA_SUCCESS)
+        goto cleanup;
+    manager = henka_engine_get_asset_manager(engine);
+    if (!manager ||
+        henka_assets_load_shader(manager, "assets/shaders/basic_lit.vert",
+            "assets/shaders/basic_lit.frag", &shader) != HENKA_SUCCESS)
+        goto cleanup;
+    material.shader = shader;
+    material.use_texture = true;
+    if (henka_assets_load_texture(manager, "assets/textures/cube_albedo.png",
+            &material.base_color_texture) != HENKA_SUCCESS)
+        goto cleanup;
+    /* The external consumer uses "." while the engine may use its absolute
+     * executable directory. Equivalent roots must retain the original
+     * engine texture pointer without admitting a different project's file. */
+    {
+        henka_texture* alias = NULL;
+        henka_asset_metadata alias_metadata = {0};
+        if (henka_assets_validate_project_texture_source(manager, "./.",
+                material.base_color_texture) != HENKA_SUCCESS ||
+            henka_assets_load_project_texture(manager, "./.",
+                "assets/textures/cube_albedo.png", &descriptor, &alias) != HENKA_SUCCESS ||
+            alias != material.base_color_texture ||
+            henka_assets_get_texture_metadata(manager, alias, &alias_metadata) != HENKA_SUCCESS ||
+            alias_metadata.source_root != NULL || !alias_metadata.loaded || alias_metadata.fallback)
+            goto cleanup;
+    }
+    if (henka_assets_encode_native_material_settings(manager, &material, &settings) != HENKA_SUCCESS ||
+        henka_settings_set_string(settings, "part.0.material.base_color_texture", relative) != HENKA_SUCCESS ||
+        henka_settings_save_file(settings, material_path) != HENKA_SUCCESS)
+        goto cleanup;
+    if (henka_assets_load_native_material_asset(manager, root, "example.material", &material, &asset) != HENKA_SUCCESS ||
+        henka_assets_get_material_asset_material(asset, &loaded) != HENKA_SUCCESS ||
+        henka_assets_get_texture_metadata(manager, loaded.base_color_texture, &metadata) != HENKA_SUCCESS ||
+        henka_texture_get_info(loaded.base_color_texture, &info) != HENKA_SUCCESS)
+        goto cleanup;
+    /* Converting a browser selection to a data slot must keep its project owner. */
+    {
+        henka_texture* normal = NULL;
+        henka_texture* repeated = NULL;
+        henka_asset_metadata selected = {0};
+        henka_texture_info converted = {0};
+        if (sandbox3d_resolve_material_texture_for_slot(manager, loaded.base_color_texture,
+                HENKA_MATERIAL_TEXTURE_SLOT_NORMAL, &normal) != HENKA_SUCCESS ||
+            !normal || normal == loaded.base_color_texture ||
+            henka_assets_get_texture_metadata(manager, normal, &selected) != HENKA_SUCCESS ||
+            !selected.loaded || selected.fallback || !selected.source_root ||
+            strcmp(selected.source_root, root) != 0 ||
+            henka_texture_get_info(normal, &converted) != HENKA_SUCCESS ||
+            converted.width != 2 || converted.usage != HENKA_TEXTURE_USAGE_NORMAL ||
+            converted.color_space != HENKA_TEXTURE_COLOR_SPACE_LINEAR ||
+            sandbox3d_resolve_material_texture_for_slot(manager, loaded.base_color_texture,
+                HENKA_MATERIAL_TEXTURE_SLOT_NORMAL, &repeated) != HENKA_SUCCESS || repeated != normal)
+            goto cleanup;
+    }
+    if (!metadata.loaded || metadata.fallback || !metadata.source_root ||
+        strcmp(metadata.source_root, root) != 0 ||
+        strcmp(metadata.source_path, relative) != 0 || info.width != 2 || info.height != 1 ||
+        henka_assets_load_project_texture(manager, peer_root, relative, &descriptor, &peer) != HENKA_SUCCESS ||
+        peer == loaded.base_color_texture ||
+        henka_assets_validate_project_texture_source(manager, peer_root, loaded.base_color_texture) == HENKA_SUCCESS ||
+        henka_assets_validate_project_texture_source(manager, root, loaded.base_color_texture) != HENKA_SUCCESS ||
+        henka_texture_get_info(peer, &info) != HENKA_SUCCESS || info.width != 1 ||
+        henka_assets_load_project_texture(manager, root, "./root-only.ppm", &descriptor, &same) != HENKA_SUCCESS ||
+        same != loaded.base_color_texture ||
+        !henka_test_write_file(path, peer_ppm, sizeof(peer_ppm) - 1U) ||
+        henka_assets_reload_texture_in_root(manager, root, relative, &descriptor, &replacement) != HENKA_SUCCESS ||
+        replacement != same || henka_texture_get_info(same, &info) != HENKA_SUCCESS || info.width != 1 ||
+        henka_assets_reload_native_material_asset(manager, "example.material", &reloaded_asset) != HENKA_SUCCESS ||
+        reloaded_asset != asset ||
+        henka_assets_get_material_asset_material(asset, &loaded) != HENKA_SUCCESS ||
+        loaded.base_color_texture != same ||
+        henka_assets_save_native_material_file(manager,root,"example.material",&loaded) != HENKA_SUCCESS ||
+        henka_assets_save_native_material_file(manager,peer_root,"wrong-root.material",&loaded) == HENKA_SUCCESS ||
+        !henka_test_file_is_absent(wrong_material_path))
+        goto cleanup;
+    {
+        char alias_root[256];
+        const int written = snprintf(alias_root, sizeof(alias_root), "%s/.", root);
+        henka_texture* alias = NULL;
+        if (written < 0 || (size_t)written >= sizeof(alias_root) ||
+            henka_assets_load_project_texture(manager, alias_root, relative, &descriptor, &alias) != HENKA_SUCCESS ||
+            alias != same ||
+            henka_assets_validate_project_texture_source(manager, alias_root, same) != HENKA_SUCCESS)
+            goto cleanup;
+    }
+    replacement = NULL;
+    if (!henka_test_write_file(path, "bad", 3U) ||
+        henka_assets_reload_texture_in_root(manager,root,relative,&descriptor,&replacement) == HENKA_SUCCESS ||
+        replacement != NULL || henka_texture_get_info(same,&info) != HENKA_SUCCESS || info.width != 1)
+        goto cleanup;
+    if (henka_assets_load_texture_in_root(manager, root, "retry.ppm", &descriptor, &fallback) != HENKA_SUCCESS ||
+        henka_assets_get_texture_metadata(manager, fallback, &metadata) != HENKA_SUCCESS ||
+        !metadata.fallback || !henka_test_write_file(retry_path, ppm, sizeof(ppm) - 1U) ||
+        sandbox3d_asset_browser_retry(manager, &metadata) != HENKA_SUCCESS ||
+        henka_assets_get_texture_metadata(manager, fallback, &metadata) != HENKA_SUCCESS ||
+        !metadata.loaded || metadata.fallback ||
+        henka_texture_get_info(fallback, &info) != HENKA_SUCCESS || info.width != 2 ||
+        henka_assets_load_project_texture(manager, root, "../root-only.ppm", &descriptor, &replacement) == HENKA_SUCCESS ||
+        replacement != NULL)
+        goto cleanup;
+    {
+        size_t peer_rows = 0U, root_rows = 0U;
+        for (size_t i = 0U; i < henka_assets_get_metadata_count(manager); ++i)
+        {
+            henka_asset_metadata row;
+            henka_texture* selected = NULL;
+            if (henka_assets_get_metadata_at_index(manager,i,&row)!=HENKA_SUCCESS ||
+                row.type!=HENKA_ASSET_TYPE_TEXTURE || !row.source_path ||
+                strcmp(row.source_path,relative)!=0) continue;
+            if (henka_assets_get_texture_at_metadata_index(manager,i,&selected)!=HENKA_SUCCESS)
+                goto cleanup;
+            if (selected==peer) ++peer_rows;
+            if (selected==same) ++root_rows;
+        }
+        if (peer_rows!=1U || root_rows!=1U) goto cleanup;
+    }
+    replacement = NULL;
+    if (remove(path)!=0 ||
+        henka_assets_load_project_texture(manager,root,relative,&descriptor,&replacement)!=HENKA_SUCCESS ||
+        replacement!=same)
+        goto cleanup;
+    /* A new descriptor is a new cache entry, not a new source owner. */
+    {
+        const henka_texture_descriptor data = henka_texture_descriptor_default_data();
+        henka_texture* variant = NULL;
+        henka_asset_metadata variant_meta = {0};
+        if (henka_assets_load_project_texture(manager, root, "./root-only.ppm", &data, &variant) != HENKA_SUCCESS ||
+            henka_assets_get_texture_metadata(manager, variant, &variant_meta) != HENKA_SUCCESS ||
+            !variant_meta.fallback || !variant_meta.source_root || strcmp(variant_meta.source_root, root) != 0 ||
+            !henka_test_write_file(path, ppm, sizeof(ppm) - 1U) ||
+            sandbox3d_asset_browser_retry(manager, &variant_meta) != HENKA_SUCCESS ||
+            henka_texture_get_info(variant, &info) != HENKA_SUCCESS || info.width != 2 ||
+            henka_texture_get_info(peer, &info) != HENKA_SUCCESS || info.width != 1 ||
+            remove(path) != 0)
+            goto cleanup;
+    }
+#if !defined(_WIN32)
+    replacement = NULL;
+    if (symlink("../project-texture-peer/root-only.ppm",alias_path)!=0) goto cleanup;
+    owns_alias = true;
+    if (henka_assets_load_project_texture(manager,root,"alias.ppm",&descriptor,&replacement)==HENKA_SUCCESS ||
+        replacement!=NULL) goto cleanup;
+#endif
+    success = true;
+cleanup:
+#if !defined(_WIN32)
+    if (owns_alias) (void)unlink(alias_path);
+#endif
+    henka_settings_destroy(settings);
+    henka_engine_destroy(engine);
+    (void)remove(material_path);
+    (void)remove(path);
+    (void)remove(peer_path);
+    (void)remove(retry_path);
+    (void)remove(wrong_material_path);
+    HENKA_TEST_ASSERT(success);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocation_count_before);
+}
+
 static void henka_test_texture_reimport_preserves_identity_and_transactionality(void)
 {
     static const unsigned char bmp_initial[] =
@@ -3077,6 +3289,7 @@ void henka_test_assets(void)
     henka_test_material_load_does_not_populate_mesh_cache();
     henka_test_runtime_material_cannot_reload_matching_gltf_path();
     henka_test_native_material_file_authority_and_reload();
+    henka_test_project_material_texture_root();
     henka_test_native_material_missing_dependency_is_not_published();
     henka_test_material_dependency_failure_is_transactional();
     henka_test_gltf_scene_dependency_failure_is_transactional();
@@ -4214,6 +4427,7 @@ void henka_test_assets(void)
         henka_material_asset* collision_asset = NULL;
         henka_material_dependency_info runtime_dependencies;
         henka_shader foreign_shader;
+        const size_t allocation_count_before = henka_memory_get_allocation_count();
 
         memset(&runtime_material_manager, 0, sizeof(runtime_material_manager));
         memset(&runtime_material_entries, 0, sizeof(runtime_material_entries));
@@ -4265,7 +4479,9 @@ void henka_test_assets(void)
         henka_free(runtime_material_entries[0]->key);
         henka_free(runtime_material_entries[0]->source_path);
         henka_free(runtime_material_entries[0]->display_name);
+        henka_free(runtime_material_entries[0]->owned_runtime_name);
         henka_free(runtime_material_entries[0]);
+        HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocation_count_before);
     }
     HENKA_TEST_ASSERT(henka_assets_create_material_instance(
         &material_entry, &material_instance) == HENKA_SUCCESS);

@@ -4936,7 +4936,12 @@ static henka_result sandbox3d_authoring_test_surface_visibility(
     return sample.occluded ? HENKA_ERROR_UNKNOWN : HENKA_SUCCESS;
 }
 
-static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring_object* object,
+static henka_result sandbox3d_query_prepared_faces(
+    const sandbox3d_authoring_object* object, sandbox3d_authoring_occlusion* prepared,
+    henka_ray ray, henka_transform transform, float maximum_distance, uint32_t* out_component_id,
+    float* out_distance, henka_vec2* uv, bool boundary);
+
+static henka_result sandbox3d_surface_hit(sandbox3d_authoring_occlusion* prepared, bool sculpt, const sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,henka_vec3* out_point, henka_vec2* uv, henka_authoring_face_id* face_id)
 {
     if (!object || !out_point || !isfinite(maximum_distance) || maximum_distance<=0.0f ||
@@ -4956,8 +4961,14 @@ static henka_result sandbox3d_surface_hit(bool sculpt, const sandbox3d_authoring
     uint32_t face=HENKA_AUTHORING_INVALID_ID;
     float distance=0.0f;
     henka_vec2 hit_uv={0};
-    const henka_result r=sandbox3d_authoring_object_find_face_component(
-        object->preview_active ? object->preview_mesh : object->mesh, ray, transform, maximum_distance, &face, &distance, uv ? &hit_uv : NULL, false, NULL);
+    henka_result r = prepared
+        ? sandbox3d_query_prepared_faces(object, prepared, ray, transform, maximum_distance,
+            &face, &distance, uv ? &hit_uv : NULL, false)
+        : HENKA_ERROR_OUT_OF_MEMORY;
+    if (r == HENKA_ERROR_OUT_OF_MEMORY)
+        r = sandbox3d_authoring_object_find_face_component(
+            object->preview_active ? object->preview_mesh : object->mesh, ray, transform,
+            maximum_distance, &face, &distance, uv ? &hit_uv : NULL, false, NULL);
     if (r!=HENKA_SUCCESS) return r;
     const henka_result visibility = sandbox3d_authoring_test_surface_visibility(object, ray, distance);
     if (visibility != HENKA_SUCCESS) return visibility;
@@ -4979,7 +4990,7 @@ henka_result sandbox3d_authoring_surface_uv(const sandbox3d_authoring_object* ob
     if (!output) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_vec3 point;
     henka_vec2 uv = {0};
-    henka_result r = sandbox3d_surface_hit(false, object, ray, maximum_distance, &point, &uv, NULL);
+    henka_result r = sandbox3d_surface_hit(NULL, false, object, ray, maximum_distance, &point, &uv, NULL);
     if (r != HENKA_SUCCESS) return r;
     if (!isfinite(uv.x) || !isfinite(uv.y)) return HENKA_ERROR_NUMERIC_RANGE;
     *output = uv;
@@ -5003,7 +5014,8 @@ static bool sandbox3d_projection_matches(const sandbox3d_projection_stroke* stro
         memcmp(&stroke->initial, sandbox3d_active_tile(paint), sizeof(stroke->initial)) == 0;
 }
 
-henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
+static henka_result sandbox3d_projection_sample_prepared(
+    sandbox3d_authoring_occlusion* prepared, sandbox3d_projection_stroke* stroke,
     sandbox3d_authoring_object* object, henka_ray ray, float maximum_distance, unsigned ink)
 {
     if (!stroke || !object || ink >= 16U) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -5015,7 +5027,7 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
     henka_vec3 point;
     henka_vec2 uv = {0};
     henka_authoring_face_id face = HENKA_AUTHORING_INVALID_ID;
-    henka_result r = sandbox3d_surface_hit(false, object, ray, maximum_distance, &point, &uv, &face);
+    henka_result r = sandbox3d_surface_hit(prepared, false, object, ray, maximum_distance, &point, &uv, &face);
     if (r != HENKA_SUCCESS)
     {
         stroke->connected = false;
@@ -5063,6 +5075,12 @@ henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_projection_sample(sandbox3d_projection_stroke* stroke,
+    sandbox3d_authoring_object* object, henka_ray ray, float maximum_distance, unsigned ink)
+{
+    return sandbox3d_projection_sample_prepared(NULL, stroke, object, ray, maximum_distance, ink);
+}
+
 static size_t sandbox3d_segment_steps(int width,int height,henka_vec2 start,henka_vec2 end)
 {
     if (!(start.x>=0 && start.x<(double)width && start.y>=0 && start.y<(double)height &&
@@ -5087,19 +5105,32 @@ henka_result sandbox3d_projection_segment(sandbox3d_projection_stroke* stroke,
     const size_t span=sandbox3d_segment_steps(width,height,start,end);
     if (!span) return HENKA_ERROR_INVALID_ARGUMENT;
     const size_t steps=stroke->active && !stroke->fill ? span : 1U;
+    /* One segment owns this index. It cannot outlive a geometry or parent
+     * edit, and every pixel still runs the exact UV and scene depth tests. */
+    sandbox3d_authoring_occlusion* prepared = NULL;
+    if (steps > 1U && object->mesh && !object->preview_active && ink < 16U &&
+        sandbox3d_projection_matches(stroke, object) &&
+        henka_authoring_mesh_get_counts(object->mesh).faces > 8U)
+    {
+        /* A single leaf cannot prune individual faces. Preparation is
+         * optional. On failure the normal source walk remains authoritative. */
+        (void)sandbox3d_authoring_occlusion_prepare(object, &prepared);
+    }
+    henka_result r = HENKA_SUCCESS;
     for (size_t i=1U;i<=steps;++i)
     {
         const henka_vec2 point=sandbox3d_segment_point(start,end,i,steps);
         henka_ray ray={0};
         /* A screen brush can only address the rendered camera segment. */
         float maximum_distance=0.0f;
-        henka_result r=henka_camera_screen_pick_segment(camera,width,height,point,&ray,&maximum_distance);
-        if (r!=HENKA_SUCCESS) return r;
-        r=sandbox3d_projection_sample(stroke,object,ray,maximum_distance,ink);
-        if (r==HENKA_ERROR_UNKNOWN && stroke->active) continue;
-        if (r!=HENKA_SUCCESS) return r;
+        r=henka_camera_screen_pick_segment(camera,width,height,point,&ray,&maximum_distance);
+        if (r!=HENKA_SUCCESS) break;
+        r=sandbox3d_projection_sample_prepared(prepared,stroke,object,ray,maximum_distance,ink);
+        if (r==HENKA_ERROR_UNKNOWN && stroke->active) { r=HENKA_SUCCESS; continue; }
+        if (r!=HENKA_SUCCESS) break;
     }
-    return HENKA_SUCCESS;
+    sandbox3d_authoring_occlusion_destroy(prepared);
+    return r;
 }
 
 henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
@@ -5165,13 +5196,13 @@ henka_result sandbox3d_authoring_project_ink(sandbox3d_authoring_object* object,
 henka_result sandbox3d_authoring_object_surface_point(const sandbox3d_authoring_object* object,
     henka_ray ray,float maximum_distance,henka_vec3* out_point)
 {
-    return sandbox3d_surface_hit(false, object, ray, maximum_distance, out_point, NULL, NULL);
+    return sandbox3d_surface_hit(NULL, false, object, ray, maximum_distance, out_point, NULL, NULL);
 }
 
 henka_result sandbox3d_authoring_object_sculpt_hit(const sandbox3d_authoring_object* object,
     henka_ray ray, float maximum_distance, henka_vec3* out_point)
 {
-    return sandbox3d_surface_hit(true, object, ray, maximum_distance, out_point, NULL, NULL);
+    return sandbox3d_surface_hit(NULL, true, object, ray, maximum_distance, out_point, NULL, NULL);
 }
 
 henka_result sandbox3d_authoring_object_paint_skin_ray(sandbox3d_authoring_object* object,
@@ -5606,6 +5637,34 @@ static int sandbox3d_authoring_occlusion_compare_slots(const void* a,const void*
     return first<second?-1:first>second?1:0;
 }
 
+static henka_result sandbox3d_query_prepared_faces(
+    const sandbox3d_authoring_object* object, sandbox3d_authoring_occlusion* prepared,
+    henka_ray ray, henka_transform transform, float maximum_distance, uint32_t* out_component_id,
+    float* out_distance, henka_vec2* uv, bool boundary)
+{
+    if (!prepared || !prepared->face_count)
+        return sandbox3d_authoring_object_find_face_component(object->mesh, ray, transform,
+            maximum_distance, out_component_id, out_distance, uv, boundary, NULL);
+    if(!prepared->face_slots)
+    {
+        size_t bytes,total;
+        if(!henka_checked_size_multiply(prepared->face_count,sizeof(*prepared->face_slots),&bytes)||
+           !henka_checked_size_add(prepared->bytes,bytes,&total)) return HENKA_ERROR_OUT_OF_MEMORY;
+        prepared->face_slots=henka_calloc(prepared->face_count,sizeof(*prepared->face_slots));
+        if(!prepared->face_slots) return HENKA_ERROR_OUT_OF_MEMORY;
+        prepared->bytes=total;
+    }
+    size_t count=0U;
+    sandbox3d_authoring_occlusion_collect_slots(prepared,0U,ray,maximum_distance,&count);
+    /* Preserve the original source slot order, including reused IDs, and
+     * exact tessellation order. Rounded float nearest-depth updates have order-
+     * sensitive ties: arbitrary tree ordering must never select another face.
+     * The unfiltered boundary fallback remains the original reference scan. */
+    if(count>1U) qsort(prepared->face_slots,count,sizeof(*prepared->face_slots),sandbox3d_authoring_occlusion_compare_slots);
+    return sandbox3d_authoring_object_find_face_component_filtered(object->mesh,ray,transform,
+        maximum_distance,out_component_id,out_distance,uv,boundary,NULL,prepared->face_slots,count,NULL,NULL);
+}
+
 henka_result sandbox3d_authoring_object_find_prepared_face_distance(
     const sandbox3d_authoring_object* object,sandbox3d_authoring_occlusion* prepared,
     henka_ray ray,float maximum_distance,uint32_t* out_component_id,float* out_distance)
@@ -5626,25 +5685,9 @@ henka_result sandbox3d_authoring_object_find_prepared_face_distance(
         memcmp(&prepared->transform,&transform,sizeof(transform))!=0) return HENKA_ERROR_INVALID_STATE;
     if(!prepared->face_count)
         return sandbox3d_authoring_object_find_component_distance(object,ray,maximum_distance,out_component_id,out_distance);
-    if(!prepared->face_slots)
-    {
-        size_t bytes,total;
-        if(!henka_checked_size_multiply(prepared->face_count,sizeof(*prepared->face_slots),&bytes)||
-           !henka_checked_size_add(prepared->bytes,bytes,&total)) return HENKA_ERROR_OUT_OF_MEMORY;
-        prepared->face_slots=henka_calloc(prepared->face_count,sizeof(*prepared->face_slots));
-        if(!prepared->face_slots) return HENKA_ERROR_OUT_OF_MEMORY;
-        prepared->bytes=total;
-    }
     ray.direction=henka_vec3_normalize(ray.direction);
-    size_t count=0U;
-    sandbox3d_authoring_occlusion_collect_slots(prepared,0U,ray,maximum_distance,&count);
-    /* Preserve the original source slot order, including reused IDs, and
-     * exact tessellation order. Rounded float nearest-depth updates have order-
-     * sensitive ties: arbitrary tree ordering must never select another face.
-     * The unfiltered boundary fallback remains the original reference scan. */
-    if(count>1U) qsort(prepared->face_slots,count,sizeof(*prepared->face_slots),sandbox3d_authoring_occlusion_compare_slots);
-    return sandbox3d_authoring_object_find_face_component_filtered(object->mesh,ray,transform,
-        maximum_distance,out_component_id,out_distance,NULL,true,NULL,prepared->face_slots,count,NULL,NULL);
+    return sandbox3d_query_prepared_faces(object, prepared, ray, transform,
+        maximum_distance, out_component_id, out_distance, NULL, true);
 }
 
 henka_result sandbox3d_authoring_object_test_prepared_self_occlusion(

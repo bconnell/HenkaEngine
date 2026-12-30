@@ -2850,6 +2850,38 @@ static bool test_scene_document_hinged_door(void)
     DOOR_CHECK(henka_scene_document_set_object(doc,&prior)==HENKA_SUCCESS);
     DOOR_CHECK(henka_scene_document_save_file(doc,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(old,round));
     DOOR_CHECK(henka_scene_document_load_file(loaded,".",old)==HENKA_SUCCESS&&henka_scene_document_get_object(loaded,id,&seen)==HENKA_SUCCESS&&!seen.hinged_door.enabled);
+    DOOR_CHECK(henka_scene_document_set_object(doc, &door) == HENKA_SUCCESS);
+    /* A descriptor after a door must select v34 for the entire document. */
+    henka_scene_document_object textured = henka_scene_document_object_default();
+    henka_scene_document_renderer* renderer = &textured.renderer;
+    renderer->material_override = true;
+    memcpy(renderer->material_path, "materials/sample", sizeof("materials/sample"));
+    memcpy(renderer->normal_texture_path, "maps/detail.png", sizeof("maps/detail.png"));
+    memcpy(renderer->thickness_texture_path, "maps/detail.png", sizeof("maps/detail.png"));
+    renderer->texture_override_mask = HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_NORMAL |
+        HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_THICKNESS;
+    renderer->texture_descriptor_mask = renderer->texture_override_mask;
+    renderer->texture_descriptors[1] = henka_texture_descriptor_default_normal();
+    renderer->texture_descriptors[6] = henka_texture_descriptor_default_data();
+    henka_scene_document_id texture_id = 0U;
+    DOOR_CHECK(henka_scene_document_add_object(doc, &textured, &texture_id) == HENKA_SUCCESS);
+    DOOR_CHECK(henka_scene_document_save_file(doc, ".", path) == HENKA_SUCCESS);
+    DOOR_CHECK(henka_scene_document_load_file(loaded, ".", path) == HENKA_SUCCESS);
+    DOOR_CHECK(henka_scene_document_get_object(loaded, texture_id, &seen) == HENKA_SUCCESS);
+    DOOR_CHECK(seen.renderer.texture_descriptor_mask == renderer->texture_descriptor_mask);
+    DOOR_CHECK(henka_texture_descriptor_equal(&seen.renderer.texture_descriptors[1], &renderer->texture_descriptors[1]));
+    DOOR_CHECK(henka_texture_descriptor_equal(&seen.renderer.texture_descriptors[6], &renderer->texture_descriptors[6]));
+    DOOR_CHECK(henka_scene_document_save_file(loaded, ".", round) == HENKA_SUCCESS &&
+        test_scene_document_files_equal(path, round));
+    DOOR_CHECK(test_scene_document_patch_u32(path, 4L, 33U));
+    DOOR_CHECK(henka_scene_document_load_file(loaded, ".", path) == HENKA_ERROR_INVALID_ARGUMENT);
+    seen.renderer.texture_descriptors[1].anisotropy = NAN;
+    DOOR_CHECK(henka_scene_document_set_object(doc, &seen) == HENKA_ERROR_INVALID_ARGUMENT);
+    seen.renderer = *renderer;
+    seen.renderer.texture_descriptor_mask |= HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_EMISSIVE;
+    DOOR_CHECK(henka_scene_document_set_object(doc, &seen) == HENKA_ERROR_INVALID_ARGUMENT);
+    DOOR_CHECK(henka_scene_document_content_equal(doc, loaded, &equal) == HENKA_SUCCESS && equal);
+    DOOR_CHECK(henka_scene_document_remove_object(doc, texture_id) == HENKA_SUCCESS);
     ok=true;
 done:
     henka_scene_document_destroy(doc);henka_scene_document_destroy(loaded);

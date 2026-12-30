@@ -8,6 +8,7 @@
 #include <henka/character_controller.h>
 #include <henka/input.h>
 #include <henka/memory.h>
+#include <henka/persistence.h>
 #include <henka/scene_behavior_runtime.h>
 
 #define SANDBOX3D_PLAY_SESSION_MAX_OBJECTS HENKA_SCENE_DOCUMENT_MAX_OBJECTS
@@ -1707,7 +1708,20 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
                 return sandbox3d_play_session_abort_start_with_error(
                     session, HENKA_ERROR_INVALID_ARGUMENT);
             }
+            /* The manager indexes engine audio by relative path alone.
+             * A project file must use the project-owned emitter loaders so
+             * a same-named clip from another root cannot replace it. */
+            bool project_audio = false;
             if (session->audio_asset_manager != NULL)
+            {
+                char* resolved = NULL;
+                audio_result = henka_path_probe_confined_file(
+                    session->project_root, object.audio.clip_path, &resolved, &project_audio);
+                henka_free(resolved);
+                if (audio_result != HENKA_SUCCESS)
+                    return sandbox3d_play_session_abort_start_with_error(session, audio_result);
+            }
+            if (session->audio_asset_manager != NULL && !project_audio)
             {
                 if (object.audio.streaming)
                 {
