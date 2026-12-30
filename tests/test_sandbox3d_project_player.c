@@ -1571,7 +1571,7 @@ int main(int argc,char** argv)
     assert(sandbox3d_audio_runtime_create(player.edit,&player.audio)==HENKA_SUCCESS);
     assert(sandbox3d_audio_runtime_is_output_available(player.audio));
     assert(sandbox3d_game_authoring_set_audio_system(player.coordinator,
-        sandbox3d_audio_runtime_get_system_if_available(player.audio))==HENKA_SUCCESS);
+        sandbox3d_audio_runtime_get_system(player.audio))==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_set_audio_asset_manager(player.coordinator,
         henka_engine_get_asset_manager(engine))==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_start_play(player.coordinator)==HENKA_SUCCESS);

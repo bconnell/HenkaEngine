@@ -533,7 +533,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         result=sandbox3d_audio_runtime_create(candidate.edit,&candidate.audio);
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_set_audio_system(candidate.coordinator,
-            sandbox3d_audio_runtime_get_system_if_available(candidate.audio));
+            sandbox3d_audio_runtime_get_system(candidate.audio));
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_set_audio_asset_manager(candidate.coordinator,henka_engine_get_asset_manager(engine));
     if (result==HENKA_SUCCESS)
@@ -648,7 +648,7 @@ static bool sandbox3d_project_player_route_input_held(henka_engine* engine)
 static void sandbox3d_project_player_pump_audio(sandbox3d_project_player* player,
     const henka_camera* camera,double elapsed)
 {
-    if (player->result == HENKA_SUCCESS && sandbox3d_audio_runtime_is_output_available(player->audio))
+    if (player->result == HENKA_SUCCESS && player->audio != NULL)
     {
         henka_result audio = sandbox3d_audio_runtime_update_listener(player->audio, camera);
         if (audio == HENKA_SUCCESS)
@@ -1278,7 +1278,7 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         result = sandbox3d_audio_runtime_create(player.edit, &player.audio);
     if (result == HENKA_SUCCESS)
         result = sandbox3d_game_authoring_set_audio_system(player.coordinator,
-            sandbox3d_audio_runtime_get_system_if_available(player.audio));
+            sandbox3d_audio_runtime_get_system(player.audio));
     if (result == HENKA_SUCCESS)
         result = sandbox3d_game_authoring_set_audio_asset_manager(player.coordinator,
             henka_engine_get_asset_manager(engine));

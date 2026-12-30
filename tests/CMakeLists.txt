@@ -839,6 +839,11 @@ if(HENKA_BUILD_CLIENT)
         NAME henka_sandbox3d_audio_runtime_tests
         COMMAND henka_sandbox3d_audio_runtime_tests
     )
+    add_test(NAME henka_sandbox3d_silent_audio_runtime_tests
+        COMMAND henka_sandbox3d_audio_runtime_tests --silent)
+    set_tests_properties(henka_sandbox3d_silent_audio_runtime_tests PROPERTIES
+        ENVIRONMENT "SDL_AUDIODRIVER=henka-intentionally-unavailable-test-driver"
+        TIMEOUT 60)
 endif()
 
 if(WIN32)

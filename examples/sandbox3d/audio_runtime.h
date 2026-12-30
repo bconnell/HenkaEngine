@@ -22,7 +22,10 @@ void sandbox3d_audio_runtime_destroy(
 
 bool sandbox3d_audio_runtime_is_output_available(
     const sandbox3d_audio_runtime* runtime);
-henka_audio_system* sandbox3d_audio_runtime_get_system_if_available(
+/* The mixer is independent of playback-device availability. A runtime
+ * without a device advances authored audio silently; preview and physical
+ * output checks still require sandbox3d_audio_runtime_is_output_available. */
+henka_audio_system* sandbox3d_audio_runtime_get_system(
     const sandbox3d_audio_runtime* runtime);
 henka_result sandbox3d_audio_runtime_update_listener(
     sandbox3d_audio_runtime* runtime,

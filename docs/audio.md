@@ -115,3 +115,8 @@ long-form content coverage, and broader spatial/occlusion features remain
 future work. The supported decoder boundary is intentionally limited to
 mono/stereo PCM WAV, Ogg Vorbis, MP3, and FLAC; additional codecs and
 multichannel routing are outside the current Audio scope.
+
+When the player cannot open an audio playback device, its existing mixer still
+loads authored emitters and advances their playback state through bounded
+discarded PCM blocks. Output availability remains false and audible preview
+remains unavailable. No physical audio playback is implied by silent progress.

@@ -370,7 +370,68 @@ cleanup:
     return passed;
 }
 
-int main(void)
+static int test_silent_runtime(void)
+{
+    const size_t before = henka_memory_get_allocation_count();
+    const char* path = "assets/audio/henka_audio_fixture.wav";
+    henka_scene* scene = NULL;
+    sandbox3d_audio_runtime* runtime = NULL;
+    henka_audio_system* system = NULL;
+    henka_audio_clip* clip = NULL;
+    henka_audio_emitter* emitter = NULL;
+    henka_audio_emitter_config config = henka_audio_emitter_config_default();
+    henka_audio_diagnostics diagnostic = {0};
+    henka_audio_output_info output = {0};
+    henka_camera camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 16.0f / 9.0f, 0.1f, 100.0f);
+    henka_entity entity;
+    int result = 1;
+    size_t step;
+#define SILENT_CHECK(expr) do { if (!(expr)) { fprintf(stderr, "silent Audio check failed: %s (line %d)\n", #expr, __LINE__); goto cleanup; } } while (0)
+    SILENT_CHECK(henka_scene_create(&scene) == HENKA_SUCCESS);
+    SILENT_CHECK(sandbox3d_audio_runtime_create(scene, &runtime) == HENKA_SUCCESS);
+    SILENT_CHECK(!sandbox3d_audio_runtime_is_output_available(runtime));
+    SILENT_CHECK(sandbox3d_audio_runtime_get_output_info(runtime, &output) == HENKA_ERROR_PLATFORM);
+    system = sandbox3d_audio_runtime_get_system(runtime);
+    SILENT_CHECK(system != NULL);
+    SILENT_CHECK(henka_audio_clip_load_file(".", path, &clip) == HENKA_SUCCESS);
+    entity = henka_scene_create_entity_named(scene, "Silent test emitter");
+    SILENT_CHECK(entity != HENKA_INVALID_ENTITY);
+    config.enabled = true;
+    config.looping = false;
+    config.spatial = false;
+    config.streaming = false;
+    (void)snprintf(config.clip_path, sizeof(config.clip_path), "%s", path);
+    SILENT_CHECK(henka_audio_emitter_create_with_clip(system, scene, entity, clip, &config, &emitter) == HENKA_SUCCESS);
+    SILENT_CHECK(henka_audio_emitter_is_playing(emitter));
+    SILENT_CHECK(sandbox3d_audio_runtime_update_listener(runtime, &camera) == HENKA_SUCCESS);
+    SILENT_CHECK(sandbox3d_audio_runtime_pump(runtime, -1.0) == HENKA_ERROR_INVALID_ARGUMENT);
+    SILENT_CHECK(sandbox3d_audio_runtime_pump(runtime, NAN) == HENKA_ERROR_INVALID_ARGUMENT);
+    SILENT_CHECK(sandbox3d_audio_runtime_pump(runtime, 0.0) == HENKA_SUCCESS);
+    SILENT_CHECK(henka_audio_system_get_diagnostics(system, &diagnostic) == HENKA_SUCCESS && diagnostic.mixed_frame_count == 0U);
+    SILENT_CHECK(sandbox3d_audio_runtime_pump(runtime, 1.0 / 240.0) == HENKA_SUCCESS);
+    SILENT_CHECK(henka_audio_system_get_diagnostics(system, &diagnostic) == HENKA_SUCCESS && diagnostic.mixed_frame_count > 0U);
+    for (step = 0; step < 600U && henka_audio_emitter_is_playing(emitter); ++step)
+        SILENT_CHECK(sandbox3d_audio_runtime_pump(runtime, 1.0 / 60.0) == HENKA_SUCCESS);
+    SILENT_CHECK(!henka_audio_emitter_is_playing(emitter));
+    SILENT_CHECK(henka_audio_system_get_active_voice_count(system) == 0U);
+    result = 0;
+cleanup:
+    henka_audio_emitter_destroy(emitter);
+    henka_audio_clip_destroy(clip);
+    sandbox3d_audio_runtime_destroy(runtime);
+    henka_scene_destroy(scene);
+    if (henka_memory_get_allocation_count() != before)
+    {
+        fprintf(stderr, "silent runtime allocation count changed\n");
+        result = 1;
+    }
+    if (result == 0) puts("Silent runtime advances real one-shot, reports no output and releases allocations.");
+    return result;
+#undef SILENT_CHECK
+}
+
+int main(int argc, char** argv)
 {
     const char* audio_asset_path = "assets/audio/henka_audio_fixture.wav";
     henka_scene* scene = NULL;
@@ -395,6 +456,9 @@ int main(void)
     henka_result audio_result;
     int exit_code = 1;
 
+    if (argc == 2 && strcmp(argv[1], "--silent") == 0) return test_silent_runtime();
+    if (argc != 1) return 1;
+
 #if defined(_WIN32)
     (void)_putenv_s("SDL_AUDIODRIVER", "dummy");
 #endif
@@ -410,7 +474,7 @@ int main(void)
     if (henka_scene_create(&scene) != HENKA_SUCCESS ||
         sandbox3d_audio_runtime_create(scene, &runtime) != HENKA_SUCCESS ||
         !sandbox3d_audio_runtime_is_output_available(runtime) ||
-        (audio_system = sandbox3d_audio_runtime_get_system_if_available(runtime)) == NULL ||
+        (audio_system = sandbox3d_audio_runtime_get_system(runtime)) == NULL ||
         henka_audio_clip_load_file(".", audio_asset_path, &clip) != HENKA_SUCCESS ||
         (entity = henka_scene_create_entity_named(scene, "Packaged Audio Object")) == HENKA_INVALID_ENTITY)
     {
