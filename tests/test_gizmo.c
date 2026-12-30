@@ -271,8 +271,86 @@ static void henka_test_gizmo_invalid_restore(void)
     HENKA_TEST_ASSERT(output.scale.x == 1.0f);
 }
 
+static void henka_test_gizmo_extreme_pick(bool ring, bool distant)
+{
+    const henka_vec3 origin = {distant ? -FLT_MAX : 0.0f, 0, 0};
+    const henka_ray ray = {{distant ? FLT_MAX : 1.0f, 0, distant ? 4.0f : FLT_MAX}, {0, 0, -1}};
+    henka_gizmo_axis axis = HENKA_GIZMO_AXIS_NONE;
+    float distance = 17.0f;
+    const henka_result result = ring
+        ? henka_gizmo_hit_test_rotation_rings(origin, ray, 1.0f, 0.1f, &axis, &distance)
+        : henka_gizmo_hit_test_axis(origin, ray, 2.0f, 0.1f, &axis, &distance);
+    if (distant)
+    {
+        HENKA_TEST_ASSERT(result == HENKA_ERROR_UNKNOWN);
+        HENKA_TEST_ASSERT(axis == HENKA_GIZMO_AXIS_NONE && distance == 17.0f);
+    }
+    else
+    {
+        HENKA_TEST_ASSERT(result == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(axis == (ring ? HENKA_GIZMO_AXIS_Z : HENKA_GIZMO_AXIS_X));
+        HENKA_TEST_ASSERT(distance == FLT_MAX);
+    }
+}
+
+static void henka_test_gizmo_large_rotation(void)
+{
+    const henka_vec3 pivot = {-FLT_MAX, 0, 0};
+    const henka_vec3 axis = {0, 0, 1};
+    const henka_ray start = {{FLT_MAX, 0, 4}, {0, 0, -1}};
+    const henka_ray end = {{-FLT_MAX, 1, 4}, {0, 0, -1}};
+    float angle = 0.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_project_rotation_delta(pivot, axis, start, end, &angle) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(angle, HENKA_PI * 0.5f, 0.00001f);
+}
+
+static void henka_test_gizmo_plane_range(bool rotate)
+{
+    const henka_vec3 origin = {0, 0, 0};
+    const henka_vec3 axis = {1, 0, 0};
+    const henka_vec3 forward = {0, 0, -1};
+    const henka_ray start = {{1, 0, 4}, {0, 0, -1}};
+    const henka_ray end = {{0, 1, FLT_MAX}, {0, 0, -0.5f}};
+    float value = 17.0f;
+    const henka_result result = rotate
+        ? henka_gizmo_project_rotation_delta(origin, forward, start, end, &value)
+        : henka_gizmo_project_axis_delta(origin, axis, forward, start, end, &value);
+    HENKA_TEST_ASSERT(result == HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(value == 17.0f);
+}
+
+static void henka_test_gizmo_direction_scale(bool rotate)
+{
+    const henka_vec3 origin = {0, 0, 0};
+    const henka_vec3 forward = {0, 0, -1};
+    const henka_ray start = {{1, 0, 4}, {0, 0, -1}};
+    const henka_ray end = {{2, 2, 4}, {0, 0, -1}};
+    float value = 17.0f;
+    if (rotate)
+    {
+        const henka_vec3 axis = {0, 0, 0.0000001f};
+        HENKA_TEST_ASSERT(henka_gizmo_project_rotation_delta(origin, axis, start, end, &value) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(value, HENKA_PI * 0.25f, 0.00001f);
+    }
+    else
+    {
+        const henka_vec3 axis = {0.0000001f, 0, 0};
+        HENKA_TEST_ASSERT(henka_gizmo_project_axis_delta(origin, axis, forward, start, end, &value) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(value, 1.0f, 0.00001f);
+    }
+}
+
 void henka_test_gizmo(void)
 {
+    henka_test_gizmo_direction_scale(false);
+    henka_test_gizmo_direction_scale(true);
+    henka_test_gizmo_extreme_pick(false, true);
+    henka_test_gizmo_extreme_pick(true, true);
+    henka_test_gizmo_extreme_pick(false, false);
+    henka_test_gizmo_extreme_pick(true, false);
+    henka_test_gizmo_large_rotation();
+    henka_test_gizmo_plane_range(false);
+    henka_test_gizmo_plane_range(true);
     henka_test_gizmo_invalid_press();
     henka_test_gizmo_invalid_restore();
     henka_test_gizmo_projection_range();

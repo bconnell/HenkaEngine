@@ -7,11 +7,6 @@
 #include <henka/math.h>
 #include <henka/workspace.h>
 
-static float henka_gizmo_absf(float value)
-{
-    return value < 0.0f ? -value : value;
-}
-
 static bool henka_gizmo_finite_point(henka_vec2 point)
 {
     return isfinite(point.x) && isfinite(point.y);
@@ -149,6 +144,28 @@ static void henka_gizmo_append_overlay_primitive(
     overlay->primitives[overlay->primitive_count++] = primitive;
 }
 
+/* Subtract in double before measuring. Two finite world coordinates
+ * can be farther apart than a float can represent. */
+static double henka_gizmo_radial_offset(henka_vec3 point, henka_vec3 origin, henka_vec3* unit)
+{
+    const double x = (double)point.x - origin.x;
+    const double y = (double)point.y - origin.y;
+    const double z = (double)point.z - origin.z;
+    const double radius = sqrt(x * x + y * y + z * z);
+    if (unit != NULL && isfinite(radius) && radius > 0.0)
+        *unit = (henka_vec3){(float)(x / radius), (float)(y / radius), (float)(z / radius)};
+    return radius;
+}
+
+/* Directions carry orientation only. The general vector normalizer
+ * intentionally leaves very small vectors unchanged. */
+static henka_vec3 henka_gizmo_unit_direction(henka_vec3 direction)
+{
+    henka_vec3 unit = {0};
+    henka_gizmo_radial_offset(direction, (henka_vec3){0}, &unit);
+    return unit;
+}
+
 static henka_result henka_gizmo_build_axis_drag_plane(
     henka_vec3 origin,
     henka_vec3 axis_direction,
@@ -164,8 +181,10 @@ static henka_result henka_gizmo_build_axis_drag_plane(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    axis_direction = henka_vec3_normalize(axis_direction);
-    camera_forward = henka_vec3_normalize(camera_forward);
+    axis_direction = henka_gizmo_unit_direction(axis_direction);
+    camera_forward = henka_gizmo_unit_direction(camera_forward);
+    if (henka_vec3_length(camera_forward) == 0.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
     side = henka_vec3_cross(camera_forward, axis_direction);
     if (henka_vec3_length(side) <= 0.0001f)
     {
@@ -392,10 +411,7 @@ henka_result henka_gizmo_hit_test_axis(
         henka_vec3 plane_origin;
         henka_vec3 plane_normal;
         henka_vec3 hit_point;
-        henka_vec3 closest_point;
         float plane_distance;
-        float axis_distance;
-        float along_axis;
 
         if (henka_gizmo_get_axis_direction(axis, &axis_direction) != HENKA_SUCCESS)
         {
@@ -412,20 +428,20 @@ henka_result henka_gizmo_hit_test_axis(
             continue;
         }
 
-        along_axis = henka_vec3_dot(henka_vec3_subtract(hit_point, origin), axis_direction);
-        if (along_axis < 0.0f || along_axis > axis_length)
-        {
+        const double x = (double)hit_point.x - origin.x;
+        const double y = (double)hit_point.y - origin.y;
+        const double z = (double)hit_point.z - origin.z;
+        const double along = x * axis_direction.x + y * axis_direction.y + z * axis_direction.z;
+        if (along < 0.0 || along > axis_length)
             continue;
-        }
 
-        closest_point = henka_vec3_add(origin, henka_vec3_scale(axis_direction, along_axis));
-        axis_distance = henka_vec3_length(henka_vec3_subtract(hit_point, closest_point));
-        if (axis_distance > axis_radius)
-        {
+        const double dx = x - along * axis_direction.x;
+        const double dy = y - along * axis_direction.y;
+        const double dz = z - along * axis_direction.z;
+        if (dx * dx + dy * dy + dz * dz > (double)axis_radius * axis_radius)
             continue;
-        }
 
-        if (plane_distance < best_distance)
+        if (best_axis == HENKA_GIZMO_AXIS_NONE || plane_distance < best_distance)
         {
             best_distance = plane_distance;
             best_axis = axis;
@@ -468,8 +484,6 @@ henka_result henka_gizmo_hit_test_rotation_rings(
         henka_vec3 axis_direction;
         henka_vec3 hit_point;
         float distance;
-        float radial_distance;
-        float ring_distance;
 
         if (henka_gizmo_get_axis_direction(axis, &axis_direction) != HENKA_SUCCESS)
         {
@@ -481,14 +495,14 @@ henka_result henka_gizmo_hit_test_rotation_rings(
             continue;
         }
 
-        radial_distance = henka_vec3_length(henka_vec3_subtract(hit_point, origin));
-        ring_distance = henka_gizmo_absf(radial_distance - ring_radius);
+        const double radial_distance = henka_gizmo_radial_offset(hit_point, origin, NULL);
+        const double ring_distance = fabs(radial_distance - ring_radius);
         if (ring_distance > ring_thickness)
         {
             continue;
         }
 
-        if (distance < best_distance)
+        if (best_axis == HENKA_GIZMO_AXIS_NONE || distance < best_distance)
         {
             best_distance = distance;
             best_axis = axis;
@@ -560,15 +574,18 @@ henka_result henka_gizmo_project_axis_delta(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (henka_gizmo_intersect_ray_plane(start_ray, plane_origin, plane_normal, &start_point, &start_distance) != HENKA_SUCCESS ||
-        henka_gizmo_intersect_ray_plane(current_ray, plane_origin, plane_normal, &current_point, &current_distance) != HENKA_SUCCESS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    henka_result result = henka_gizmo_intersect_ray_plane(
+        start_ray, plane_origin, plane_normal, &start_point, &start_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
+    result = henka_gizmo_intersect_ray_plane(
+        current_ray, plane_origin, plane_normal, &current_point, &current_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
 
     /* Project before narrowing. Perpendicular components may span more
      * than FLT_MAX even when the requested displacement is small. */
-    const henka_vec3 axis = henka_vec3_normalize(axis_direction);
+    const henka_vec3 axis = henka_gizmo_unit_direction(axis_direction);
     const double delta = ((double)current_point.x - start_point.x) * axis.x +
         ((double)current_point.y - start_point.y) * axis.y +
         ((double)current_point.z - start_point.z) * axis.z;
@@ -599,16 +616,18 @@ henka_result henka_gizmo_project_rotation_delta(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    axis_direction = henka_vec3_normalize(axis_direction);
-    if (henka_gizmo_intersect_ray_plane(start_ray, origin, axis_direction, &start_point, &start_distance) != HENKA_SUCCESS ||
-        henka_gizmo_intersect_ray_plane(current_ray, origin, axis_direction, &current_point, &current_distance) != HENKA_SUCCESS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    axis_direction = henka_gizmo_unit_direction(axis_direction);
+    henka_result result = henka_gizmo_intersect_ray_plane(
+        start_ray, origin, axis_direction, &start_point, &start_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
+    result = henka_gizmo_intersect_ray_plane(
+        current_ray, origin, axis_direction, &current_point, &current_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
 
-    start_vector = henka_vec3_normalize(henka_vec3_subtract(start_point, origin));
-    current_vector = henka_vec3_normalize(henka_vec3_subtract(current_point, origin));
-    if (henka_vec3_length(start_vector) <= 0.0001f || henka_vec3_length(current_vector) <= 0.0001f)
+    if (henka_gizmo_radial_offset(start_point, origin, &start_vector) <= 0.000001 ||
+        henka_gizmo_radial_offset(current_point, origin, &current_vector) <= 0.000001)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
