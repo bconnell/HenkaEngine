@@ -1452,11 +1452,22 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     $escapedName = [Regex]::Escape($Name)
     $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=(?<entity>\d+) name=' +
         $escapedName + ' display=(?<display>[^\r\n]*) lines=(?<lines>\d+) hidden=(?<hidden>[01]) selected=(?<selected>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
-    $row = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
-    if ($null -eq $row) {
-        throw "The packaged Scene Objects UI did not expose the '$Name' row."
+    # The last legacy row establishes canonical identity only. Restoring
+    # the divider and selecting a hidden object on another page can leave
+    # a historical selected=1 record for this target. Resolve the actual
+    # current page and row before using any selection or click geometry.
+    $identity = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
+    if ($null -eq $identity) {
+        throw "The packaged Scene Objects UI did not expose the '$Name' row identity."
     }
-    $entity = $row.Groups['entity'].Value
+    $entity = $identity.Groups['entity'].Value
+    $row = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Name $Name -Entity $entity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath
+    if ($null -eq $row -or $row.Groups['entity'].Value -ne $entity) {
+        throw "The current product page did not establish fresh row authority for '$Name'."
+    }
     if ($row.Groups['hidden'].Value -ne '0') {
         throw "The isolated packaged startup did not provide '$Name' in its expected visible baseline state."
     }
@@ -1499,7 +1510,7 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
         }
 
         $actionsPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=' +
-            $entity + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=28\.0 expanded=(?<expanded>[01])\.'
+            $entity + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+) expanded=(?<expanded>[01])\.'
         $detailsSeekArguments = @{
             Handle = $Handle; FramebufferWidth = $FramebufferWidth; FramebufferHeight = $FramebufferHeight
             DetailsX = $DetailsX; DetailsY = $DetailsY; DetailsWidth = $DetailsWidth; DetailsHeight = $DetailsHeight
@@ -1512,15 +1523,16 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
             $actionsX = [double]$actions.Groups['x'].Value
             $actionsY = [double]$actions.Groups['y'].Value
             $actionsWidth = [double]$actions.Groups['width'].Value
+            $actionsHeight = [double]$actions.Groups['height'].Value
             Assert-FramebufferRect `
                 -Name "$Name Object Details Actions disclosure" `
                 -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -X $actionsX -Y $actionsY -Width $actionsWidth -Height 28.0
+                -X $actionsX -Y $actionsY -Width $actionsWidth -Height $actionsHeight
             $expandOffset = Get-FileLengthSafe -Path $StdoutPath
             $visibilityOffset = $expandOffset
             Send-HenkaBackgroundFramebufferClickAndWait `
                 -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($actionsX + $actionsWidth * 0.5) -FramebufferY ($actionsY + 14.0) `
+                -FramebufferX ($actionsX + $actionsWidth * 0.5) -FramebufferY ($actionsY + $actionsHeight * 0.5) `
                 -StdoutPath $StdoutPath -Description "Expanding Actions for $Name"
             $expandRecord = [IO.File]::ReadAllLines($automationInputPath).Length
             if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern ('input_frame_complete record=' + $expandRecord + ' frame=[0-9]+') -StartingOffset $expandOffset -TimeoutMilliseconds 5000)) {

@@ -740,6 +740,61 @@ try {
         [System.IO.File]::AppendAllText($StdoutPath, $pageChange + "`r`n", [System.Text.UTF8Encoding]::new($false))
     }
 
+    # Actual hidden-row failure chain: the last legacy New Cube row was
+    # selected on page 2, but the live page 1 now selects hidden Ground.
+    # Invoke the real packaged hide workflow up to its Details seek, with
+    # only the external window actions replaced by recorded native events.
+    & {
+        $hiddenFunction = $checkerAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq 'Assert-HenkaPackagedHiddenNamedObjectSelectable'
+        }, $true)
+        if ($null -eq $hiddenFunction) { throw 'Hidden-object workflow missing.' }
+        . ([scriptblock]::Create($hiddenFunction.Extent.Text))
+        $fixtureLog = Join-Path $temporaryRoot 'hidden-seek-stale-selection.log'
+        $automationInputPath = Join-Path $temporaryRoot 'hidden-seek-stale-input.txt'
+        [IO.File]::WriteAllText($automationInputPath, "move 1 1  `r`n", $encoding)
+        $oldRow = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=2097154 name=New Cube display=New Cube lines=1 hidden=0 selected=1 x=10.0 y=20.0 width=100.0 height=28.0.'
+        $layout0 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=0.0 panel_y=0.0 panel_width=320.0 panel_height=400.0 row_start_y=20.0 footer_y=366.0 available_row_height=346.0 line_height=20.0 requested_page=0 page=0 page_count=2 first_visible=0 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=2.'
+        $layout1 = $layout0 -replace 'requested_page=0 page=0','requested_page=1 page=1' -replace 'first_visible=0','first_visible=1'
+        $row1 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097154 name=New Cube display=New Cube label_lines=1 hidden=0 selected=0 page=1 page_count=2 row_index=1 first_visible=1 visible_count=1 available_row_height=30.0 line_height=20.0 natural_height=28.0 row_x=10.0 row_y=20.0 row_width=100.0 row_height=28.0 visible_line_capacity=1 formatter=bounded-text text_x=18.0 text_y=25.0 hitbox_uses_same_row_rect=1 clicked=0.'
+        $pager0 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=0 page_count=2 can_previous=0 can_next=1 previous_rect=30.0,305.0,74.0,24.0 next_rect=184.0,305.0,74.0,24.0.'
+        $pager1 = $pager0 -replace 'page=0','page=1' -replace 'can_previous=0 can_next=1','can_previous=1 can_next=0'
+        $groundRow = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097153 name=Ground display=Ground [Hidden] label_lines=1 hidden=1 selected=1 page=0 page_count=2 row_index=0 first_visible=0 visible_count=1 available_row_height=30.0 line_height=20.0 natural_height=28.0 row_x=10.0 row_y=20.0 row_width=100.0 row_height=28.0 visible_line_capacity=1 formatter=hidden-one-line text_x=18.0 text_y=25.0 hitbox_uses_same_row_rect=1 clicked=0.'
+        [IO.File]::WriteAllText($fixtureLog, (@($layout1,($row1 -replace 'selected=0','selected=1'),$oldRow,$pager1,$layout0,$groundRow,$pager0) -join "`r`n") + "`r`n", $encoding)
+        $steps = [Collections.Generic.List[string]]::new()
+        function Get-HenkaWorkspaceTopologyReport {
+            param($StdoutPath,$FramebufferWidth,$FramebufferHeight,[switch]$RequireToolsVisible,[switch]$RequireDivider)
+            [pscustomobject]@{SceneObjects=[pscustomobject]@{X=0.0;Y=0.0;Width=320.0;Height=400.0}}
+        }
+        function Send-HenkaBackgroundFramebufferClickAndWait {
+            param($Handle,$FramebufferWidth,$FramebufferHeight,$FramebufferX,$FramebufferY,$StdoutPath,$Description)
+            if ($Description -match 'Navigating to Scene Objects page 2') {
+                if ([Math]::Abs($FramebufferX-221.0) -gt 0.1 -or [Math]::Abs($FramebufferY-317.0) -gt 0.1) { throw 'Fixture pager click not based on current geometry.' }
+                $steps.Add('page')
+                [IO.File]::AppendAllText($StdoutPath,(@($layout1,$row1,$pager1) -join "`r`n") + "`r`n",$encoding)
+            } elseif ($Description -eq 'Selecting New Cube before Details seek') {
+                if ([Math]::Abs($FramebufferX-60.0) -gt 0.1 -or [Math]::Abs($FramebufferY-34.0) -gt 0.1) { throw 'Fixture object click not based on current geometry.' }
+                $steps.Add('select')
+                [IO.File]::AppendAllText($automationInputPath,"button left up 60 34`r`n",$encoding)
+                [IO.File]::AppendAllText($StdoutPath,"HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_click entity=2097154 name=New Cube hidden=0 selected_entity=2097154 selected=1.`r`nHENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=2 frame=20`r`n",$encoding)
+            } else { throw "Unexpected fixture click: $Description" }
+        }
+        function Find-HenkaPackagedDetailsControl {
+            param($Handle,$FramebufferWidth,$FramebufferHeight,$DetailsX,$DetailsY,$DetailsWidth,$DetailsHeight,$StdoutPath,$Pattern,$StartingOffset,$Description,[switch]$Rewind)
+            if (($steps -join ',') -cne 'page,select' -or $Rewind) { throw 'STALE_SELECTION: Details sought before current New Cube page and canonical selection.' }
+            throw 'FIXTURE_REACHED_DETAILS'
+        }
+        try {
+            Assert-HenkaPackagedHiddenNamedObjectSelectable -Name 'New Cube' -AlternateName 'Ground' -Handle ([IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 -SceneObjectsX 0 -SceneObjectsY 0 -SceneObjectsWidth 320 -SceneObjectsHeight 400 -DetailsX 900 -DetailsY 0 -DetailsWidth 380 -DetailsHeight 400 -StdoutPath $fixtureLog
+            throw 'Fixture should stop after real selection authority is obtained.'
+        } catch {
+            if ($_.Exception.Message -ne 'FIXTURE_REACHED_DETAILS') { throw }
+        }
+        Write-Output '[pass] Hidden-object workflow navigates to the current target page and clicks its unselected row before seeking Details, despite stale selected legacy telemetry'
+    }
+
     $rowAuthorityLogPath = Join-Path $temporaryRoot "scene-objects-row-authority.log"
     $rowAuthorityLog = @(
         "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=0.0 panel_y=0.0 panel_width=320.0 panel_height=400.0 row_start_y=20.0 footer_y=366.0 available_row_height=346.0 line_height=20.0 requested_page=0 page=0 page_count=2 first_visible=0 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=2.",
