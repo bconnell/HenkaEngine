@@ -536,3 +536,23 @@ explicitly admitted timed START rechecks this exact reserved time inside
 the existing dual-State transaction before the once claim. Failed
 allocation/callback/route retirement never publishes an extra claim or
 an implicit progress save.
+
+### Persistent HUD layout stability
+
+Persistent project State cards reserve the measured width of their authored
+Boolean alternatives and full signed 32-bit values at the current font
+scale. Updating a displayed value does not resize the card when the reserve
+fits. A constrained viewport falls back to the existing content-fit layout,
+without truncating or reducing the text scale. Notices remain edge-triggered
+and intentionally appear and disappear. The overlay is read-only and does
+not change input ownership, project State, or progression.
+
+### Application-owned Play pose observation
+
+Only when the existing application-owned automation input mode is enabled,
+the standalone player reports a changed current camera pose and visible
+interaction document ID after the successful native controller update and
+hint submission. The observation is read-only; it cannot move a camera,
+activate a target, or authorize a route. The ordinary player emits no pose
+diagnostic. An automation client must wait for the corresponding rendered
+frame completion before using this observation for an interaction.

@@ -1534,8 +1534,32 @@ static void test_native_billiards_camera_framing(void)
     }
 }
 
+static void test_owned_pose_observation(void)
+{
+    sandbox3d_project_pose_observation observation={0};
+    sandbox3d_runtime_scene one={0},two={0};
+    henka_camera camera=henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,1.0f,.1f,100.0f);
+    assert(!sandbox3d_project_pose_observe(&observation,false,&one,97U,&camera,0U));
+    assert(!observation.valid);
+    assert(sandbox3d_project_pose_observe(&observation,true,&one,97U,&camera,0U));
+    assert(!sandbox3d_project_pose_observe(&observation,true,&one,97U,&camera,0U));
+    camera.position.z+=.59f;
+    assert(sandbox3d_project_pose_observe(&observation,true,&one,97U,&camera,0U));
+    assert(observation.camera.position.z==camera.position.z);
+    assert(sandbox3d_project_pose_observe(&observation,true,&one,97U,&camera,1062U));
+    assert(sandbox3d_project_pose_observe(&observation,true,&one,97U,&camera,0U));
+    camera.yaw_radians+=.2f;
+    assert(sandbox3d_project_pose_observe(&observation,true,&one,97U,&camera,0U));
+    assert(sandbox3d_project_pose_observe(&observation,true,&two,97U,&camera,0U));
+    assert(sandbox3d_project_pose_observe(&observation,true,&two,98U,&camera,0U));
+    assert(!sandbox3d_project_pose_observe(&observation,true,&two,98U,&camera,0U));
+    camera.position.z=NAN;
+    assert(!sandbox3d_project_pose_observe(&observation,true,&two,98U,&camera,0U));
+}
+
 int main(int argc,char** argv)
 {
+    test_owned_pose_observation();
     test_native_billiards_camera_framing();
     /* Also exercise the native hidden player check on an owner-supplied
      * project without loading editor UI or changing the project. */

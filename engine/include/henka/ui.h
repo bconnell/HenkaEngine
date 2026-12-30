@@ -297,6 +297,12 @@ typedef struct henka_ui_overlay_value
 } henka_ui_overlay_value;
 henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect available,
     const henka_ui_overlay_value* values,size_t count);
+/* Optional logical width reserve for known future values. The current labels
+ * and values remain authoritative. If the reserve cannot fit, retry the
+ * existing measured layout without hiding, truncating or shrinking text. */
+henka_result henka_ui_overlay_values_with_reserve(henka_ui_context* context,
+    henka_ui_rect available,const henka_ui_overlay_value* values,size_t count,
+    float minimum_value_width);
 bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 bool henka_ui_primary_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label);
 /* Same pointer and drawing contract as a button, with explicit enrollment
