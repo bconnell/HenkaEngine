@@ -3579,11 +3579,13 @@ static bool henka_ui_overlay_values_fit(henka_ui_rect available,size_t count,flo
     return true;
 }
 
-henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect available,
-    const henka_ui_overlay_value* values,size_t count)
+henka_result henka_ui_overlay_values_with_reserve(henka_ui_context* context,
+    henka_ui_rect available,const henka_ui_overlay_value* values,size_t count,
+    float minimum_value_width)
 {
     if (!context || !context->frame_active || !henka_ui_rect_is_finite(available) ||
-        available.width<=0.0f || available.height<=0.0f || (count && !values))
+        available.width<=0.0f || available.height<=0.0f || (count && !values) ||
+        !isfinite(minimum_value_width) || minimum_value_width<0.0f)
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (!count) return HENKA_SUCCESS;
     henka_vec2 logical={0};
@@ -3609,7 +3611,12 @@ henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect ava
     henka_ui_overlay_values_layout layout={0};
     /* Compact measured columns first; a genuinely wide label can use a
      * stacked row without changing the preferred font scale. */
-    if (!henka_ui_overlay_values_fit(available,count,max_label+max_value+3.0f*pad_x,
+    const float reserved_value=fmaxf(max_value,minimum_value_width);
+    if (!henka_ui_overlay_values_fit(available,count,max_label+reserved_value+3.0f*pad_x,
+            line_height+2.0f*pad_y,false,&layout) &&
+        !henka_ui_overlay_values_fit(available,count,fmaxf(max_label,reserved_value)+2.0f*pad_x,
+            2.0f*line_height+3.0f*pad_y,true,&layout) &&
+        !henka_ui_overlay_values_fit(available,count,max_label+max_value+3.0f*pad_x,
             line_height+2.0f*pad_y,false,&layout) &&
         !henka_ui_overlay_values_fit(available,count,fmaxf(max_label,max_value)+2.0f*pad_x,
             2.0f*line_height+3.0f*pad_y,true,&layout))
@@ -3636,6 +3643,12 @@ henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect ava
     }
     if (result!=HENKA_SUCCESS) henka_ui_restore_checkpoint(context,&checkpoint);
     return result;
+}
+
+henka_result henka_ui_overlay_values(henka_ui_context* context,henka_ui_rect available,
+    const henka_ui_overlay_value* values,size_t count)
+{
+    return henka_ui_overlay_values_with_reserve(context,available,values,count,0.0f);
 }
 
 bool henka_ui_button(henka_ui_context* context, const char* id, henka_ui_rect bounds, const char* label)

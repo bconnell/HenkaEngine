@@ -25,6 +25,39 @@
 #include "../examples/sandbox3d/project_dialogue_summary.h"
 #include "../examples/sandbox3d/project_state_hud.h"
 #include "../engine/src/core/memory_internal.h"
+#include "../engine/src/ui/ui_internal.h"
+
+static float hud_width(sandbox3d_project_hud_runtime* hud,const sandbox3d_runtime_scene* scene,
+    henka_script_state_store* store,henka_ui_context* ui)
+{
+    assert(sandbox3d_project_hud_prepare(hud,scene,store)==HENKA_SUCCESS);
+    const henka_ui_frame_desc frame={.framebuffer_width=1280,.framebuffer_height=720};
+    assert(henka_ui_begin_frame(ui,&frame)==HENKA_SUCCESS);
+    assert(sandbox3d_project_hud_draw(hud,ui,(henka_ui_rect){8,8,1264,704})==HENKA_SUCCESS);
+    assert(ui->draw_rect_count>0U&&!henka_ui_get_wants_mouse(ui));
+    const float width=ui->draw_rects[0].bounds.width;
+    assert(henka_ui_end_frame(ui)==HENKA_SUCCESS);
+    return width;
+}
+
+static void persistent_hud_width_test(const sandbox3d_runtime_scene* scene)
+{
+    henka_script_state_store* state=NULL;
+    henka_ui_context* ui=NULL;
+    assert(henka_script_state_store_create(&state)==HENKA_SUCCESS);
+    assert(henka_ui_create(&ui)==HENKA_SUCCESS);
+    henka_ui_set_visible(ui,true);
+    sandbox3d_project_hud_runtime hud={0};
+    const henka_script_state_identity id={900U,901U};
+    const float initial=hud_width(&hud,scene,state,ui);
+    assert(henka_script_state_store_set(state,id,18U,(henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}})==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(state,id,17U,(henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=INT32_MIN}})==HENKA_SUCCESS);
+    assert(hud_width(&hud,scene,state,ui)==initial);
+    assert(henka_script_state_store_set(state,id,17U,(henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=1}})==HENKA_SUCCESS);
+    assert(hud_width(&hud,scene,state,ui)==initial);
+    sandbox3d_project_hud_release(&hud);henka_ui_destroy(ui);henka_script_state_store_destroy(state);
+    puts("Persistent project HUD status and numeric value changes preserve layout.");
+}
 
 static void set(henka_settings* s,const char* key,const char* value)
 {
@@ -528,6 +561,7 @@ int main(void)
     assert(sandbox3d_project_routes_load(root,single_scene,"shop.hscene",&routes)==HENKA_SUCCESS &&
         routes->scenes[0].hud_count==2U && !strcmp(routes->scenes[0].hud[0].token,"01-cart") &&
         !strcmp(routes->scenes[0].hud[1].token,"02-owned") && routes->scenes[0].hud[1].key==17U);
+    persistent_hud_width_test(&routes->scenes[0]);
     sandbox3d_project_routes_destroy(routes);routes=NULL;
     /* A real project-state notice is an edge-triggered presentation, not
        a duplicate persistent achievement variable. A restored true is quiet. */

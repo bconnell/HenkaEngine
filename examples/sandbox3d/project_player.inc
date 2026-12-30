@@ -10,6 +10,28 @@
 #include "project_screen_runtime.h"
 #include "project_residence_clock.h"
 
+/* Application-owned automation observes the actual current controller/camera,
+ * never a synthetic input or a separate gameplay authority. Only changed
+ * observations are emitted, and normal Play never logs a camera pose. */
+typedef struct sandbox3d_project_pose_observation
+{
+    const sandbox3d_runtime_scene* scene;
+    henka_scene_document_id actor,target;
+    henka_camera camera;
+    bool valid;
+} sandbox3d_project_pose_observation;
+
+static bool sandbox3d_project_pose_observe(sandbox3d_project_pose_observation* previous,
+    bool owned,const sandbox3d_runtime_scene* scene,henka_scene_document_id actor,
+    const henka_camera* camera,henka_scene_document_id target)
+{
+    if(!owned || !previous || !camera || !henka_camera_is_valid(camera))return false;
+    if(previous->valid && previous->scene==scene && previous->actor==actor &&
+        previous->target==target && henka_camera_equal(&previous->camera,camera))return false;
+    *previous=(sandbox3d_project_pose_observation){scene,actor,target,*camera,true};
+    return true;
+}
+
 /* Direct project playback uses the editor's isolated Play clone. No editor
  * workspace, document writes or project migration are required here. */
 typedef struct sandbox3d_project_player
@@ -48,6 +70,7 @@ typedef struct sandbox3d_project_player
     bool dialogue_presentation_error_reported;
     bool hint_presentation_error_reported;
     henka_scene_document_id hint_target;
+    sandbox3d_project_pose_observation pose_observation;
     sandbox3d_project_hud_runtime state_hud;
     sandbox3d_automation_frame_capture* frame_capture;
     sandbox3d_project_dialogue_summary_runtime summary;
@@ -1240,9 +1263,22 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     }
     sandbox3d_project_player_pump_audio(player,&camera,elapsed);
     if (player->result==HENKA_SUCCESS && !player->check)
+    {
         sandbox3d_project_player_hint(engine,player,scene,&camera,player_id,width,height,
             !modal_at_start && !dialogue_interaction_frame && !route_neutral,
             !modal_at_start && !route_neutral);
+        const henka_scene_document_id current_target=player->dialogue_ui?player->hint_target:HENKA_INVALID_SCENE_DOCUMENT_ID;
+        if(sandbox3d_project_pose_observe(&player->pose_observation,sandbox3d_automation_input_is_owned(),
+                player->route_scene,player_id,&camera,current_target))
+        {
+            printf("HENKA_AUTOMATION_DIAGNOSTIC project_play_pose scene=%s actor=%llu target=%llu camera=%.9g,%.9g,%.9g yaw=%.9g pitch=%.9g.\n",
+                player->route_scene?player->route_scene->token:"legacy",
+                (unsigned long long)player_id,(unsigned long long)current_target,
+                (double)camera.position.x,(double)camera.position.y,(double)camera.position.z,
+                (double)camera.yaw_radians,(double)camera.pitch_radians);
+            fflush(stdout);
+        }
+    }
     if (player->result != HENKA_SUCCESS) henka_engine_request_exit(engine);
     else player->submitted = true;
 }

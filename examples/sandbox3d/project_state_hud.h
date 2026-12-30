@@ -130,7 +130,38 @@ static inline henka_result sandbox3d_project_hud_draw(
             break;
         }
     }
-    return henka_ui_overlay_values(ui,area,hud->rows,hud->row_count);
+    /* Status changes should not make persistent cards jump or resize.
+     * Measure the declared value alternatives at the active font scale;
+     * integer values reserve the widest signed ten-digit representation.
+     * The shared overlay can fall back to content-fit on a narrow display. */
+    float reserve=0.0f;
+    bool integer_width_measured=false;
+    for (size_t i=0U;i<hud->count;++i)
+    {
+        const sandbox3d_project_hud_field* field=&hud->scene->hud[i];
+        if (hud->observations[i].row_index==SIZE_MAX || field->edge_notice) continue;
+        const char* values[]={field->missing,field->when_false,field->when_true};
+        const size_t count=field->type==HENKA_SCRIPT_STATE_VALUE_BOOL?3U:1U;
+        for (size_t j=0U;j<count;++j)
+        {
+            int width=0,height=0;
+            if (values[j] && henka_ui_measure_text_for_context(ui,values[j],1.0f,&width,&height)==HENKA_SUCCESS &&
+                (float)width>reserve) reserve=(float)width;
+        }
+        if (field->type==HENKA_SCRIPT_STATE_VALUE_I32 && !integer_width_measured)
+        {
+            integer_width_measured=true;
+            for (char digit='0';digit<='9';++digit)
+            {
+                char sample[12];
+                sample[0]='-';memset(sample+1,digit,10U);sample[11]='\0';
+                int width=0,height=0;
+                if (henka_ui_measure_text_for_context(ui,sample,1.0f,&width,&height)==HENKA_SUCCESS &&
+                    (float)width>reserve) reserve=(float)width;
+            }
+        }
+    }
+    return henka_ui_overlay_values_with_reserve(ui,area,hud->rows,hud->row_count,reserve);
 }
 
 /* Advance only after the next successful engine frame, not on an attempted
