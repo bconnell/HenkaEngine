@@ -1009,8 +1009,8 @@ try {
     }
 }
 
-# Native expanded New Cube Details trace: the old 14-event budget reaches
-# 672 px without Actions; actual flow continues to grow as rows materialize.
+# Actual red expanded New Cube trace: scrolling formerly changed semantic layout.
+# Individual receipt parsing remains useful, but a single seek must reject reflow.
 $scroll14 = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=1022 point=(1246.0,394.0) content=1946.0 viewport=540.0 delta=48.0 offset=624.0->672.0 handled=1 authored=1 document=2'
 $scroll15 = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=1082 point=(1246.0,394.0) content=2048.0 viewport=540.0 delta=48.0 offset=672.0->720.0 handled=1 authored=1 document=2'
 $state14 = Get-HenkaMeasuredDetailsScrollState -Line $scroll14 -Direction 1
@@ -1036,11 +1036,21 @@ foreach ($line in @(
     try { $null = Get-HenkaMeasuredDetailsScrollState -Line $line -Direction 1 } catch { $rejected = $true }
     if (-not $rejected) { throw 'Invalid/stalled Details scroll was admitted.' }
 }
-Write-Output '[pass] Real expanded Details receipts measure live reflow and reject stalled, wrong-direction, invalid or unhandled scrolls.'
+$reflowRejected = $false
+try { $null = Get-HenkaMeasuredDetailsScrollState -Line $scroll15 -Direction 1 -Previous $state14 } catch {
+    $reflowRejected = $_.Exception.Message -like 'Details scroll geometry changed without a semantic edit:*'
+}
+if (-not $reflowRejected) { throw 'Actual Red Details trace did not reject visibility-driven reflow.' }
+$green14 = $scroll14.Replace('content=1946.0','content=2150.0')
+$green15 = $scroll15.Replace('content=2048.0','content=2150.0')
+$stable = Get-HenkaMeasuredDetailsScrollState -Line $green14 -Direction 1
+$stable = Get-HenkaMeasuredDetailsScrollState -Line $green15 -Direction 1 -Previous $stable
+if (-not $stable.Advanced -or $stable.Content -ne 2150.0) { throw 'Stable Details geometry rejected valid sequential input.' }
+Write-Output '[pass] Actual Details reflow is rejected, stable receipt continuity and direction/bounds remain enforced.'
 
 
 # Exercise the actual measured seeker rather than only its receipt parser.
-# This fixture models a growing native flow; no product click is synthesized.
+# This fixture models a stable native flow and separately rejects a reflow; no product click is synthesized.
 # Exact native application interaction is independently required by the
 # packaged product gate.
 & {
@@ -1072,6 +1082,7 @@ Write-Output '[pass] Real expanded Details receipts measure live reflow and reje
             $text = [Text.Encoding]::UTF8.GetString($bytes, [int]$StartingOffset, $bytes.Length - [int]$StartingOffset)
             return [Regex]::IsMatch((Normalize-HenkaLogLineEndings -Text $text), $Pattern, [Text.RegularExpressions.RegexOptions]::Multiline)
         }
+        $fixtureReflow = $false
         function Send-HenkaBackgroundFramebufferScroll {
             param($Handle, $FramebufferWidth, $FramebufferHeight, $FramebufferX, $FramebufferY, $WheelDelta)
             if ($WheelDelta -ne -1) { throw 'Unexpected fixture scroll direction.' }
@@ -1080,7 +1091,7 @@ Write-Output '[pass] Real expanded Details receipts measure live reflow and reje
             $record = [IO.File]::ReadAllLines($automationInputPath).Length
             $step = [int]($record / 2)
             if ($step -gt 17) { throw 'Measured seeker overshot the newly exposed row.' }
-            $content = if ($step -le 14) { 1946 } else { 2048 }
+            $content = if ($fixtureReflow -and $step -le 14) { 1946 } else { 2048 }
             $before = ($step - 1) * 48
             $after = $step * 48
             $line = "HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=$record point=(1246.0,394.0) content=$content.0 viewport=540.0 delta=48.0 offset=$before.0->$after.0 handled=1 authored=1 document=2"
@@ -1098,7 +1109,20 @@ Write-Output '[pass] Real expanded Details receipts measure live reflow and reje
         if (-not $result.Match.Success -or [IO.File]::ReadAllLines($automationInputPath).Length -ne 34) {
             throw 'Measured seeker reused the stale pre-selection row or stopped at the old 14-scroll budget.'
         }
-        Write-Output '[pass] Packaged Details seeker rejects stale geometry and follows newly measured extent beyond 14 native scrolls.'
+        Write-Output '[pass] Packaged Details seeker rejects stale geometry and reaches stable content beyond 14 native scrolls.'
+        # Same mocked native events, now with the actual previously observed
+        # geometry change at event 15. No new semantic edit occurred.
+        $fixtureReflow = $true
+        [IO.File]::WriteAllText($automationInputPath, '', $encoding)
+        [IO.File]::WriteAllText($stdoutPath, $row + [Environment]::NewLine, $encoding)
+        $rejected = $false
+        try { $null = Find-HenkaPackagedDetailsControl @arguments } catch {
+            $rejected = $_.Exception.Message -like 'Details scroll geometry changed without a semantic edit:*'
+        }
+        if (-not $rejected -or [IO.File]::ReadAllLines($automationInputPath).Length -ne 30) {
+            throw 'Measured seeker accepted reflow or rejected before its exact causal change.'
+        }
+        Write-Output '[pass] Packaged Details seeker rejects actual visibility-driven reflow on its exact causal input.'
     } finally {
         [IO.File]::Delete((Join-Path $root 'stdout.log'))
         [IO.File]::Delete((Join-Path $root 'input.events'))

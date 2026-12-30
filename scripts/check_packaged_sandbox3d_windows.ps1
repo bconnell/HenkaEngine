@@ -1376,6 +1376,7 @@ function Find-HenkaPackagedDetailsControl {
         [switch]$Rewind
     )
     $offset = $StartingOffset
+    $previousProgress = $null
     $direction = if ($Rewind) { -1 } else { 1 }
     $scrollPattern = '^HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=[0-9]+ point=\([^\r\n]+\) content=[-0-9.]+ viewport=[-0-9.]+ delta=[-0-9.]+ offset=[-0-9.]+->[-0-9.]+ handled=[01] authored=[01] document=[0-9]+$'
     while ($true) {
@@ -1399,7 +1400,11 @@ function Find-HenkaPackagedDetailsControl {
         }
         $receipt = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $scrollPattern
         if ($null -eq $receipt) { throw "Missing measured Details scroll while locating $Description." }
-        $progress = Get-HenkaMeasuredDetailsScrollState -Line $receipt.Value -Direction $direction
+        # Record the exact native receipt even on failure; CI stdout must
+        # diagnose the measured boundary without needing a retired workspace.
+        Write-Host "[measured] $Description | $($receipt.Value)"
+        $progress = Get-HenkaMeasuredDetailsScrollState -Line $receipt.Value -Direction $direction -Previous $previousProgress
+        $previousProgress = $progress
         if ($direction -lt 0) {
             if ($progress.AtBoundary) { $direction = 1 }
             continue
@@ -1477,9 +1482,14 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
                 throw "$Name row hit geometry was outside the visible Scene Objects panel."
             }
             $selectionOffset = Get-FileLengthSafe -Path $StdoutPath
-            Send-HenkaBackgroundFramebufferClick `
+            Send-HenkaBackgroundFramebufferClickAndWait `
                 -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($rowX + $rowWidth * 0.5) -FramebufferY ($rowY + $rowHeight * 0.5)
+                -FramebufferX ($rowX + $rowWidth * 0.5) -FramebufferY ($rowY + $rowHeight * 0.5) `
+                -StdoutPath $StdoutPath -Description "Selecting $Name before Details seek"
+            $selectionRecord = [IO.File]::ReadAllLines($automationInputPath).Length
+            if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern ('input_frame_complete record=' + $selectionRecord + ' frame=[0-9]+') -StartingOffset $selectionOffset -TimeoutMilliseconds 5000)) {
+                throw "Selection of '$Name' did not complete a native frame."
+            }
             $selectionPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_click entity=' +
                 $entity + ' name=' + $escapedName + ' hidden=0 selected_entity=' + $entity + ' selected=1\.'
             if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $selectionPattern `
@@ -1508,9 +1518,14 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
                 -X $actionsX -Y $actionsY -Width $actionsWidth -Height 28.0
             $expandOffset = Get-FileLengthSafe -Path $StdoutPath
             $visibilityOffset = $expandOffset
-            Send-HenkaBackgroundFramebufferClick `
+            Send-HenkaBackgroundFramebufferClickAndWait `
                 -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($actionsX + $actionsWidth * 0.5) -FramebufferY ($actionsY + 14.0)
+                -FramebufferX ($actionsX + $actionsWidth * 0.5) -FramebufferY ($actionsY + 14.0) `
+                -StdoutPath $StdoutPath -Description "Expanding Actions for $Name"
+            $expandRecord = [IO.File]::ReadAllLines($automationInputPath).Length
+            if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern ('input_frame_complete record=' + $expandRecord + ' frame=[0-9]+') -StartingOffset $expandOffset -TimeoutMilliseconds 5000)) {
+                throw "Actions expansion for '$Name' did not complete a native frame."
+            }
             $expandedPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=' +
                 $entity + ' .* expanded=1\.'
             if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $expandedPattern `

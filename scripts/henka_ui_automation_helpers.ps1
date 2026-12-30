@@ -1178,7 +1178,8 @@ function Wait-FileContainsAfterOffset {
 function Get-HenkaMeasuredDetailsScrollState {
     param(
         [Parameter(Mandatory = $true)][string]$Line,
-        [Parameter(Mandatory = $true)][ValidateSet(-1, 1)][int]$Direction
+        [Parameter(Mandatory = $true)][ValidateSet(-1, 1)][int]$Direction,
+        [PSCustomObject]$Previous
     )
     $number = '[-0-9.]+'
     $pattern = '^HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=[0-9]+ point=\(' + $number + ',' + $number + '\) ' +
@@ -1203,6 +1204,14 @@ function Get-HenkaMeasuredDetailsScrollState {
         $after -lt 0.0 -or $after -gt $maximum + $tolerance -or
         $delta * $Direction -le 0.0) {
         throw 'Invalid Details scroll extent or direction.'
+    }
+    # A scroll-only seek must not reflow semantic rows or move its offset
+    # outside consumed input. New selections/disclosures begin a new seek.
+    if ($null -ne $Previous -and
+        ([Math]::Abs($content - $Previous.Content) -gt $tolerance -or
+         [Math]::Abs($viewport - $Previous.Viewport) -gt $tolerance -or
+         [Math]::Abs($before - $Previous.After) -gt $tolerance)) {
+        throw "Details scroll geometry changed without a semantic edit: previous content=$($Previous.Content) viewport=$($Previous.Viewport) after=$($Previous.After); current content=$content viewport=$viewport before=$before."
     }
     $advanced = ($after - $before) * $Direction -gt $tolerance
     $atBoundary = if ($Direction -gt 0) { $after -ge $maximum - $tolerance } else { $after -le $tolerance }

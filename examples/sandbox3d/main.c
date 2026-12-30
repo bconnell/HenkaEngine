@@ -32343,6 +32343,26 @@ static bool sandbox3d_details_flow_next_row(
         &visible) && visible;
 }
 
+/* A priority row claims its semantic location if the reserved geometry can
+ * accommodate the control. Whether that slot is currently visible governs
+ * rendering and hit testing only; it must not move a duplicate fallback as
+ * the user scrolls. */
+static bool sandbox3d_details_flow_claim_row(
+    sandbox3d_state* state, henka_ui_rect viewport, float row_height,
+    size_t indent_level, henka_ui_rect* out_bounds, float min_width,
+    bool* claimed)
+{
+    bool visible = false;
+    if (claimed == NULL || !sandbox3d_details_flow_reserve_row(
+            state, viewport, row_height, indent_level, out_bounds, &visible) ||
+        out_bounds->width < min_width)
+    {
+        return false;
+    }
+    *claimed = true;
+    return visible;
+}
+
 /* Place a measured control grid in the Details flow and reserve every row
  * through the same flow authority so later controls cannot overlap it. */
 static bool sandbox3d_details_flow_next_text_control_grid(
@@ -32359,10 +32379,11 @@ static bool sandbox3d_details_flow_next_text_control_grid(
     float row_gap,
     henka_ui_rect* out_items,
     size_t item_capacity,
-    size_t* out_row_count)
+    size_t* out_row_count,
+    bool* claimed)
 {
     bool all_items_visible = false;
-    return state != NULL && state->ui != NULL &&
+    const bool reserved = state != NULL && state->ui != NULL &&
         sandbox3d_editor_layout_flow_text_control_grid_for_context(
             state->ui,
             viewport,
@@ -32378,8 +32399,14 @@ static bool sandbox3d_details_flow_next_text_control_grid(
             out_items,
             item_capacity,
             out_row_count,
-            &all_items_visible) &&
-        all_items_visible;
+            &all_items_visible);
+    if (reserved && claimed != NULL && out_row_count != NULL && *out_row_count > 0U &&
+        (float)*out_row_count * row_height +
+            (float)(*out_row_count - 1U) * row_gap <= viewport.height)
+    {
+        *claimed = true;
+    }
+    return reserved && all_items_visible;
 }
 
 static bool sandbox3d_details_flow_disclosure(
@@ -35964,7 +35991,7 @@ static void sandbox3d_draw_object_details_panel(
             4.0f,
             face_priority_action_controls,
             3U,
-            &face_priority_action_row_count))
+            &face_priority_action_row_count, &bevel_controls_prioritized))
     {
         bevel_controls_prioritized = true;
         if (!state->native_authoring_bevel_reported ||
@@ -36130,7 +36157,7 @@ static void sandbox3d_draw_object_details_panel(
             4.0f,
             face_edit_action_controls,
             4U,
-            &face_edit_action_row_count))
+            &face_edit_action_row_count, NULL))
     {
         if (!state->native_authoring_face_edit_tools_reported ||
             fabsf(face_edit_action_controls[0].y -
@@ -37625,15 +37652,10 @@ details_group_authoring:
                     }
                 }
                 if (selected_component_count > 0U &&
-                    sandbox3d_details_flow_next_row(
-                        state,
-                        flow_desc.bounds,
-                        28.0f,
-                        1U,
-                        &context_move_row) &&
-                    context_move_row.width >= 88.0f)
+                    sandbox3d_details_flow_claim_row(
+                        state, flow_desc.bounds, 28.0f, 1U, &context_move_row,
+                        88.0f, &move_controls_prioritized))
                 {
-                    move_controls_prioritized = true;
                     if (!state->native_authoring_move_reported ||
                         fabsf(context_move_row.y - state->native_authoring_move_reported_y) > 0.5f)
                     {
@@ -38797,8 +38819,8 @@ details_group_authoring:
                     sandbox3d_recover_authoring_quads(state, display_name);
                 }
             }
-            if (sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
-                row.width >= 290.0f)
+            if (sandbox3d_details_flow_claim_row(state, flow_desc.bounds, 28.0f, 1U, &row,
+                290.0f, &topology_controls_prioritized))
             {
                 topology_layout_row = row;
                 topology_layout_row_drawn = true;
@@ -39254,10 +39276,9 @@ details_group_authoring:
                 topology_controls_prioritized = true;
             }
             if (selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE &&
-                sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
-                row.width >= 290.0f)
+                sandbox3d_details_flow_claim_row(state, flow_desc.bounds, 28.0f, 1U, &row,
+                    290.0f, &move_controls_prioritized))
             {
-                move_controls_prioritized = true;
                 if (!state->native_authoring_move_reported ||
                     fabsf(row.y - state->native_authoring_move_reported_y) > 0.5f)
                 {
@@ -39635,10 +39656,9 @@ details_group_authoring:
             }
             if (state->authoring_object != NULL &&
                 !move_controls_prioritized &&
-                sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
-                row.width >= 184.0f)
+                sandbox3d_details_flow_claim_row(state, flow_desc.bounds, 28.0f, 1U, &row,
+                    184.0f, &move_controls_prioritized))
             {
-                move_controls_prioritized = true;
                 if (!state->native_authoring_move_reported ||
                     fabsf(row.y - state->native_authoring_move_reported_y) > 0.5f)
                 {
@@ -39694,10 +39714,9 @@ details_group_authoring:
                 }
             }
             if (state->authoring_object != NULL &&
-                sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) &&
-                row.width >= 290.0f)
+                sandbox3d_details_flow_claim_row(state, flow_desc.bounds, 28.0f, 1U, &row,
+                    290.0f, &selection_tools_prioritized))
             {
-                selection_tools_prioritized = true;
                 if (!state->native_authoring_selection_tools_reported ||
                     fabsf(row.y - state->native_authoring_selection_tools_reported_y) > 0.5f)
                 {
@@ -42735,14 +42754,19 @@ details_group_authoring:
                         "Selected faces extruded transactionally and evaluated into the scene.");
                 }
             }
+            /* The UV command group owns its semantic layout even when the
+             * first row is clipped. Only drawing and hit-testing depend on
+             * visibility. Nested rows must remain independently reachable. */
+            bool uv_primary_visible = false;
             if (selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE &&
-                sandbox3d_details_flow_next_row(state, flow_desc.bounds, 28.0f, 1U, &row) && row.width >= 290.0f)
+                sandbox3d_details_flow_reserve_row(state, flow_desc.bounds, 28.0f, 1U, &row,
+                    &uv_primary_visible) && row.width >= 290.0f)
             {
                 const bool uv_preview_active =
                     sandbox3d_modeling_operator_is_uv(state->modeling_operator.kind) &&
                     state->modeling_operator.active &&
                     sandbox3d_authoring_object_has_preview(state->authoring_object);
-                if (henka_ui_button(state->ui, "authoring_project_uv", (henka_ui_rect){row.x, row.y, 116.0f, 24.0f}, "Preview UV") &&
+                if (uv_primary_visible && henka_ui_button(state->ui, "authoring_project_uv", (henka_ui_rect){row.x, row.y, 116.0f, 24.0f}, "Preview UV") &&
                     sandbox3d_preview_authoring_uv(
                         state,
                         SANDBOX3D_MODELING_OPERATOR_UV_PROJECT,
@@ -42751,7 +42775,7 @@ details_group_authoring:
                 {
                     sandbox3d_set_status(state, false, "Face UV projection preview ready; Apply or Cancel.");
                 }
-                if (henka_ui_button(state->ui, "authoring_pack_uv", (henka_ui_rect){row.x + 122.0f, row.y, 94.0f, 24.0f}, "Preview Pack") &&
+                if (uv_primary_visible && henka_ui_button(state->ui, "authoring_pack_uv", (henka_ui_rect){row.x + 122.0f, row.y, 94.0f, 24.0f}, "Preview Pack") &&
                     sandbox3d_preview_authoring_uv(
                         state,
                         SANDBOX3D_MODELING_OPERATOR_UV_PACK,
@@ -43112,7 +43136,7 @@ details_group_physics:
             if (sandbox3d_details_flow_next_text_control_grid(
                     state, flow_desc.bounds, flow_desc.row_spacing,
                     physics_labels, 3U, 1.0f, 56.0f, 12.0f, 6.0f, 26.0f,
-                    4.0f, physics_controls, 3U, &physics_rows))
+                    4.0f, physics_controls, 3U, &physics_rows, NULL))
             {
                 if (henka_ui_button(
                         state->ui, "game_authoring_physics_enabled",
