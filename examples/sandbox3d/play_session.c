@@ -1582,7 +1582,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
         henka_entity entity;
         henka_scene_document_object object;
         henka_transform transform;
-        henka_physics_body_desc body_desc;
+        henka_physics_body_desc body_desc={0};
         henka_physics_body_id body = HENKA_INVALID_PHYSICS_BODY_ID;
         henka_result audio_result;
         henka_scene* scene;

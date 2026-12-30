@@ -120,7 +120,7 @@ static henka_result sandbox3d_billiards_prepare(sandbox3d_play_session* s)
     if(!s->billiards_binding.table)return HENKA_SUCCESS;
     sandbox3d_play_billiards candidate={0};
     henka_physics_body_id surface;
-    henka_vec3 low,high;
+    henka_vec3 low={0},high={0};
     henka_result r=sandbox3d_billiards_body_for(s,s->billiards_binding.surface,&surface);
     if(r==HENKA_SUCCESS)r=sandbox3d_billiards_mesh_bounds(s->physics_world,surface,&low,&high);
     if(r!=HENKA_SUCCESS)return r;
@@ -133,7 +133,7 @@ static henka_result sandbox3d_billiards_prepare(sandbox3d_play_session* s)
     for(size_t i=0U;i<SANDBOX3D_BILLIARDS_BALLS;++i)
     {
         r=sandbox3d_billiards_body_for(s,s->billiards_binding.balls[i],&candidate.balls[i]);
-        henka_physics_body_state body;
+        henka_physics_body_state body={0};
         if(r==HENKA_SUCCESS)r=henka_physics_body_get_state(s->physics_world,candidate.balls[i],&body);
         if(r!=HENKA_SUCCESS || body.type!=HENKA_PHYSICS_BODY_DYNAMIC ||
             body.collider.shape!=HENKA_PHYSICS_SHAPE_SPHERE || body.collider.is_trigger)
@@ -262,7 +262,7 @@ henka_result sandbox3d_play_session_billiards_shoot(sandbox3d_play_session* s,he
         !isfinite(power)||power<=0.0f||power>1.0f)return HENKA_ERROR_INVALID_ARGUMENT;
     const float length=hypotf(d.x,d.z);
     if(!isfinite(length)||length<1e-5f)return HENKA_ERROR_INVALID_ARGUMENT;
-    sandbox3d_billiards_view view;
+    sandbox3d_billiards_view view={0};
     henka_result r=sandbox3d_play_session_billiards_get_view(s,&view);
     if(r!=HENKA_SUCCESS)return r;
     if(!view.ready)return HENKA_ERROR_INVALID_STATE;

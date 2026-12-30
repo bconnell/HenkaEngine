@@ -329,9 +329,35 @@ static void dense_sphere_rack(void)
     henka_physics_world_destroy(w);
 }
 
+/* An adjacent unwelded finite edge is inside the manifold skin but
+ * not an inward blocker. Its slightly tilted group normal cannot replace
+ * the true planar timed hit under a slowly rolling sphere. */
+static void exact_spherical_timed_normal(void)
+{
+    henka_physics_world* w=NULL;
+    OK(henka_physics_world_create(&w));
+    OK(henka_physics_world_set_gravity(w,(henka_vec3){0}));
+    OK(henka_physics_world_set_fixed_timestep(w,1.f/60));
+    OK(henka_physics_world_set_continuous_collision(w,true));
+    const henka_vec3 v[]={{-1,0,-.00004f},{1,0,-.00004f},{0,0,-1},
+        {-1,0,-.00004f},{1,0,-.00004f},{0,0,1}};
+    const uint32_t ix[]={0,1,2,3,5,4};const henka_physics_material mat={0};
+    const henka_physics_body_id ball=add(w,HENKA_PHYSICS_BODY_DYNAMIC,henka_physics_collider_sphere(radius),
+        (henka_vec3){0,radius,0},mat);
+    (void)add(w,HENKA_PHYSICS_BODY_STATIC,henka_physics_collider_triangle_mesh(v,6,ix,6),(henka_vec3){0},mat);
+    OK(henka_physics_body_set_linear_velocity(w,ball,(henka_vec3){.01f,-.00003455f,.0316f}));
+    const henka_result status=henka_physics_world_step_fixed(w);
+    henka_physics_body_state state;OK(henka_physics_body_get_state(w,ball,&state));
+    printf("Exact spherical timed normal result=%d y velocity %.9f z %.9f\n",status,(double)state.linear_velocity.y,(double)state.transform.position.z);
+    CHECK(status==HENKA_SUCCESS);CHECK(fabsf(state.linear_velocity.y)<1e-6f);
+    CHECK(state.transform.position.z>.0005f);
+    henka_physics_world_destroy(w);
+}
+
 int main(void)
 {
     const size_t before=henka_memory_get_allocation_count();
+    exact_spherical_timed_normal();
     dense_sphere_rack();
     distant_mesh_budget();
     for (unsigned mode=0;mode<8;++mode)

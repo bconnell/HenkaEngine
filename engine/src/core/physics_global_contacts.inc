@@ -91,13 +91,14 @@ static henka_result physics_global_collect_pair(henka_physics_world* world,henka
         b->collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
     const bool compound=a->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND ||
         b->collider.shape==HENKA_PHYSICS_SHAPE_COMPOUND;
+    const bool spherical_mesh=mesh && physics_sphere_contact_pair(a,b);
     if ((mesh && (advanced || !final_pose)) || compound)
     {
         physics_contact_groups groups={0};
         groups.groups=scratch_owner->contact_group_scratch;
         groups.capacity=scratch_owner->contact_group_scratch_capacity;
         const henka_result r=mesh?
-            physics_mesh_contact_groups(a,b,budget,final_pose,&groups):
+            physics_mesh_contact_groups(a,b,budget,final_pose||spherical_mesh,&groups):
             physics_compound_contact_groups(a,b,budget,&groups);
         scratch_owner->contact_group_scratch=groups.groups;
         scratch_owner->contact_group_scratch_capacity=groups.capacity;
@@ -105,12 +106,34 @@ static henka_result physics_global_collect_pair(henka_physics_world* world,henka
         if (groups.count)
         {
             bool canonical=false;
+            size_t closest=SIZE_MAX;
+            double best=PHYSICS_CONTACT_GROUP_ALIGNMENT;
+            if (spherical_mesh && !final_pose)
+                for (size_t i=0;i<groups.count;++i)
+                {
+                    const double alignment=physics_contact_dot(groups.groups[i].witness.normal,contact->normal);
+                    if (alignment>=best){closest=i;best=alignment;}
+                }
             for (size_t i=0;i<groups.count;++i)
             {
                 const physics_contact_group* g=&groups.groups[i];
                 if (physics_contact_dot(g->witness.normal,contact->normal)>=PHYSICS_CONTACT_GROUP_ALIGNMENT)
                     canonical=true;
-                const henka_result appended=physics_global_append(world,&g->witness,&g->patch,final_pose,
+                /* A near-aligned mesh skin group must not substitute its
+                 * tilted edge normal for the exact timed spherical blocker.
+                 * At sub-millimetre seams that leaves an inward normal
+                 * velocity and can eternally repeat the same zero-time
+                 * cast. A sphere has one radial row per normal; use the
+                 * actual timed witness, retaining distinct
+                 * contact groups and the independent final-pose solver. */
+                henka_result appended;
+                if(i==closest)
+                {
+                    physics_contact_patch exact={0};
+                    exact.count=1U;exact.points[0]=contact->point;
+                    appended=physics_global_append(world,contact,&exact,final_pose,rows,capacity,used);
+                }
+                else appended=physics_global_append(world,&g->witness,&g->patch,final_pose,
                     rows,capacity,used);
                 if (appended!=HENKA_SUCCESS) return appended;
             }

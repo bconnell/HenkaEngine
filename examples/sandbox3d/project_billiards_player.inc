@@ -92,7 +92,7 @@ static henka_result sandbox3d_pool_open(sandbox3d_project_player* p,const henka_
     henka_ray ray,henka_scene_document_id actor)
 {
     henka_result r=sandbox3d_game_authoring_billiards_open(p->coordinator,ray,actor);
-    sandbox3d_billiards_view view;
+    sandbox3d_billiards_view view={0};
     if(r==HENKA_SUCCESS)r=sandbox3d_game_authoring_billiards_get_view(p->coordinator,&view);
     if(r!=HENKA_SUCCESS)return r;
     p->pool_saved_camera=*original;
@@ -105,9 +105,9 @@ static henka_result sandbox3d_pool_open(sandbox3d_project_player* p,const henka_
 static henka_result sandbox3d_pool_frame(henka_engine* engine,sandbox3d_project_player* p,
     henka_scene* scene,double elapsed)
 {
-    sandbox3d_billiards_view view;
+    sandbox3d_billiards_view view={0};
     henka_scene_document_id actor=0;
-    henka_vec3 actual_eye;
+    henka_vec3 actual_eye={0};
     henka_result r=sandbox3d_game_authoring_billiards_get_view(p->coordinator,&view);
     if(r==HENKA_SUCCESS&&!view.active)r=HENKA_ERROR_INVALID_STATE;
     if(r==HENKA_SUCCESS)r=sandbox3d_game_authoring_get_player_eye(p->coordinator,&actor,&actual_eye);
