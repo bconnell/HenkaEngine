@@ -4100,9 +4100,19 @@ static henka_result physics_ccd_move(henka_physics_world* w,henka_physics_world*
                     double inward;
                     if (!physics_angular_inward(&a->state,&b->state,remaining*f,&contact,&inward))
                         return HENKA_ERROR_NUMERIC_RANGE;
-                    /* An unresolved initial/grazing contact cannot be
-                     * skipped as a translational separating pair. */
-                    if (inward<=1e-6) return HENKA_ERROR_LIMIT;
+                    /* Only a pair already observed in this candidate can
+                     * take the post-impact separating proof. Initial or
+                     * unresolved grazing contacts retain the old refusal. */
+                    if (inward<=1e-6)
+                    {
+                        bool observed=false;
+                        for (size_t pair=0;pair<w->current_pair_count;++pair)
+                            if (henka_physics_pair_matches(w->current_pairs[pair].contact,contact))
+                            {observed=true;break;}
+                        if (observed && physics_angular_separating_after_impact(
+                            &a->state,&b->state,contact.normal,remaining)) continue;
+                        return HENKA_ERROR_LIMIT;
+                    }
                 }
                 else if (physics_ccd_inward(&a->state,&b->state,contact.normal)<=1e-6) continue;
                 const double time=f*remaining;
@@ -4900,10 +4910,78 @@ static void henka_physics_commit_candidate(
     henka_free(old_events);
 }
 
+static bool physics_drive_has_body(const henka_physics_kinematic_drive* drives,size_t count,
+    henka_physics_body_id body)
+{
+    for (size_t i=0;i<count;++i)
+        if (drives[i].body==body) return true;
+    return false;
+}
+
+static henka_result physics_drive_validate(const henka_physics_world* world,
+    const henka_physics_kinematic_drive* drives,size_t count)
+{
+    if (!world || (count&&!drives) || count>world->body_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0;i<count;++i)
+    {
+        const henka_physics_body_record* body=henka_physics_find_body_const(world,drives[i].body);
+        if (!body || body->state.type!=HENKA_PHYSICS_BODY_KINEMATIC ||
+            !henka_physics_is_finite_vec3(drives[i].linear_velocity) ||
+            !henka_physics_is_finite_vec3(drives[i].angular_velocity) ||
+            physics_drive_has_body(drives,i,drives[i].body))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return HENKA_SUCCESS;
+}
+
+/* Match the ordinary velocity setters' warm invalidation, but only on
+ * the private candidate. A failed tick must not invalidate live history.
+ * Preserve all unaffected warm pairs in their existing order. */
+static henka_result physics_drive_stage(henka_physics_world* candidate,
+    const henka_physics_kinematic_drive* drives,size_t count,physics_warm_pair** filtered)
+{
+    *filtered=NULL;
+    if (!count) return HENKA_SUCCESS;
+    for (size_t i=0;i<count;++i)
+    {
+        henka_physics_body_record* body=henka_physics_find_body(candidate,drives[i].body);
+        body->state.linear_velocity=drives[i].linear_velocity;
+        body->state.angular_velocity=drives[i].angular_velocity;
+        body->traversal=(henka_physics_traversal_request){0};
+    }
+    size_t retained=0;
+    for (size_t i=0;i<candidate->warm_source_count;++i)
+    {
+        const physics_warm_pair* pair=&candidate->warm_source[i];
+        if (!physics_drive_has_body(drives,count,pair->a)&&!physics_drive_has_body(drives,count,pair->b))
+            ++retained;
+    }
+    if (retained==candidate->warm_source_count) return HENKA_SUCCESS;
+    if (retained)
+    {
+        size_t bytes;
+        if (!henka_checked_size_multiply(retained,sizeof(**filtered),&bytes))
+            return HENKA_ERROR_OUT_OF_MEMORY;
+        *filtered=henka_malloc(bytes);
+        if (!*filtered) return HENKA_ERROR_OUT_OF_MEMORY;
+        size_t write=0;
+        for (size_t i=0;i<candidate->warm_source_count;++i)
+        {
+            const physics_warm_pair* pair=&candidate->warm_source[i];
+            if (!physics_drive_has_body(drives,count,pair->a)&&!physics_drive_has_body(drives,count,pair->b))
+                (*filtered)[write++]=*pair;
+        }
+    }
+    candidate->warm_source=*filtered;
+    candidate->warm_source_count=retained;
+    return HENKA_SUCCESS;
+}
+
 static henka_result henka_physics_substep(
     henka_physics_world* world,
     float delta_seconds,
-    bool preserve_events)
+    bool preserve_events,
+    const henka_physics_kinematic_drive* drives,size_t drive_count)
 {
     henka_physics_world candidate;
     henka_result result;
@@ -4918,10 +4996,13 @@ static henka_result henka_physics_substep(
         return result;
     }
 
-    result = henka_physics_simulate_candidate(
-        &candidate,
-        world,
-        delta_seconds);
+    physics_warm_pair* filtered=NULL;
+    result=physics_drive_stage(&candidate,drives,drive_count,&filtered);
+    if (result==HENKA_SUCCESS)
+        result = henka_physics_simulate_candidate(&candidate,world,delta_seconds);
+    henka_free(filtered);
+    candidate.warm_source=NULL;
+    candidate.warm_source_count=0;
     if (result != HENKA_SUCCESS)
     {
         henka_physics_release_candidate(&candidate);
@@ -6036,7 +6117,7 @@ henka_result henka_physics_world_step(henka_physics_world* world, float delta_se
         henka_result result = henka_physics_substep(
             world,
             world->fixed_timestep,
-            substeps > 0U);
+            substeps > 0U,NULL,0);
         if (result != HENKA_SUCCESS)
         {
             return result;
@@ -6072,7 +6153,15 @@ henka_result henka_physics_world_step_fixed(henka_physics_world* world)
     return henka_physics_substep(
         world,
         world->fixed_timestep,
-        false);
+        false,NULL,0);
+}
+
+henka_result henka_physics_world_step_fixed_kinematic_drives(henka_physics_world* world,
+    const henka_physics_kinematic_drive* drives,size_t count)
+{
+    const henka_result result=physics_drive_validate(world,drives,count);
+    if (result!=HENKA_SUCCESS) return result;
+    return henka_physics_substep(world,world->fixed_timestep,false,drives,count);
 }
 
 henka_result henka_physics_world_set_continuous_collision(henka_physics_world* world,bool enabled)

@@ -1368,8 +1368,65 @@ air_done:
     return pass&&henka_memory_get_allocation_count()==baseline;
 #undef AIR_TEST
 }
+static bool test_dynamic_play_inventory(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene_document* doc=NULL;henka_scene* scene=NULL;henka_physics_world* world=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;sandbox3d_play_session* play=NULL;
+    bool ok=false;
+#define INVENTORY_CHECK(x) do{if(!(x)){fprintf(stderr,"Dynamic Play inventory line %d: %s\n",__LINE__,#x);goto done;}}while(0)
+    INVENTORY_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    INVENTORY_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    INVENTORY_CHECK(henka_physics_world_create(&world)==HENKA_SUCCESS);
+    INVENTORY_CHECK(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    unsigned growth_failures=0;
+    for(unsigned i=0;i<1200U;++i)
+    {
+        henka_scene_document_object o=henka_scene_document_object_default();henka_scene_document_id id=0;
+        o.transform.position.x=(float)i*.001f;
+        INVENTORY_CHECK(henka_scene_document_add_object(doc,&o,&id)==HENKA_SUCCESS);
+        henka_entity entity=henka_scene_create_entity(scene);INVENTORY_CHECK(entity!=HENKA_INVALID_ENTITY);
+        henka_memory_test_fail_after(0U);
+        henka_result r=sandbox3d_scene_document_bridge_bind(bridge,id,entity);
+        henka_memory_test_disable_failures();
+        if(r==HENKA_ERROR_OUT_OF_MEMORY)
+        {
+            ++growth_failures;
+            INVENTORY_CHECK(sandbox3d_scene_document_bridge_get_binding_count(bridge)==i);
+            r=sandbox3d_scene_document_bridge_bind(bridge,id,entity);
+        }
+        INVENTORY_CHECK(r==HENKA_SUCCESS);
+        INVENTORY_CHECK(sandbox3d_scene_document_bridge_apply_object(bridge,id)==HENKA_SUCCESS);
+    }
+    INVENTORY_CHECK(growth_failures>0U&&sandbox3d_scene_document_bridge_validate(bridge)==HENKA_SUCCESS);
+    INVENTORY_CHECK(sandbox3d_play_session_create(bridge,world,&play)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(1U);
+    henka_result start=sandbox3d_play_session_start(play);
+    henka_memory_test_disable_failures();
+    INVENTORY_CHECK(start==HENKA_ERROR_OUT_OF_MEMORY);
+    INVENTORY_CHECK(sandbox3d_play_session_get_state(play)==SANDBOX3D_PLAY_SESSION_STOPPED);
+    INVENTORY_CHECK(!sandbox3d_scene_document_bridge_is_play_locked(bridge));
+    INVENTORY_CHECK(sandbox3d_play_session_start(play)==HENKA_SUCCESS);
+    INVENTORY_CHECK(sandbox3d_play_session_tick(play)==HENKA_SUCCESS);
+    INVENTORY_CHECK(sandbox3d_play_session_stop(play)==HENKA_SUCCESS);
+    for(unsigned i=0;i<1200U;++i)
+    {
+        henka_entity entity=HENKA_INVALID_ENTITY;henka_transform t={0};
+        INVENTORY_CHECK(sandbox3d_scene_document_bridge_get_entity(bridge,i+1U,&entity)==HENKA_SUCCESS);
+        INVENTORY_CHECK(henka_scene_get_entity_transform(scene,entity,&t)==HENKA_SUCCESS&&t.position.x==(float)i*.001f);
+    }
+    ok=true;
+done:
+    henka_memory_test_disable_failures();
+    sandbox3d_play_session_destroy(play);sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);henka_scene_destroy(scene);henka_scene_document_destroy(doc);
+    return ok&&henka_memory_get_allocation_count()==baseline;
+#undef INVENTORY_CHECK
+}
+
 int main(void)
 {
+    if(!test_dynamic_play_inventory())return 1;
     if(!test_air_hockey_native_practice())return 1;
     if(!test_billiards_native_round())return 1;
     if(!test_native_static_mesh_play())return 1;

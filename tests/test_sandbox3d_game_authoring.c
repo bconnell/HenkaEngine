@@ -5814,8 +5814,60 @@ cleanup:
     return success;
 }
 
+static bool test_large_game_authoring_inventory(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene* scene=NULL;sandbox3d_game_authoring* owner=NULL;
+    bool pass=false;henka_entity last=HENKA_INVALID_ENTITY;
+    char root[128],scene_path[160],manifest_path[160];
+    (void)snprintf(root,sizeof(root),"build/test_tmp/dynamic-authoring-%ld",(long)sandbox3d_test_process_id());
+    if(sandbox3d_test_make_directory(root)!=0)return false;
+    (void)snprintf(scene_path,sizeof(scene_path),"%s/large.hscene",root);
+    (void)snprintf(manifest_path,sizeof(manifest_path),"%s/henka.project",root);
+#define LARGE_CHECK(x) do{if(!(x)){fprintf(stderr,"Large native authoring inventory line %d: %s\n",__LINE__,#x);goto done;}}while(0)
+    LARGE_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    LARGE_CHECK(sandbox3d_game_authoring_create(scene,"large.hscene",&owner)==HENKA_SUCCESS);
+    for(unsigned i=0U;i<1100U;++i)
+    {
+        henka_scene_document_id id=0;
+        last=henka_scene_create_entity_named(scene,"Capacity witness");
+        LARGE_CHECK(last!=HENKA_INVALID_ENTITY);
+        henka_transform t=henka_transform_identity();t.position.x=(float)i*.01f;
+        LARGE_CHECK(henka_scene_set_entity_transform(scene,last,t)==HENKA_SUCCESS);
+        if(i==0U)
+        {
+            bool registered=false;
+            for(size_t budget=0;budget<10U;++budget)
+            {
+                henka_memory_test_fail_after(budget);
+                const henka_result r=sandbox3d_game_authoring_register_entity(owner,last,&id);
+                henka_memory_test_disable_failures();
+                if(r==HENKA_SUCCESS){registered=true;break;}
+                LARGE_CHECK(r==HENKA_ERROR_OUT_OF_MEMORY&&id==HENKA_INVALID_SCENE_DOCUMENT_ID);
+            }
+            LARGE_CHECK(registered&&id==1U);
+        }
+        else LARGE_CHECK(sandbox3d_game_authoring_register_entity(owner,last,&id)==HENKA_SUCCESS&&id==i+1U);
+    }
+    LARGE_CHECK(sandbox3d_game_authoring_save(owner,root)==HENKA_SUCCESS);
+    LARGE_CHECK(sandbox3d_game_authoring_load(owner,root)==HENKA_SUCCESS);
+    LARGE_CHECK(sandbox3d_game_authoring_start_play(owner)==HENKA_SUCCESS);
+    LARGE_CHECK(sandbox3d_game_authoring_tick_play(owner)==HENKA_SUCCESS);
+    LARGE_CHECK(sandbox3d_game_authoring_stop_play(owner)==HENKA_SUCCESS);
+    henka_scene_document_object object;henka_scene_document_id id=0;
+    LARGE_CHECK(sandbox3d_game_authoring_get_object_for_entity(owner,last,&id,&object)==HENKA_SUCCESS);
+    LARGE_CHECK(id==1100U&&object.transform.position.x==1099.f*.01f);
+    pass=true;
+done:
+    sandbox3d_game_authoring_destroy(owner);henka_scene_destroy(scene);
+    (void)remove(scene_path);(void)remove(manifest_path);(void)sandbox3d_test_remove_directory(root);
+    return pass&&henka_memory_get_allocation_count()==baseline;
+#undef LARGE_CHECK
+}
+
 int main(void)
 {
+    if(!test_large_game_authoring_inventory())return 1;
     const char* relative_path = "build/test_tmp/game_authoring_slice.hscene";
     const char* audio_path = "build/test_tmp/game_authoring_audio.wav";
     henka_scene* scene = NULL;

@@ -8,7 +8,7 @@
 #include <henka/authoring_mesh.h>
 #include <henka/scene.h>
 
-#define SANDBOX3D_SCENE_DOCUMENT_BRIDGE_MAX_BINDINGS HENKA_SCENE_DOCUMENT_MAX_OBJECTS
+#include "../../engine/src/core/checked.h"
 
 typedef struct sandbox3d_scene_document_binding
 {
@@ -23,9 +23,8 @@ struct sandbox3d_scene_document_bridge
     henka_asset_manager* assets;
     char project_root[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     bool play_locked;
-    size_t binding_count;
-    sandbox3d_scene_document_binding bindings[
-        SANDBOX3D_SCENE_DOCUMENT_BRIDGE_MAX_BINDINGS];
+    size_t binding_count,binding_capacity;
+    sandbox3d_scene_document_binding* bindings;
 };
 
 static size_t sandbox3d_scene_document_bridge_find_document_index(
@@ -217,6 +216,7 @@ henka_result sandbox3d_scene_document_bridge_set_project_assets(
 void sandbox3d_scene_document_bridge_destroy(
     sandbox3d_scene_document_bridge* bridge)
 {
+    if(bridge)henka_free(bridge->bindings);
     henka_free(bridge);
 }
 
@@ -386,6 +386,22 @@ henka_result sandbox3d_scene_document_bridge_get_object(
         bridge->document, document_id, out_object);
 }
 
+henka_result sandbox3d_scene_document_bridge_reserve_bindings(
+    sandbox3d_scene_document_bridge* bridge,size_t required)
+{
+    if(!bridge||bridge->play_locked)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(required<=bridge->binding_capacity)return HENKA_SUCCESS;
+    size_t capacity,bytes;
+    if(!henka_checked_array_capacity(bridge->binding_capacity,required,8U,sizeof(*bridge->bindings),
+            HENKA_SCENE_ENTITY_SLOT_CAPACITY,&capacity)||
+        !henka_checked_size_multiply(capacity,sizeof(*bridge->bindings),&bytes))
+        return HENKA_ERROR_LIMIT;
+    sandbox3d_scene_document_binding* bindings=henka_realloc(bridge->bindings,bytes);
+    if(!bindings)return HENKA_ERROR_OUT_OF_MEMORY;
+    bridge->bindings=bindings;bridge->binding_capacity=capacity;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_scene_document_bridge_bind(
     sandbox3d_scene_document_bridge* bridge,
     henka_scene_document_id document_id,
@@ -395,7 +411,6 @@ henka_result sandbox3d_scene_document_bridge_bind(
     if (bridge == NULL || bridge->play_locked ||
         document_id == HENKA_INVALID_SCENE_DOCUMENT_ID ||
         entity == HENKA_INVALID_ENTITY ||
-        bridge->binding_count >= SANDBOX3D_SCENE_DOCUMENT_BRIDGE_MAX_BINDINGS ||
         sandbox3d_scene_document_bridge_find_document_index(bridge, document_id) != SIZE_MAX ||
         sandbox3d_scene_document_bridge_find_entity_index(bridge, entity) != SIZE_MAX ||
         !henka_scene_is_entity_valid(bridge->scene, entity) ||
@@ -409,6 +424,10 @@ henka_result sandbox3d_scene_document_bridge_bind(
     {
         return HENKA_ERROR_INVALID_STATE;
     }
+    size_t required;
+    if(!henka_checked_size_add(bridge->binding_count,1U,&required))return HENKA_ERROR_LIMIT;
+    const henka_result reserved=sandbox3d_scene_document_bridge_reserve_bindings(bridge,required);
+    if(reserved!=HENKA_SUCCESS)return reserved;
     bridge->bindings[bridge->binding_count++] =
         (sandbox3d_scene_document_binding){document_id, entity};
     return HENKA_SUCCESS;
@@ -853,10 +872,6 @@ static henka_result sandbox3d_scene_document_bridge_apply_hierarchy_internal(
     if (binding_count == 0U)
     {
         return HENKA_SUCCESS;
-    }
-    if (binding_count > SANDBOX3D_SCENE_DOCUMENT_BRIDGE_MAX_BINDINGS)
-    {
-        return HENKA_ERROR_LIMIT;
     }
 
     parent_ids = henka_calloc(binding_count, sizeof(*parent_ids));

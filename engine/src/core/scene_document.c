@@ -2,6 +2,7 @@
 #include <henka/scene2d_runtime.h>
 
 #include "../scene/scene_internal.h"
+#include "checked.h"
 
 #include <errno.h>
 #include <float.h>
@@ -123,13 +124,39 @@ typedef struct henka_scene_document_storage
     henka_local_light_extension extended_lights;
     bool has_camera;
     henka_camera camera;
-    henka_scene_document_object objects[HENKA_SCENE_DOCUMENT_MAX_OBJECTS];
+    size_t object_capacity;
+    henka_scene_document_object* objects;
 } henka_scene_document_storage;
 
 struct henka_scene_document
 {
     henka_scene_document_storage* storage;
 };
+
+/* Object count is limited by representable wire identities and checked
+ * allocation, not the former fixed in-memory inventory. Do not allocate
+ * from an untrusted file-header count before decoding its records. */
+static henka_result henka_scene_document_reserve_objects(
+    henka_scene_document_storage* storage,size_t needed)
+{
+    if(needed<=storage->object_capacity)return HENKA_SUCCESS;
+    size_t capacity=0,bytes=0;
+    if(!henka_checked_array_capacity(storage->object_capacity,needed,8U,
+        sizeof(*storage->objects),UINT32_MAX,&capacity)||
+        !henka_checked_size_multiply(capacity,sizeof(*storage->objects),&bytes))
+        return HENKA_ERROR_LIMIT;
+    henka_scene_document_object* objects=henka_realloc(storage->objects,bytes);
+    if(!objects)return HENKA_ERROR_OUT_OF_MEMORY;
+    storage->objects=objects;storage->object_capacity=capacity;
+    return HENKA_SUCCESS;
+}
+static void henka_scene_document_retire_storage(henka_scene_document_storage* storage)
+{
+    if(!storage)return;
+    henka_free(storage->objects);
+    henka_free(storage->extended_lights.entries);
+    henka_free(storage);
+}
 
 #define HENKA_SCENE_DOCUMENT_PRECIPITATION_WIRE_BYTES (12U*sizeof(uint32_t))
 
@@ -1145,7 +1172,8 @@ static henka_result henka_scene_document_validate_storage(
     uint64_t maximum_id = 0U;
     size_t index;
 
-    if (storage == NULL || storage->object_count > HENKA_SCENE_DOCUMENT_MAX_OBJECTS ||
+    if (storage == NULL || storage->object_count > storage->object_capacity ||
+        storage->object_count > UINT32_MAX || (storage->object_capacity!=0U)!= (storage->objects!=NULL) ||
         !henka_scene_document_scene_name_is_valid(storage->scene_name) ||
         (storage->next_id == 0U && storage->object_count == 0U) ||
         !henka_scene_document_valid_audio_listener(storage->audio_listener) ||
@@ -1460,8 +1488,7 @@ void henka_scene_document_destroy(henka_scene_document* document)
     {
         return;
     }
-    henka_free(document->storage->extended_lights.entries);
-    henka_free(document->storage);
+    henka_scene_document_retire_storage(document->storage);
     henka_free(document);
 }
 
@@ -1472,6 +1499,7 @@ henka_result henka_scene_document_clear(henka_scene_document* document)
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     henka_free(document->storage->extended_lights.entries);
+    henka_free(document->storage->objects);
     memset(document->storage, 0, sizeof(*document->storage));
     document->storage->next_id = 1U;
     memcpy(
@@ -1556,12 +1584,32 @@ henka_result henka_scene_document_copy(
     }
     *replacement = *source->storage;
     replacement->extended_lights=(henka_local_light_extension){0};
-    henka_result light_copy=henka_local_light_copy(&replacement->extended_lights,&source->storage->extended_lights);
-    if(light_copy!=HENKA_SUCCESS){henka_free(replacement);return light_copy;}
+    replacement->objects=NULL;replacement->object_capacity=0U;
+    henka_result result=HENKA_SUCCESS;
+    if(source->storage->object_count)
+    {
+        /* The source is already validated: exact-size clones avoid doubling
+         * residency when a scene has just exceeded a growth boundary. */
+        size_t bytes;
+        if(!henka_checked_size_multiply(source->storage->object_count,sizeof(*replacement->objects),&bytes))
+            result=HENKA_ERROR_LIMIT;
+        else
+        {
+            replacement->objects=henka_malloc(bytes);
+            if(!replacement->objects)result=HENKA_ERROR_OUT_OF_MEMORY;
+            else
+            {
+                replacement->object_capacity=source->storage->object_count;
+                memcpy(replacement->objects,source->storage->objects,bytes);
+            }
+        }
+    }
+    if(result==HENKA_SUCCESS)
+        result=henka_local_light_copy(&replacement->extended_lights,&source->storage->extended_lights);
+    if(result!=HENKA_SUCCESS){henka_scene_document_retire_storage(replacement);return result;}
     previous = destination->storage;
     destination->storage = replacement;
-    henka_free(previous->extended_lights.entries);
-    henka_free(previous);
+    henka_scene_document_retire_storage(previous);
     return HENKA_SUCCESS;
 }
 
@@ -1589,6 +1637,12 @@ henka_result henka_scene_document_swap_contents(
     destination->storage = prepared_source->storage;
     prepared_source->storage = storage;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document_reserve_object_capacity(henka_scene_document* document,size_t capacity)
+{
+    if(!document||!document->storage)return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_scene_document_reserve_objects(document->storage,capacity);
 }
 
 size_t henka_scene_document_get_object_count(const henka_scene_document* document)
@@ -1662,8 +1716,7 @@ henka_result henka_scene_document_add_object(
     uint64_t next_id;
     size_t behavior_index;
 
-    if (document == NULL || document->storage == NULL || object == NULL || out_id == NULL ||
-        document->storage->object_count >= HENKA_SCENE_DOCUMENT_MAX_OBJECTS)
+    if (document == NULL || document->storage == NULL || object == NULL || out_id == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1777,6 +1830,9 @@ henka_result henka_scene_document_add_object(
         candidate.particle2d=(henka_particle2d_config){0};
         candidate.particle2d_activation=HENKA_PARTICLE2D_AUTOSTART;candidate.particle2d_event_id=0U;
     }
+    if(document->storage->object_count>=UINT32_MAX)return HENKA_ERROR_LIMIT;
+    result=henka_scene_document_reserve_objects(document->storage,document->storage->object_count+1U);
+    if(result!=HENKA_SUCCESS)return result;
     document->storage->objects[document->storage->object_count++] = candidate;
     document->storage->next_id = next_id;
     *out_id = candidate.id;
@@ -4499,7 +4555,7 @@ henka_result henka_scene_document_load_file(
     checksum = henka_scene_document_read_u32(data + 32U);
     if (payload_size > HENKA_SCENE_DOCUMENT_MAX_FILE_BYTES - HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         payload_size != (uint64_t)(size - HENKA_SCENE_DOCUMENT_HEADER_BYTES) ||
-        object_count > HENKA_SCENE_DOCUMENT_MAX_OBJECTS ||
+        (uint64_t)object_count > payload_size/sizeof(uint64_t) ||
         checksum != henka_scene_document_checksum(data + HENKA_SCENE_DOCUMENT_HEADER_BYTES, (size_t)payload_size))
     {
         result = HENKA_ERROR_INVALID_ARGUMENT;
@@ -4527,10 +4583,12 @@ henka_result henka_scene_document_load_file(
         false};
     for (index = 0U; index < (size_t)object_count; ++index)
     {
-        if (!henka_scene_document_decode_object(
-                &reader,
-                &candidate->objects[index],
-                format_version))
+        /* Reserve at most the next decoded record, never the header's
+         * object count. Decode directly into the isolated candidate to
+         * avoid a large object-sized stack copy on worker threads. */
+        result=henka_scene_document_reserve_objects(candidate,candidate->object_count+1U);
+        if(result!=HENKA_SUCCESS)goto load_cleanup;
+        if (!henka_scene_document_decode_object(&reader,&candidate->objects[index],format_version))
         {
             result = HENKA_ERROR_INVALID_ARGUMENT;
             goto load_cleanup;
@@ -4691,8 +4749,7 @@ henka_result henka_scene_document_load_file(
     result = HENKA_SUCCESS;
 
 load_cleanup:
-    if(candidate)henka_free(candidate->extended_lights.entries);
-    henka_free(candidate);
+    henka_scene_document_retire_storage(candidate);
     henka_free(data);
     return result;
 }

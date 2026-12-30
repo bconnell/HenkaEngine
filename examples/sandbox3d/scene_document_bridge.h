@@ -72,6 +72,9 @@ henka_result sandbox3d_scene_document_bridge_apply_texture_overrides(
     henka_asset_manager* assets, const henka_scene_document_renderer* renderer,
     henka_material* in_out_material);
 
+/* Preflight binding storage before changing document identities. */
+henka_result sandbox3d_scene_document_bridge_reserve_bindings(
+    sandbox3d_scene_document_bridge* bridge,size_t capacity);
 henka_result sandbox3d_scene_document_bridge_bind(
     sandbox3d_scene_document_bridge* bridge,
     henka_scene_document_id document_id,
