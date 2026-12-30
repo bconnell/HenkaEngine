@@ -51,6 +51,11 @@ henka_result henka_script_state_store_create(
 henka_result henka_script_state_store_clone(
     const henka_script_state_store* source,
     henka_script_state_store** out_store);
+/* Publish an independently cloned and validated candidate into the
+ * existing native host-owned State identity; no additional allocation.
+ * This operation does not grant script-level access to another identity. */
+henka_result henka_script_state_store_commit_candidate(
+    henka_script_state_store* destination,const henka_script_state_store* candidate);
 void henka_script_state_store_destroy(
     henka_script_state_store* store);
 void henka_script_state_store_clear(

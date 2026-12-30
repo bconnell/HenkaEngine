@@ -28,11 +28,23 @@ typedef struct sandbox3d_play_snapshot
     sandbox3d_door_motion door;
 } sandbox3d_play_snapshot;
 
+typedef struct sandbox3d_play_billiards
+{
+    henka_physics_body_id balls[SANDBOX3D_BILLIARDS_BALLS],pockets[SANDBOX3D_BILLIARDS_POCKETS];
+    henka_transform cue_home;
+    henka_vec3 initial_aim,table_center,table_half_extents;
+    float surface_y,radius;
+    uint32_t pocketed_mask,shots,scratches;
+    bool prepared,active,scratch,restored;
+} sandbox3d_play_billiards;
+
 struct sandbox3d_play_session
 {
     sandbox3d_scene_document_bridge* bridge;
     henka_physics_world* physics_world;
     sandbox3d_play_physics_mode physics_mode;
+    sandbox3d_billiards_binding billiards_binding;
+    sandbox3d_play_billiards billiards;
     bool physics_mode_applied,previous_ccd,previous_angular;
     size_t collider_override_count,joint_count;
     sandbox3d_play_collider_override collider_overrides[SANDBOX3D_PLAY_MAX_COLLIDER_OVERRIDES];
@@ -84,6 +96,8 @@ static size_t sandbox3d_play_session_find_snapshot(
     }
     return SIZE_MAX;
 }
+
+#include "billiards_runtime.inc"
 
 static const sandbox3d_door_state_binding* sandbox3d_play_door_state(
     const sandbox3d_play_session* session,henka_scene_document_id id)
@@ -1656,7 +1670,8 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
         }
         else if (object.physics.enabled)
         {
-            const henka_result descriptor_result =
+            const bool native_mesh=object.physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
+            const henka_result descriptor_result = native_mesh ? HENKA_ERROR_INVALID_ARGUMENT :
                 sandbox3d_scene_document_bridge_make_physics_body_desc(
                     session->bridge, document_id, &body_desc);
             if (descriptor_result==HENKA_SUCCESS)
@@ -1669,7 +1684,10 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
                         body_desc.collider.is_trigger=original.is_trigger;
                         break;
                     }
-            const henka_result body_result = descriptor_result == HENKA_SUCCESS
+            const henka_result body_result = native_mesh
+                ? sandbox3d_scene_document_bridge_create_native_mesh_body(
+                    session->bridge,document_id,session->physics_world,&body)
+                : descriptor_result == HENKA_SUCCESS
                 ? henka_physics_body_create(
                     session->physics_world, &body_desc, &body)
                 : descriptor_result;
@@ -1800,6 +1818,8 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
         if (at == SIZE_MAX || !session->snapshots[at].character_controller)
             return sandbox3d_play_session_abort_start_with_error(session,HENKA_ERROR_INVALID_ARGUMENT);
     }
+    result=sandbox3d_billiards_prepare(session);
+    if(result!=HENKA_SUCCESS)return sandbox3d_play_session_abort_start_with_error(session,result);
     result=sandbox3d_play_materialize_joints(session);
     if (result!=HENKA_SUCCESS) return sandbox3d_play_session_abort_start_with_error(session,result);
     /* All physical obstacles now exist. Restore only validated persisted
@@ -2088,6 +2108,7 @@ static henka_result sandbox3d_play_session_run_fixed_tick(
     {
         result = henka_physics_world_step_fixed(session->physics_world);
     }
+    if (result==HENKA_SUCCESS)result=sandbox3d_billiards_observe(session);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_sync_character_controllers(session);
@@ -2262,6 +2283,9 @@ henka_result sandbox3d_play_session_stop(sandbox3d_play_session* session)
         henka_script_host_destroy(session->script_host);
         session->script_host = NULL;
     }
+    const henka_result billiards_result=destroy_script_result==HENKA_SUCCESS&&script_result==HENKA_SUCCESS&&
+        (session->state==SANDBOX3D_PLAY_SESSION_RUNNING||session->state==SANDBOX3D_PLAY_SESSION_PAUSED)
+        ?sandbox3d_billiards_save(session):HENKA_SUCCESS;
     sandbox3d_play_session_destroy_audio_emitters(session);
     restore_result = sandbox3d_play_session_restore_scene(session);
     body_result = sandbox3d_play_session_destroy_bodies(session);
@@ -2273,6 +2297,7 @@ henka_result sandbox3d_play_session_stop(sandbox3d_play_session* session)
         : HENKA_SUCCESS;
     result = destroy_script_result != HENKA_SUCCESS ? destroy_script_result
         : script_result != HENKA_SUCCESS ? script_result
+        : billiards_result != HENKA_SUCCESS ? billiards_result
         : restore_result != HENKA_SUCCESS ? restore_result
         : body_result != HENKA_SUCCESS ? body_result : mode_result != HENKA_SUCCESS ? mode_result : end_result;
     if (result == HENKA_SUCCESS)

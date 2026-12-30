@@ -16,6 +16,7 @@
 #endif
 
 #include <henka/core.h>
+#include <henka/authoring_mesh.h>
 #include <henka/memory.h>
 #include <henka/scene.h>
 #include <henka/scene_document.h>
@@ -455,9 +456,71 @@ cleanup:
 #undef BRIDGE2D_CHECK
     return success;
 }
+static bool test_native_static_mesh_bridge(void)
+{
+    const char* path="test-bridge-native-triangle-surface.hams";
+    henka_authoring_mesh* mesh=NULL;
+    henka_scene_document* doc=NULL;
+    henka_scene* scene=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;
+    henka_physics_world* world=NULL;
+    henka_physics_body_id body=HENKA_INVALID_PHYSICS_BODY_ID,failed=HENKA_INVALID_PHYSICS_BODY_ID;
+    const henka_authoring_mesh_desc limits={8,8,2,4};
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene_document_object object=henka_scene_document_object_default();
+    henka_scene_document_id id=0;
+    bool owned=false,success=false;
+#define STATIC_MESH_CHECK(c) do {if(!(c)){fprintf(stderr,"native mesh bridge line %d: %s\n",__LINE__,#c);goto done_native_mesh;}}while(0)
+    STATIC_MESH_CHECK(henka_authoring_mesh_create(&limits,&mesh)==HENKA_SUCCESS);
+    for(unsigned i=0;i<2;++i)
+    {
+        const float lo=i==0?-2.0f:.5f,hi=i==0?-.5f:2.0f;
+        const henka_vec3 points[]={{lo,0,-1},{lo,0,1},{hi,0,1},{hi,0,-1}};
+        henka_authoring_vertex_id ids[4];henka_authoring_face_id face;
+        for(unsigned j=0;j<4;++j)
+            STATIC_MESH_CHECK(henka_authoring_mesh_add_vertex(mesh,points[j],(henka_vec2){0,0},0,&ids[j])==HENKA_SUCCESS);
+        STATIC_MESH_CHECK(henka_authoring_mesh_add_face(mesh,ids,4,0,false,&face)==HENKA_SUCCESS);
+    }
+    STATIC_MESH_CHECK(henka_authoring_mesh_save_file_new(mesh,path)==HENKA_SUCCESS);owned=true;
+    henka_authoring_mesh_destroy(mesh);mesh=NULL;
+    STATIC_MESH_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS&&henka_scene_create(&scene)==HENKA_SUCCESS);
+    object.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+    (void)snprintf(object.source.path,sizeof object.source.path,"%s",path);
+    object.physics.enabled=true;object.physics.shape=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
+    object.physics.layer=4;object.physics.mask=8;object.transform.position.y=2;
+    STATIC_MESH_CHECK(henka_scene_document_add_object(doc,&object,&id)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_set_project_assets(bridge,NULL,".")==HENKA_SUCCESS);
+    henka_entity entity=henka_scene_create_entity(scene);
+    STATIC_MESH_CHECK(entity!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_bind(bridge,id,entity)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_apply_object(bridge,id)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(henka_physics_world_create(&world)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_create_native_mesh_body(bridge,id,world,&body)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(henka_physics_world_get_body_count(world)==1);
+    henka_physics_body_state state;STATIC_MESH_CHECK(henka_physics_body_get_state(world,body,&state)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(state.collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH&&state.collider.layer==4&&state.collider.mask==8&&state.collider.data.triangle_mesh.vertex_count==8&&state.collider.data.triangle_mesh.index_count==12);
+    STATIC_MESH_CHECK(remove(path)==0);owned=false; /* body owns its copied topology */
+    STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_create_native_mesh_body(bridge,id,world,&failed)!=HENKA_SUCCESS&&failed==HENKA_INVALID_PHYSICS_BODY_ID);
+    STATIC_MESH_CHECK(henka_physics_world_get_body_count(world)==1);
+    for(int i=-1;i<=1;++i)
+    {
+        henka_physics_raycast_hit hit={0};
+        STATIC_MESH_CHECK(henka_physics_world_raycast(world,(henka_ray){{(float)i,4,0},{0,-1,0}},4,4,&hit)==HENKA_SUCCESS);
+        STATIC_MESH_CHECK(i==0?!hit.hit:hit.hit&&hit.body==body&&hit.point.y==2.0f);
+    }
+    success=true;
+done_native_mesh:
+    henka_physics_world_destroy(world);
+    sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_scene_destroy(scene);henka_scene_document_destroy(doc);
+    henka_authoring_mesh_destroy(mesh);if(owned)(void)remove(path);
+    return success&&henka_memory_get_allocation_count()==baseline;
+#undef STATIC_MESH_CHECK
+}
 int main(void)
 {
     if (!test_physics2d_document_identity()) return 1;
+    if (!test_native_static_mesh_bridge()) return 1;
     henka_scene_document* document = NULL;
     sandbox3d_scene_document_bridge* bridge = NULL;
     henka_scene* scene = NULL;

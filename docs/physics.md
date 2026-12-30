@@ -31,6 +31,8 @@ The public physics API provides:
 - dynamic bodies driven by gravity, force, impulse, damping, and collision response
 - kinematic bodies driven by assigned velocity; gravity and forces do not drive them
 - angular velocity and torque integration
+- world-point impulses on dynamic spheres, oriented boxes and compounds, using the same shape-specific inverse inertia as native constraints
+- transactional reset of an explicit nonempty set of unjointed dynamic bodies to authored initial transforms, clearing their own velocities, forces, traversal and warm impulses without resetting unrelated simulation; invalid IDs, duplicate ownership, joints or allocation failure reject before publication. The last completed-step event/contact observations remain available until the next ordinary step.
 - material restitution, static friction, dynamic friction, linear damping, and angular damping
 - sphere, upright capsule, axis-aligned box, plane, bounded static heightfield,
   and bounded static triangle-mesh colliders
@@ -81,9 +83,7 @@ to `HENKA_PHYSICS_MAX_TRIANGLE_MESH_VERTICES` vertices and
 `HENKA_PHYSICS_MAX_TRIANGLE_MESH_INDICES` indices. Static triangle meshes
 support contacts with dynamic or kinematic spheres, upright capsules, and
 axis-aligned boxes, plus raycasts. Mesh/mesh and dynamic or kinematic mesh
-bodies are outside this boundary. Runtime triangle-mesh authoring is an
-explicit Physics API path and is not implicitly serialized by the Scene
-Document bridge.
+bodies are outside this boundary. The explicit Physics API also remains available. HSCN v35 supports static source-triangle collider selection for root, unmodified native HAMS geometry only. The editor offers that shape after Oriented Box for eligible objects; body type and trigger remain fixed while this shape is selected. Play resolves the regular confined file, exports the exact native indexed triangles, and publishes a physics-owned copy. Missing, invalid or unsupported sources fail Play transactionally. Modified/rigged/layered sources, parented meshes, dynamic meshes and mesh triggers remain outside this authored scope. Tests preserve a genuine surface gap, verify copied geometry after the source files are removed, and exercise actual Play start, failed-source rollback, support versus falling through, and Stop restoring authored poses.
 
 Capsules are created with `henka_physics_collider_capsule`. The supported v1
 capsule is upright on the world Y axis, uses a radius and cylindrical
@@ -199,6 +199,8 @@ Manual desktop QA remains necessary for judging collision feel, debug overlay cl
 
 An explicit world opt-in uses relative translational casts for existing sphere, upright capsule, AABB and static plane pairs. Rounded Minkowski cores use a monotone distance derivative and earliest-entry search; box pairs use exact slabs. The fixed tick integrates forces once, advances all moving bodies to the earliest blocking impact, uses the existing impulse/friction response, then advances the remainder. Nonblocking swept triggers and prescribed-body contacts are observed only over actual traveled segments. Events preserve the existing tick observation history; final contact queries include touching primitives. The existing transaction publishes scene poses only after success. Its reusable traversal workspace grows with the world's allocated body capacity, without a fixed body-slot ceiling; workspace allocation failure rejects the candidate without publishing it. The impact and surface-visit budgets remain explicit and bounded, and exhaustion refuses the whole fixed step. Static triangle meshes and sampled heightfields are covered by the follow-on sweeps below. Angular sweeps, oriented boxes and gameplay-specific stepping use the separate extensions described below. Default world behavior remains discrete. Native Debug and Release regression execution has passed; dedicated packaged CCD interaction and representative performance acceptance remain outstanding.
 
+Dynamic spheres now use the shared angular contact row against other spheres and stationary axis-aligned boxes, planes, or triangle meshes. The row samples the velocity at the actual spherical radius, independent of penetration depth, uses solid-sphere inertia and Coulomb friction, and applies equal/opposite linear and angular impulses. This avoids damping a freely rolling sphere solely because its center translates. Legacy capsule and dynamic AABB response remains unchanged; this is not a rolling-resistance, deformable-cloth, or arbitrary-contact simulation. Regression fixtures compare pure rolling and the analytic five-sevenths sliding-to-rolling speed at 60/240 Hz with both body orders, discrete/CCD, and shared global contact solving. Finite triangle closest-point response now includes the BC-edge Voronoi region, eliminating face-plane phantom witnesses outside triangle bounds. The blocking CCD path reuses the existing indexed coplanar sphere-seam proof at the actual impact pose, preserving boundary, unwelded, nonmanifold and creased edges. Regression sources cover both triangle windings, positive finite-edge witnesses, missing exterior contact, and a rolling sphere crossing an indexed seam without impact-budget exhaustion. A conservative whole-mesh vertex-bounds proof rejects disjoint sphere contacts and primitive CCD sweeps before detailed triangle traversal. It uses the existing world vertex transform, includes sweep and contact skin, and falls through on overlap or uncertainty. The detailed triangle-visit budget and failure atomicity remain unchanged. The baseline CCD impact-batch allowance now scales linearly with actual live dynamic spheres; the original 32-batch guard remains for consecutive nonadvancing time and single-sphere worlds. A dense 16-sphere rack reproduces the prior limit during normal time-separated impacts and validates continued exact time-ordered motion. A gravity-sized normal impact of a dynamic sphere on a static triangle support suppresses only restitution attributable to one fixed gravity step, preventing perpetual rest bounce; faster impacts, sphere/sphere contacts, and horizontal impacts retain authored restitution. Tests cover 60/240 Hz, both direct and global contact paths, and a fast rebound. Regression also covers a large disjoint mesh workload and a genuine nearby wall that must still block.
+
 The same primitive cast is available as a read-only body-against-body query and nearest-world sweep. Both apply reciprocal filters, support optional triggers, return outward obstacle normals and reject unsupported matching geometry rather than fabricate a clear path. Exact ID ties are stable. A swept bounding-box rejection prunes disjoint rounded pairs before refinement; extreme relative magnitudes that cannot resolve the feature size return a numeric error. Final primitive contact queries use a small 0.00001-unit skin to tolerate the float publication of an exact TOI. Regression sources cover high-speed wall impacts for all three primitive shapes, a trigger before a wall versus a hidden trigger behind it, relative sphere restitution, event uniqueness and sustained capsule support on a plane.
 
 ### Physics performance measurement
@@ -232,6 +234,27 @@ Oriented boxes use their actual local diagonal inertia tensor transformed to wor
 One rigid body can carry up to eight local sphere and oriented-box parts. The descriptor owns the bounded part array by value, so body replacement and candidate copying do not borrow caller memory. Positive uniform parent scale avoids implicit shear; the authored volume-weighted centroid must coincide with the parent origin. Child geometry shares the parent's body ID, filters and trigger policy. Pair queries traverse the actual union, retain the earliest blocking/deepest initial witness, and do not fill gaps with a convex hull. Part visits consume the shared CCD surface traversal budget. Rays choose the nearest child surface. Mass is allocated by additive volume (including overlap), with local rotated inertia and parallel-axis terms solved as a full tensor. Parent transforms remain the sole scene authority. Contacts still use a single representative witness per body pair; angular sweeps and persisted authoring remain separate. Native execution pending.
 
 The debug-shape API enumerates actual compound parts with the parent's ID, so consumers can draw the real geometry rather than a hull. The shared surface visit budget also bounds compound pair traversal. Native regression sources cover gap passage, nearest child rays, collision ownership, descriptor copy and rejection, mixed rotated compounds, uniform-scale rejection and analytical parallel-axis inertia.
+
+## Shape-aware instantaneous impulses
+
+The center-impulse API retains its existing linear-only behavior. The
+world-point impulse API applies the linear and angular velocity changes
+together, deriving the moment from the world application point relative to
+the existing collider center. Dynamic spheres use the solid-sphere inertia
+\(I=2mr^2/5\) with the scaled collider radius for both torque integration and
+point impulses. Oriented boxes and compounds retain their existing local
+and full-tensor inverse inertia. Unsupported legacy AABB and upright capsule
+point impulses reject without changing state; their existing center impulse
+and torque policy are unchanged. Nonfinite or unrepresentable results fail
+before publishing either velocity. This operation does not change the pose,
+queued forces or torques, or other bodies. It uses the existing body and
+contact-cache authority, rather than a second physics world.
+
+Analytic native regression covers sphere torque, scaled sphere point
+impulse, center application, world offset, rotated box and compound inertia,
+and invalid input rollback. This is not a claim of fully coupled spin
+transfer, rolling resistance, or playable recreational games; the legacy
+sphere-only contact response remains unchanged.
 
 ## Staged conservative angular motion
 

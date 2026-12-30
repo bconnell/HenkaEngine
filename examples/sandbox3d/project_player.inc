@@ -23,6 +23,11 @@ typedef struct sandbox3d_project_player
     bool progress_exit_requested;
     bool audio_error_reported;
     bool route_release_input;
+    bool pool_mode,pool_input_release,pool_exit_release,pool_diagnostic_valid,pool_spot_blocked;
+    unsigned pool_power_step;
+    float pool_aim;
+    henka_camera pool_saved_camera;
+    sandbox3d_billiards_view pool_report;
     bool route_render_pending;
     const char* route_project_root;
     const sandbox3d_project_routes* routes;
@@ -511,6 +516,8 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         engine,&candidate.edit,&candidate.coordinator);
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_configure_runtime_scope(candidate.coordinator,destination->scope);
+    if(result==HENKA_SUCCESS&&destination->billiards_declared)
+        result=sandbox3d_game_authoring_configure_billiards(candidate.coordinator,&destination->billiards);
     if (result==HENKA_SUCCESS && player->project_state)
     {
         result=henka_script_state_store_clone(player->project_state,&candidate.project_state);
@@ -533,7 +540,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         result=sandbox3d_audio_runtime_create(candidate.edit,&candidate.audio);
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_set_audio_system(candidate.coordinator,
-            sandbox3d_audio_runtime_get_system_if_available(candidate.audio));
+            sandbox3d_audio_runtime_get_system(candidate.audio));
     if (result==HENKA_SUCCESS)
         result=sandbox3d_game_authoring_set_audio_asset_manager(candidate.coordinator,henka_engine_get_asset_manager(engine));
     if (result==HENKA_SUCCESS)
@@ -648,7 +655,7 @@ static bool sandbox3d_project_player_route_input_held(henka_engine* engine)
 static void sandbox3d_project_player_pump_audio(sandbox3d_project_player* player,
     const henka_camera* camera,double elapsed)
 {
-    if (player->result == HENKA_SUCCESS && sandbox3d_audio_runtime_is_output_available(player->audio))
+    if (player->result == HENKA_SUCCESS && player->audio != NULL)
     {
         henka_result audio = sandbox3d_audio_runtime_update_listener(player->audio, camera);
         if (audio == HENKA_SUCCESS)
@@ -893,6 +900,8 @@ static henka_result sandbox3d_project_player_travel_frame(henka_engine* engine,
     return player->result;
 }
 
+#include "project_billiards_player.inc"
+
 static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed, void* data)
 {
     sandbox3d_project_player* player = data;
@@ -936,9 +945,17 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
         return;
     }
+    if(player->pool_mode)
+    {
+        player->result=sandbox3d_pool_frame(engine,player,scene,elapsed);
+        if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
+        else player->submitted=true;
+        return;
+    }
     if (player->route_release_input && !sandbox3d_project_player_route_input_held(engine))
         player->route_release_input=false;
-    const bool route_neutral=player->route_release_input;
+    if(player->pool_exit_release&&!sandbox3d_pool_input_held(engine))player->pool_exit_release=false;
+    const bool route_neutral=player->route_release_input||player->pool_exit_release;
     const bool modal_at_start=sandbox3d_project_dialogue_captures(&player->dialogue);
     const bool escape_pressed=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
     /* The engine's post-update Escape fallback must not exit the player
@@ -1019,11 +1036,18 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             player->result=sandbox3d_game_authoring_query_interaction(player->coordinator,ray,player_id,&target);
             if (player->result==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
                 (sandbox3d_project_player_has_dialogue(player,target.document_id) ||
-                 sandbox3d_project_routes_find_exit(player->routes,player->route_scene,target.document_id)))
+                 sandbox3d_project_routes_find_exit(player->routes,player->route_scene,target.document_id) ||
+                 (player->route_scene&&player->route_scene->billiards_declared&&
+                    player->route_scene->billiards.table==target.document_id)))
                 player->result=sandbox3d_game_authoring_set_play_input_context(
                     player->coordinator,NULL,NULL,camera.position);
         }
-        if (player->result==HENKA_SUCCESS)
+        const bool open_pool=player->result==HENKA_SUCCESS &&
+            target.result==HENKA_INTERACTION_RESULT_AVAILABLE && player->route_scene &&
+            player->route_scene->billiards_declared && player->route_scene->billiards.table==target.document_id;
+        if(open_pool)
+            player->result=sandbox3d_pool_open(player,&camera,ray,player_id);
+        else if (player->result==HENKA_SUCCESS)
             player->result = sandbox3d_game_authoring_interact(
                 player->coordinator, ray, player_id, &target);
         if (sandbox3d_automation_input_is_owned())
@@ -1032,6 +1056,13 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
                 (int)player->result, (int)target.result, (unsigned long long)target.document_id,
                 (double)camera.position.x, (double)camera.position.y, (double)camera.position.z);
             fflush(stdout);
+        }
+        if(open_pool)
+        {
+            if(player->result==HENKA_SUCCESS)player->result=sandbox3d_pool_frame(engine,player,scene,elapsed);
+            if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
+            else player->submitted=true;
+            return;
         }
         if (player->result==HENKA_SUCCESS && target.result==HENKA_INTERACTION_RESULT_AVAILABLE)
         {
@@ -1261,6 +1292,8 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
     if (result==HENKA_SUCCESS && routes)
     {
         result=sandbox3d_game_authoring_configure_runtime_scope(player.coordinator,player.route_scene->scope);
+        if(result==HENKA_SUCCESS&&player.route_scene->billiards_declared)
+            result=sandbox3d_game_authoring_configure_billiards(player.coordinator,&player.route_scene->billiards);
         if (result==HENKA_SUCCESS && player.project_state)
             result=sandbox3d_game_authoring_configure_project_state(player.coordinator,player.project_state,
                 player.route_scene->project_grants,player.route_scene->project_grant_count);
@@ -1278,7 +1311,7 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         result = sandbox3d_audio_runtime_create(player.edit, &player.audio);
     if (result == HENKA_SUCCESS)
         result = sandbox3d_game_authoring_set_audio_system(player.coordinator,
-            sandbox3d_audio_runtime_get_system_if_available(player.audio));
+            sandbox3d_audio_runtime_get_system(player.audio));
     if (result == HENKA_SUCCESS)
         result = sandbox3d_game_authoring_set_audio_asset_manager(player.coordinator,
             henka_engine_get_asset_manager(engine));

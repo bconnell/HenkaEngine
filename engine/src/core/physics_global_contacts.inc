@@ -40,7 +40,7 @@ static henka_result physics_global_prepare(henka_physics_world* world,
         return HENKA_ERROR_INVALID_STATE;
     henka_physics_body_state* a=&first->state;
     henka_physics_body_state* b=&second->state;
-    const bool angular=physics_global_angular(a) || physics_global_angular(b);
+    const bool angular=physics_global_angular(a) || physics_global_angular(b) || physics_sphere_contact_pair(a,b);
     *out=(physics_global_contact){0};
     out->first=first;out->second=second;
     out->start_a=a->transform.position;out->start_b=b->transform.position;
@@ -48,7 +48,7 @@ static henka_result physics_global_prepare(henka_physics_world* world,
     out->mu_static=sqrt((double)a->material.static_friction*b->material.static_friction);
     out->mu_dynamic=sqrt((double)a->material.dynamic_friction*b->material.dynamic_friction);
     if (!physics_patch_basis(contact->normal,out->axes)) return HENKA_ERROR_NUMERIC_RANGE;
-    const double restitution=physics_contact_restitution(first,second,contact);
+    const double restitution=physics_contact_restitution(world,first,second,contact);
     for (size_t i=0;i<patch->count;++i)
         if (!physics_patch_prepare(a,b,patch->points[i],out->axes,restitution,angular,&out->rows[i]))
             return HENKA_ERROR_NUMERIC_RANGE;
@@ -387,7 +387,7 @@ static henka_result physics_solve_impact_batch(henka_physics_world* world,henka_
         first->state.collider.shape!=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
         second->state.collider.shape!=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
     {
-        const henka_result r=physics_ccd_resolve(first,second,contacts,budget);
+        const henka_result r=physics_ccd_resolve(world,first,second,contacts,budget);
         if (r!=HENKA_SUCCESS) return r;
         if (!henka_physics_body_candidate_valid(first) || !henka_physics_body_candidate_valid(second))
             return HENKA_ERROR_NUMERIC_RANGE;

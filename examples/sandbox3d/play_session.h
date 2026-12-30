@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "door_state_binding.h"
+#include "billiards_binding.h"
 #include "scene_document_bridge.h"
 
 #include <henka/dialogue.h>
@@ -77,6 +78,21 @@ typedef struct sandbox3d_play_joint_config
     henka_physics_joint_desc joint;
 } sandbox3d_play_joint_config;
 
+/* Optional native table scope. The binding is copied before Start. The
+ * controller uses the existing authoritative interaction and physics world. */
+henka_result sandbox3d_billiards_validate_binding(const henka_scene_document* document,
+    const sandbox3d_billiards_binding* binding);
+henka_result sandbox3d_play_session_set_billiards(sandbox3d_play_session* session,
+    const sandbox3d_billiards_binding* binding);
+henka_result sandbox3d_play_session_billiards_open(sandbox3d_play_session* session,
+    henka_ray ray,henka_scene_document_id actor);
+henka_result sandbox3d_play_session_billiards_close(sandbox3d_play_session* session);
+henka_result sandbox3d_play_session_billiards_get_view(const sandbox3d_play_session* session,
+    sandbox3d_billiards_view* out);
+henka_result sandbox3d_play_session_billiards_shoot(sandbox3d_play_session* session,
+    henka_vec3 direction,float power);
+henka_result sandbox3d_play_session_billiards_respot(sandbox3d_play_session* session);
+henka_result sandbox3d_play_session_billiards_new_rack(sandbox3d_play_session* owner);
 henka_result sandbox3d_play_session_create(
     sandbox3d_scene_document_bridge* bridge,
     henka_physics_world* physics_world,

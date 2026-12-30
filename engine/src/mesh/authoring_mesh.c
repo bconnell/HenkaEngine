@@ -3431,6 +3431,107 @@ cleanup:
     return result;
 }
 
+henka_result henka_authoring_mesh_export_triangle_geometry(
+    const henka_authoring_mesh* mesh,henka_authoring_triangle_geometry* out_geometry)
+{
+    if (!mesh || !out_geometry || out_geometry->positions || out_geometry->indices ||
+        out_geometry->vertex_count || out_geometry->index_count ||
+        !henka_authoring_mesh_validate(mesh) || !mesh->active_faces)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    size_t required_indices=0,map_bytes=0;
+    for (size_t i=0;i<mesh->desc.max_faces;++i)
+    {
+        const henka_authoring_face* face=&mesh->faces[i];
+        if (!face->active) continue;
+        size_t count;
+        if (face->corner_count<3U ||
+            !henka_checked_size_multiply(face->corner_count-2U,3U,&count) ||
+            !henka_checked_size_add(required_indices,count,&required_indices) ||
+            required_indices>UINT32_MAX) return HENKA_ERROR_LIMIT;
+    }
+    if (!required_indices || !henka_checked_size_multiply(mesh->desc.max_vertices,
+            sizeof(uint32_t),&map_bytes)) return HENKA_ERROR_LIMIT;
+
+    uint32_t* map=henka_malloc(map_bytes);
+    if (!map) return HENKA_ERROR_OUT_OF_MEMORY;
+    memset(map,0xff,map_bytes);
+    henka_authoring_triangle_geometry candidate={0};
+    henka_result result=HENKA_SUCCESS;
+
+    /* Only actual face references enter the dense vertex map. IDs are
+     * resolved through the canonical slot lookup, not position welding. */
+    for (size_t i=0;i<mesh->desc.max_faces;++i)
+    {
+        const henka_authoring_face* face=&mesh->faces[i];
+        if (!face->active) continue;
+        for (size_t j=0;j<face->corner_count;++j)
+        {
+            const size_t slot=authoring_vertex_slot(mesh,face->vertices[j]);
+            if (slot>=mesh->desc.max_vertices || !mesh->vertices[slot].active)
+            {result=HENKA_ERROR_INVALID_ARGUMENT;goto cleanup_geometry;}
+            if (map[slot]==UINT32_MAX)
+            {
+                if (candidate.vertex_count==UINT32_MAX)
+                {result=HENKA_ERROR_LIMIT;goto cleanup_geometry;}
+                ++candidate.vertex_count;
+                map[slot]=0;
+            }
+        }
+    }
+    size_t position_bytes=0,index_bytes=0;
+    if (!henka_checked_size_multiply(candidate.vertex_count,sizeof(*candidate.positions),&position_bytes) ||
+        !henka_checked_size_multiply(required_indices,sizeof(*candidate.indices),&index_bytes))
+    {result=HENKA_ERROR_LIMIT;goto cleanup_geometry;}
+    candidate.positions=henka_malloc(position_bytes);
+    candidate.indices=henka_malloc(index_bytes);
+    if (!candidate.positions || !candidate.indices)
+    {result=HENKA_ERROR_OUT_OF_MEMORY;goto cleanup_geometry;}
+    uint32_t next=0;
+    for (size_t i=0;i<mesh->desc.max_vertices;++i)
+    {
+        if (map[i]==UINT32_MAX) continue;
+        map[i]=next;
+        candidate.positions[next++]=mesh->vertices[i].position;
+    }
+    for (size_t i=0;i<mesh->desc.max_faces;++i)
+    {
+        const henka_authoring_face* face=&mesh->faces[i];
+        if (!face->active) continue;
+        henka_authoring_triangle_corners* triangles=NULL;
+        result=henka_authoring_mesh_face_tessellation(mesh,face->id,&triangles);
+        if (result!=HENKA_SUCCESS)
+        {henka_free(triangles);goto cleanup_geometry;}
+        for (size_t j=0;j<face->corner_count-2U;++j)
+        {
+            const henka_authoring_triangle_corners tri=henka_authoring_triangle_at(triangles,j);
+            for (size_t k=0;k<3U;++k)
+            {
+                const size_t slot=authoring_vertex_slot(mesh,face->vertices[tri.corner[k]]);
+                if (slot>=mesh->desc.max_vertices || map[slot]==UINT32_MAX)
+                {henka_free(triangles);result=HENKA_ERROR_INVALID_STATE;goto cleanup_geometry;}
+                candidate.indices[candidate.index_count++]=map[slot];
+            }
+        }
+        henka_free(triangles);
+    }
+    if (candidate.index_count!=required_indices || next!=candidate.vertex_count)
+    {result=HENKA_ERROR_INVALID_STATE;goto cleanup_geometry;}
+    *out_geometry=candidate;
+    candidate=(henka_authoring_triangle_geometry){0};
+cleanup_geometry:
+    henka_free(map);
+    henka_authoring_triangle_geometry_destroy(&candidate);
+    return result;
+}
+void henka_authoring_triangle_geometry_destroy(henka_authoring_triangle_geometry* geometry)
+{
+    if (geometry==NULL) return;
+    henka_free(geometry->positions);
+    henka_free(geometry->indices);
+    *geometry=(henka_authoring_triangle_geometry){0};
+}
+
 static bool authoring_desc_equal(const henka_authoring_mesh_desc* left, const henka_authoring_mesh_desc* right)
 {
     return left->max_vertices == right->max_vertices && left->max_edges == right->max_edges &&

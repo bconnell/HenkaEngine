@@ -507,6 +507,19 @@ henka_scene* sandbox3d_game_authoring_get_play_scene(
 
 sandbox3d_play_session_state sandbox3d_game_authoring_get_play_state(
     const sandbox3d_game_authoring* authoring);
+/* Native billiards configuration is scoped to an explicitly opted-in
+ * authored runtime scene; these operations never access Edit pose state. */
+henka_result sandbox3d_game_authoring_configure_billiards(sandbox3d_game_authoring* authoring,
+    const sandbox3d_billiards_binding* binding);
+henka_result sandbox3d_game_authoring_billiards_open(sandbox3d_game_authoring* authoring,
+    henka_ray ray,henka_scene_document_id actor);
+henka_result sandbox3d_game_authoring_billiards_close(sandbox3d_game_authoring* authoring);
+henka_result sandbox3d_game_authoring_billiards_get_view(const sandbox3d_game_authoring* authoring,
+    sandbox3d_billiards_view* view);
+henka_result sandbox3d_game_authoring_billiards_shoot(sandbox3d_game_authoring* authoring,
+    henka_vec3 direction,float power);
+henka_result sandbox3d_game_authoring_billiards_respot(sandbox3d_game_authoring* authoring);
+henka_result sandbox3d_game_authoring_billiards_new_rack(sandbox3d_game_authoring* owner);
 henka_result sandbox3d_game_authoring_start_play(
     sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_pause_play(

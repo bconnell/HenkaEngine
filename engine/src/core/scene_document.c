@@ -145,6 +145,9 @@ static bool henka_scene_document_has_precipitation(const henka_scene_document_st
 static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
 {
     for (size_t i = 0U; i < storage->object_count; ++i)
+        if (storage->objects[i].physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
+            return HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION;
+    for (size_t i = 0U; i < storage->object_count; ++i)
         if (storage->objects[i].renderer.texture_descriptor_mask)
             return HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION;
     bool has_proxy=false,has_oriented=false;
@@ -762,6 +765,15 @@ const char* henka_scene_document_renderer_texture_path(
     }
 }
 
+bool henka_scene_document_native_triangle_collider_eligible(
+    const henka_scene_document_object* object)
+{
+    return object && object->physics.body_type==HENKA_PHYSICS_BODY_STATIC &&
+        !object->physics.is_trigger && object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
+        object->source.path[0] && !object->source.native_metadata_path[0] &&
+        object->parent_id==HENKA_INVALID_SCENE_DOCUMENT_ID;
+}
+
 static henka_result henka_scene_document_validate_object(
     const henka_scene_document_object* object)
 {
@@ -983,7 +995,8 @@ static henka_result henka_scene_document_validate_object(
         physics->body_type > HENKA_PHYSICS_BODY_KINEMATIC ||
         physics->shape < HENKA_PHYSICS_SHAPE_SPHERE ||
         (physics->shape > HENKA_PHYSICS_SHAPE_CAPSULE &&
-            physics->shape != HENKA_PHYSICS_SHAPE_ORIENTED_BOX) ||
+            physics->shape != HENKA_PHYSICS_SHAPE_ORIENTED_BOX &&
+            physics->shape != HENKA_PHYSICS_SHAPE_TRIANGLE_MESH) ||
         !henka_scene_document_finite_vec3(physics->collider_offset) ||
         !henka_scene_document_finite_vec3(physics->box_half_extents) ||
         !isfinite(physics->sphere_radius) ||
@@ -998,12 +1011,19 @@ static henka_result henka_scene_document_validate_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    /* The collider belongs to the original native source. Metadata may
+     * introduce deformation, modifiers or a second evaluated authority;
+     * unsupported variants must not silently use different geometry. */
+    if (physics->shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
+        !henka_scene_document_native_triangle_collider_eligible(object))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     if (physics->enabled)
     {
         if (physics->shape != HENKA_PHYSICS_SHAPE_SPHERE &&
             physics->shape != HENKA_PHYSICS_SHAPE_BOX &&
             physics->shape != HENKA_PHYSICS_SHAPE_CAPSULE &&
-            physics->shape != HENKA_PHYSICS_SHAPE_ORIENTED_BOX)
+            physics->shape != HENKA_PHYSICS_SHAPE_ORIENTED_BOX &&
+            physics->shape != HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
@@ -3889,6 +3909,8 @@ static bool henka_scene_document_decode_object(
     object->physics.shape = (henka_physics_shape_type)value;
     if (object->physics.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX &&
         format_version<HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION) return false;
+    if (object->physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
+        format_version<HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION) return false;
     if (!henka_scene_document_reader_float(reader, &object->physics.collider_offset.x) ||
         !henka_scene_document_reader_float(reader, &object->physics.collider_offset.y) ||
         !henka_scene_document_reader_float(reader, &object->physics.collider_offset.z) ||
@@ -4463,6 +4485,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)

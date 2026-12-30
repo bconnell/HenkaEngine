@@ -128,7 +128,20 @@ static henka_result physics_mesh_redundant_sphere_edge(const henka_physics_body_
     const double normal[3],const double point[3],size_t* budget,bool* redundant)
 {
     *redundant=false;
-    if (shape->extent[1]!=0 || physics_mesh_face_aligned(triangle,normal)) return HENKA_SUCCESS;
+    if (shape->extent[1]!=0) return HENKA_SUCCESS;
+    /* Unlike face grouping, the seam proof must distinguish a nearly
+     * parallel edge normal from an actual plane normal; its small lateral
+     * component can otherwise create an endless zero-time CCD blocker. */
+    double ab_face[3],ac_face[3],face_normal[3];
+    for (size_t k=0;k<3U;++k)
+    {
+        ab_face[k]=triangle[1][k]-triangle[0][k];
+        ac_face[k]=triangle[2][k]-triangle[0][k];
+    }
+    physics_ccd_cross(ab_face,ac_face,face_normal);
+    const double face_length=hypot(hypot(face_normal[0],face_normal[1]),face_normal[2]);
+    if (!(face_length>0) || !isfinite(face_length) ||
+        fabs(physics_ccd_dot(face_normal,normal))/face_length>=1-1e-12) return HENKA_SUCCESS;
     const uint32_t* indices=mesh->collider.data.triangle_mesh.indices;
     size_t edge=SIZE_MAX;
     for (size_t i=0;i<3U;++i)

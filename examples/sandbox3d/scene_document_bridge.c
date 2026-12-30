@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include <henka/memory.h>
+#include <henka/persistence.h>
+#include <henka/authoring_mesh.h>
 #include <henka/scene.h>
 
 #define SANDBOX3D_SCENE_DOCUMENT_BRIDGE_MAX_BINDINGS HENKA_SCENE_DOCUMENT_MAX_OBJECTS
@@ -1151,6 +1153,48 @@ henka_result sandbox3d_scene_document_bridge_make_physics_body_desc(
     out_desc->linked_scene = bridge->scene;
     out_desc->linked_entity = entity;
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_scene_document_bridge_create_native_mesh_body(
+    const sandbox3d_scene_document_bridge* bridge,
+    henka_scene_document_id document_id,
+    henka_physics_world* world,
+    henka_physics_body_id* out_body)
+{
+    if (!out_body) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_body=HENKA_INVALID_PHYSICS_BODY_ID;
+    henka_scene_document_object object;
+    henka_entity entity=HENKA_INVALID_ENTITY;
+    if (!world || !bridge || !bridge->project_root[0] ||
+        sandbox3d_scene_document_bridge_get_bound_object(bridge,document_id,&object,&entity)!=HENKA_SUCCESS ||
+        !object.physics.enabled || object.physics.shape!=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH ||
+        !henka_scene_document_native_triangle_collider_eligible(&object))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    char* path=NULL;
+    henka_authoring_mesh* source=NULL;
+    henka_authoring_triangle_geometry geometry={0};
+    henka_result result=henka_path_resolve_confined_file(bridge->project_root,object.source.path,false,&path);
+    if(result==HENKA_SUCCESS) result=henka_authoring_mesh_load_file_new(path,&source);
+    if(result==HENKA_SUCCESS) result=henka_authoring_mesh_export_triangle_geometry(source,&geometry);
+    if(result==HENKA_SUCCESS)
+    {
+        henka_physics_body_desc desc={0};
+        desc.type=object.physics.body_type;
+        desc.transform=object.transform;
+        desc.mass=object.physics.mass;
+        desc.material=object.physics.material;
+        desc.collider=henka_physics_collider_triangle_mesh(
+            geometry.positions,geometry.vertex_count,geometry.indices,geometry.index_count);
+        desc.collider.offset=object.physics.collider_offset;
+        desc.collider.layer=object.physics.layer;
+        desc.collider.mask=object.physics.mask;
+        desc.linked_scene=bridge->scene;desc.linked_entity=entity;
+        result=henka_physics_body_create(world,&desc,out_body);
+    }
+    henka_authoring_triangle_geometry_destroy(&geometry);
+    henka_authoring_mesh_destroy(source);
+    henka_free(path);
+    return result;
 }
 
 henka_result sandbox3d_scene_document_bridge_create_physics2d_link(

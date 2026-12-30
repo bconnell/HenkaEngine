@@ -1513,8 +1513,30 @@ static void test_travel_case(unsigned mode,bool rig,bool lights,bool articulated
         (unsigned long long)source_ns,(unsigned long long)destination_ns);
 }
 
+static void test_native_billiards_camera_framing(void)
+{
+    const sandbox3d_billiards_view view={.table_center={-1.4f,-2.128f,-2.91f},
+        .table_half_extents={1.32f,.02f,.72f}};
+    const int dims[][2]={{1280,720},{640,480},{320,640}};
+    for(size_t i=0;i<sizeof dims/sizeof dims[0];++i)
+    {
+        henka_camera camera;
+        assert(sandbox3d_pool_camera(&view,dims[i][0],dims[i][1],&camera)==HENKA_SUCCESS);
+        assert(camera.projection_mode==HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC&&henka_camera_is_valid(&camera));
+        for(int x=-1;x<=1;x+=2)for(int z=-1;z<=1;z+=2)
+        {
+            henka_vec2 screen;
+            const henka_vec3 p={view.table_center.x+x*view.table_half_extents.x,view.table_center.y,
+                view.table_center.z+z*view.table_half_extents.z};
+            assert(henka_camera_world_to_screen(&camera,dims[i][0],dims[i][1],p,&screen,NULL)==HENKA_SUCCESS);
+            assert(screen.x>0&&screen.x<dims[i][0]&&screen.y>0&&screen.y<dims[i][1]);
+        }
+    }
+}
+
 int main(int argc,char** argv)
 {
+    test_native_billiards_camera_framing();
     /* Also exercise the native hidden player check on an owner-supplied
      * project without loading editor UI or changing the project. */
     if (argc==3 && !strcmp(argv[1],"--check-project"))
@@ -1571,7 +1593,7 @@ int main(int argc,char** argv)
     assert(sandbox3d_audio_runtime_create(player.edit,&player.audio)==HENKA_SUCCESS);
     assert(sandbox3d_audio_runtime_is_output_available(player.audio));
     assert(sandbox3d_game_authoring_set_audio_system(player.coordinator,
-        sandbox3d_audio_runtime_get_system_if_available(player.audio))==HENKA_SUCCESS);
+        sandbox3d_audio_runtime_get_system(player.audio))==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_set_audio_asset_manager(player.coordinator,
         henka_engine_get_asset_manager(engine))==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_start_play(player.coordinator)==HENKA_SUCCESS);
