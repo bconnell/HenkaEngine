@@ -702,8 +702,62 @@ static void camera_hardening_large_angle_is_cut(void)
             &motion));
 }
 
+static void camera_hardening_translation_preserves_view_axes(void)
+{
+    henka_camera camera = henka_camera_create_perspective(1.0f, 1.0f, 0.1f, 500.0f);
+    camera.position = (henka_vec3){65536.0f, 65536.0f, 65536.0f};
+    camera.yaw_radians = 0.37f;
+    camera.roll_radians = 0.2f;
+    henka_ray ray;
+    HENKA_TEST_ASSERT(henka_camera_screen_point_to_ray(
+        &camera, 800, 600, (henka_vec2){400.0f, 300.0f}, &ray) == HENKA_SUCCESS);
+    const henka_mat4 view = henka_camera_get_view_matrix(&camera);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(-view.m[2], ray.direction.x, 0.000001);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(-view.m[6], ray.direction.y, 0.000001);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(-view.m[10], ray.direction.z, 0.000001);
+}
+
+static void camera_hardening_large_yaw_retains_mouse_delta(void)
+{
+    henka_camera camera = henka_camera_create_perspective(1.0f, 1.0f, 0.1f, 500.0f);
+    camera.yaw_radians = 1.0e8f;
+    const float initial = atan2f(sinf(camera.yaw_radians), cosf(camera.yaw_radians));
+    henka_camera_apply_mouse_look(&camera, 0.125f, 0.0f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(camera.yaw_radians, initial + 0.125f, 0.000001);
+}
+
+static void camera_hardening_temporal_extreme_rotations(void)
+{
+    henka_camera previous = henka_camera_create_perspective(1.0f, 1.0f, 0.1f, 500.0f);
+    henka_camera current = previous;
+    henka_temporal_camera_motion motion;
+    previous.yaw_radians = FLT_MAX;
+    current.yaw_radians = -FLT_MAX;
+    HENKA_TEST_ASSERT(henka_temporal_camera_measure(&previous, &current, &motion));
+    HENKA_TEST_ASSERT(henka_temporal_camera_is_cut(&motion));
+    previous.yaw_radians = current.yaw_radians = 0.0f;
+    previous.roll_radians = 1.0e8f;
+    current.roll_radians = atan2f(sinf(previous.roll_radians), cosf(previous.roll_radians));
+    HENKA_TEST_ASSERT(henka_temporal_camera_measure(&previous, &current, &motion));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(motion.angle_delta, 0.0f, 0.000001);
+}
+
+static void camera_hardening_idle_mouse_preserves_top_view(void)
+{
+    henka_camera camera = henka_camera_create_orthographic(8.0f, 1.0f, 0.1f, 100.0f);
+    HENKA_TEST_ASSERT(henka_camera_apply_preset(
+        &camera, HENKA_CAMERA_PRESET_TOP_DOWN_2_5D, (henka_vec3){0}) == HENKA_SUCCESS);
+    const henka_camera before = camera;
+    henka_camera_apply_mouse_look(&camera, 0.0f, 0.0f);
+    HENKA_TEST_ASSERT(henka_camera_equal(&before, &camera));
+}
+
 void henka_test_camera_hardening(void)
 {
+    camera_hardening_translation_preserves_view_axes();
+    camera_hardening_large_yaw_retains_mouse_delta();
+    camera_hardening_temporal_extreme_rotations();
+    camera_hardening_idle_mouse_preserves_top_view();
     camera_hardening_side_is_world_x();
     camera_hardening_ortho_fit_is_view_aware();
     camera_hardening_ortho_focus_reframes();

@@ -9,23 +9,15 @@ static float henka_temporal_angle_delta(
     float previous,
     float current)
 {
-    float delta;
+    /* Reduce each large angle before subtracting. A float difference can
+     * overflow or discard the smaller rotation before wrapping. */
+    if (fabsf(previous) > HENKA_PI)
+        previous = atan2f(sinf(previous), cosf(previous));
+    if (fabsf(current) > HENKA_PI)
+        current = atan2f(sinf(current), cosf(current));
 
-    delta =
-        fmodf(
-            current - previous,
-            HENKA_PI * 2.0f);
-
-    if (delta > HENKA_PI)
-    {
-        delta -= HENKA_PI * 2.0f;
-    }
-    else if (delta < -HENKA_PI)
-    {
-        delta += HENKA_PI * 2.0f;
-    }
-
-    return fabsf(delta);
+    const float delta = fabsf(current - previous);
+    return delta > HENKA_PI ? 2.0f * HENKA_PI - delta : delta;
 }
 
 bool henka_temporal_camera_measure(
