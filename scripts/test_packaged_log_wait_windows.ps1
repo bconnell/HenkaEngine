@@ -764,6 +764,32 @@ try {
     }
     Write-Output "[pass] Visible row identity, hidden state, line count, and hitbox geometry are correlated to the current product page despite draw-order telemetry"
 
+    # Single-page reflow can follow a previously paged list. The current
+    # layout and row, not the historical pager, establish authority.
+    $singlePagePath = Join-Path $temporaryRoot "scene-objects-single-after-paging.log"
+    $singlePageLines = ($rowAuthorityLog -split "\r?\n") |
+        Where-Object { $_ -notmatch 'scene_objects_pager' } |
+        ForEach-Object { $_ -replace 'page_count=2','page_count=1' }
+    $singlePageText = $rowAuthorityLog + [Environment]::NewLine +
+        ($singlePageLines -join [Environment]::NewLine) + [Environment]::NewLine
+    [System.IO.File]::WriteAllText($singlePagePath, $singlePageText, $encoding)
+    $singlePageRow = Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+        -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+        -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+        -StdoutPath $singlePagePath
+    if ($null -eq $singlePageRow -or $singlePageRow.Groups['pageCount'].Value -ne '1') {
+        throw "A stale multipage pager prevented use of the current single-page row."
+    }
+    [System.IO.File]::WriteAllText($singlePagePath, $rowAuthorityLog + [Environment]::NewLine +
+        $singlePageLines[0] + [Environment]::NewLine, $encoding)
+    if ($null -ne (Find-HenkaSceneObjectsRowAuthorityThroughPager -Name "New Cube" -Entity "2097153" `
+            -Handle ([System.IntPtr]::Zero) -FramebufferWidth 1280 -FramebufferHeight 720 `
+            -SceneObjects ([PSCustomObject]@{ X = 0.0; Y = 0.0; Width = 320.0; Height = 400.0 }) `
+            -StdoutPath $singlePagePath)) {
+        throw "A stale row incorrectly authorized a selection after single-page reflow without a current draw."
+    }
+    Write-Output "[pass] Current single-page authority ignores historical pager and rejects pre-reflow rows"
+
     $staleRowLogPath = Join-Path $temporaryRoot "scene-objects-row-authority-stale.log"
     $staleRowLog = @(
         "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097153 name=New Cube display=New Cube [Hidden] label_lines=1 hidden=1 selected=0 page=0 page_count=2 row_index=0 first_visible=0 visible_count=1 available_row_height=30.0 line_height=20.0 natural_height=40.0 row_x=10.0 row_y=20.0 row_width=100.0 row_height=30.0 visible_line_capacity=1 formatter=hidden-one-line text_x=18.0 text_y=25.0 hitbox_uses_same_row_rect=1 clicked=0.",

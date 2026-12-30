@@ -1516,13 +1516,36 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     $alternateEscaped = [Regex]::Escape($AlternateName)
     $alternatePattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=(?<entity>\d+) name=' +
         $alternateEscaped + ' display=(?<display>[^\r\n]*) lines=(?<lines>\d+) hidden=(?<hidden>[01]) selected=(?<selected>[01]) x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
-    $alternate = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $alternatePattern
-    if ($null -eq $alternate -or $alternate.Groups['selected'].Value -ne '0') {
-        throw "A distinct, currently unselected '$AlternateName' row was not observable before the selection-transition control."
+    # Earlier row telemetry establishes identity only: hiding a row expands
+    # it and can push the alternate onto a new page. The old hitbox is unsafe.
+    $alternateIdentity = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $alternatePattern
+    if ($null -eq $alternateIdentity) {
+        throw "No canonical '$AlternateName' row identity was observed."
     }
-    $alternateEntity = $alternate.Groups['entity'].Value
+    $alternateEntity = $alternateIdentity.Groups['entity'].Value
     if ($alternateEntity -eq $entity) {
         throw "The alternate row resolved to the same canonical entity as '$Name'."
+    }
+    if (-not (Wait-HenkaSceneObjectsRowDrawAfterOffset -Path $StdoutPath `
+            -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
+        throw "No fresh Scene Objects row draw followed the real Hide action."
+    }
+    $postHideLayout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $postHideLayout) { throw "No current Scene Objects layout after hiding '$Name'." }
+    if ($postHideLayout.PageCount -gt 1) {
+        $pagerPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=' +
+            $postHideLayout.Page + ' page_count=' + $postHideLayout.PageCount + ' .+\.$'
+        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pagerPattern `
+                -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
+            throw "The hidden-row reflow did not report its current pager."
+        }
+    }
+    $alternate = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Name $AlternateName -Entity $alternateEntity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath
+    if ($null -eq $alternate -or $alternate.Groups['selected'].Value -ne '0') {
+        throw "A distinct, currently unselected '$AlternateName' row was not observable on its actual page."
     }
     $alternateX = [double]$alternate.Groups['x'].Value
     $alternateY = [double]$alternate.Groups['y'].Value
@@ -1546,6 +1569,30 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $alternateClickPattern `
             -StartingOffset $alternateClickOffset -TimeoutMilliseconds 5000)) {
         throw "The real Scene Objects click did not move selection away from hidden '$Name' to '$AlternateName'."
+    }
+    # Return to the actual hidden row before compacting its layout. Paging
+    # must leave the hidden object unselected after real alternate selection.
+    if (-not (Wait-HenkaSceneObjectsRowDrawAfterOffset -Path $StdoutPath `
+            -StartingOffset $alternateClickOffset -TimeoutMilliseconds 5000)) {
+        throw "The alternate selection did not produce a fresh production row draw."
+    }
+    $postSelectLayout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $postSelectLayout) { throw "No current Scene Objects layout after alternate selection." }
+    if ($postSelectLayout.PageCount -gt 1) {
+        $pagerPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=' +
+            $postSelectLayout.Page + ' page_count=' + $postSelectLayout.PageCount + ' .+\.$'
+        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pagerPattern `
+                -StartingOffset $alternateClickOffset -TimeoutMilliseconds 5000)) {
+            throw "The alternate selection did not report its current pager."
+        }
+    }
+    $row = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Name $Name -Entity $entity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath
+    if ($null -eq $row -or $row.Groups['hidden'].Value -ne '1' -or
+        $row.Groups['selected'].Value -ne '0') {
+        throw "The hidden '$Name' row was not found unselected after returning to its real page."
     }
 
     $rowStartY = [double]$row.Groups['y'].Value
