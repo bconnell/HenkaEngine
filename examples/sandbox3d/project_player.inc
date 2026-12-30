@@ -23,11 +23,13 @@ typedef struct sandbox3d_project_player
     bool progress_exit_requested;
     bool audio_error_reported;
     bool route_release_input;
-    bool pool_mode,pool_input_release,pool_exit_release,pool_diagnostic_valid,pool_spot_blocked;
+    bool pool_mode,pool_input_release,table_exit_release,pool_diagnostic_valid,pool_spot_blocked;
     unsigned pool_power_step;
     float pool_aim;
-    henka_camera pool_saved_camera;
+    henka_camera table_saved_camera;
     sandbox3d_billiards_view pool_report;
+    bool air_hockey_mode,air_hockey_input_release,air_hockey_diagnostic_valid;
+    sandbox3d_air_hockey_view air_hockey_report;
     bool route_render_pending;
     const char* route_project_root;
     const sandbox3d_project_routes* routes;
@@ -518,6 +520,8 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
         result=sandbox3d_game_authoring_configure_runtime_scope(candidate.coordinator,destination->scope);
     if(result==HENKA_SUCCESS&&destination->billiards_declared)
         result=sandbox3d_game_authoring_configure_billiards(candidate.coordinator,&destination->billiards);
+    if(result==HENKA_SUCCESS&&destination->air_hockey_declared)
+        result=sandbox3d_game_authoring_configure_air_hockey(candidate.coordinator,&destination->air_hockey);
     if (result==HENKA_SUCCESS && player->project_state)
     {
         result=henka_script_state_store_clone(player->project_state,&candidate.project_state);
@@ -901,6 +905,7 @@ static henka_result sandbox3d_project_player_travel_frame(henka_engine* engine,
 }
 
 #include "project_billiards_player.inc"
+#include "project_air_hockey_player.inc"
 
 static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed, void* data)
 {
@@ -945,6 +950,13 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
         return;
     }
+    if(player->air_hockey_mode)
+    {
+        player->result=sandbox3d_air_hockey_frame(engine,player,scene,elapsed);
+        if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
+        else player->submitted=true;
+        return;
+    }
     if(player->pool_mode)
     {
         player->result=sandbox3d_pool_frame(engine,player,scene,elapsed);
@@ -954,8 +966,8 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     }
     if (player->route_release_input && !sandbox3d_project_player_route_input_held(engine))
         player->route_release_input=false;
-    if(player->pool_exit_release&&!sandbox3d_pool_input_held(engine))player->pool_exit_release=false;
-    const bool route_neutral=player->route_release_input||player->pool_exit_release;
+    if(player->table_exit_release&&!sandbox3d_table_input_held(engine))player->table_exit_release=false;
+    const bool route_neutral=player->route_release_input||player->table_exit_release;
     const bool modal_at_start=sandbox3d_project_dialogue_captures(&player->dialogue);
     const bool escape_pressed=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
     /* The engine's post-update Escape fallback must not exit the player
@@ -1038,14 +1050,21 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
                 (sandbox3d_project_player_has_dialogue(player,target.document_id) ||
                  sandbox3d_project_routes_find_exit(player->routes,player->route_scene,target.document_id) ||
                  (player->route_scene&&player->route_scene->billiards_declared&&
-                    player->route_scene->billiards.table==target.document_id)))
+                    player->route_scene->billiards.table==target.document_id) ||
+                 (player->route_scene&&player->route_scene->air_hockey_declared&&
+                    player->route_scene->air_hockey.table==target.document_id)))
                 player->result=sandbox3d_game_authoring_set_play_input_context(
                     player->coordinator,NULL,NULL,camera.position);
         }
         const bool open_pool=player->result==HENKA_SUCCESS &&
             target.result==HENKA_INTERACTION_RESULT_AVAILABLE && player->route_scene &&
             player->route_scene->billiards_declared && player->route_scene->billiards.table==target.document_id;
-        if(open_pool)
+        const bool open_air=player->result==HENKA_SUCCESS &&
+            target.result==HENKA_INTERACTION_RESULT_AVAILABLE && player->route_scene &&
+            player->route_scene->air_hockey_declared && player->route_scene->air_hockey.table==target.document_id;
+        if(open_air)
+            player->result=sandbox3d_air_hockey_open(player,&camera,ray,player_id);
+        else if(open_pool)
             player->result=sandbox3d_pool_open(player,&camera,ray,player_id);
         else if (player->result==HENKA_SUCCESS)
             player->result = sandbox3d_game_authoring_interact(
@@ -1056,6 +1075,13 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
                 (int)player->result, (int)target.result, (unsigned long long)target.document_id,
                 (double)camera.position.x, (double)camera.position.y, (double)camera.position.z);
             fflush(stdout);
+        }
+        if(open_air)
+        {
+            if(player->result==HENKA_SUCCESS)player->result=sandbox3d_air_hockey_frame(engine,player,scene,elapsed);
+            if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
+            else player->submitted=true;
+            return;
         }
         if(open_pool)
         {
@@ -1294,6 +1320,8 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         result=sandbox3d_game_authoring_configure_runtime_scope(player.coordinator,player.route_scene->scope);
         if(result==HENKA_SUCCESS&&player.route_scene->billiards_declared)
             result=sandbox3d_game_authoring_configure_billiards(player.coordinator,&player.route_scene->billiards);
+        if(result==HENKA_SUCCESS&&player.route_scene->air_hockey_declared)
+            result=sandbox3d_game_authoring_configure_air_hockey(player.coordinator,&player.route_scene->air_hockey);
         if (result==HENKA_SUCCESS && player.project_state)
             result=sandbox3d_game_authoring_configure_project_state(player.coordinator,player.project_state,
                 player.route_scene->project_grants,player.route_scene->project_grant_count);

@@ -314,6 +314,34 @@ the score, scratch status and actual body poses and velocities. A partial
 or mismatched record fails closed during unpublished Play startup. Native
 practice does not implement opponents, competitive foul rules or multiplayer.
 
+### Scene-local air hockey binding and checkpoint
+
+The optional native planar practice binding uses exact stable document IDs:
+
+```text
+runtime_scene.<token>.air_hockey.table=<interactive surface ID>
+runtime_scene.<token>.air_hockey.puck=<round puck ID>
+runtime_scene.<token>.air_hockey.player=<round paddle ID>
+runtime_scene.<token>.air_hockey.opponent=<round paddle ID>
+runtime_scene.<token>.air_hockey.rail.1=<rectangular side rail ID>
+# Continue every numbered rail through rail.6.
+runtime_scene.<token>.air_hockey.goal.1=<hidden goal sensor ID>
+runtime_scene.<token>.air_hockey.goal.2=<hidden goal sensor ID>
+```
+
+The 12 IDs must be distinct. Visible bodies use authored axis-aligned bounds,
+with circular mover footprints and rectangular rails; the goal sensors are
+hidden. Planar coordinates use centimetres inside the existing 2D world to
+retain a positive lightweight puck inertia. Solver candidates and the three
+native scene transforms are published only after complete validation. Explicit
+matching interaction settings on visible bound pieces can resolve the actual
+nearest hit to the table, whose availability and reach remain authoritative;
+unrelated geometry does not delegate interaction. The modal camera and input
+do not relocate the actor. The 33 versioned scene-local records identify every
+bound object and preserve the scores, mover poses, and velocities. Partial or
+mismatched checkpoints are rejected. The existing progress store commits these
+and other native recreation records transactionally.
+
 ## Runtime hierarchy foundation
 
 The public runtime scene supports a bounded parent/child relationship using the

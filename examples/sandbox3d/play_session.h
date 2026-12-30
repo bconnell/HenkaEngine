@@ -7,6 +7,7 @@
 
 #include "door_state_binding.h"
 #include "billiards_binding.h"
+#include "air_hockey_binding.h"
 #include "scene_document_bridge.h"
 
 #include <henka/dialogue.h>
@@ -93,6 +94,18 @@ henka_result sandbox3d_play_session_billiards_shoot(sandbox3d_play_session* sess
     henka_vec3 direction,float power);
 henka_result sandbox3d_play_session_billiards_respot(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_billiards_new_rack(sandbox3d_play_session* owner);
+henka_result sandbox3d_air_hockey_validate_binding(const henka_scene_document* document,
+    const sandbox3d_air_hockey_binding* binding);
+henka_result sandbox3d_play_session_set_air_hockey(sandbox3d_play_session* session,
+    const sandbox3d_air_hockey_binding* binding);
+henka_result sandbox3d_play_session_air_hockey_open(sandbox3d_play_session* session,
+    henka_ray ray,henka_scene_document_id actor);
+henka_result sandbox3d_play_session_air_hockey_close(sandbox3d_play_session* session);
+henka_result sandbox3d_play_session_air_hockey_input(sandbox3d_play_session* session,henka_vec2 direction);
+henka_result sandbox3d_play_session_air_hockey_reset(sandbox3d_play_session* session);
+henka_result sandbox3d_play_session_air_hockey_get_view(const sandbox3d_play_session* session,
+    sandbox3d_air_hockey_view* out);
+
 henka_result sandbox3d_play_session_create(
     sandbox3d_scene_document_bridge* bridge,
     henka_physics_world* physics_world,

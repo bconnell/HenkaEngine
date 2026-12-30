@@ -537,6 +537,17 @@ henka_result henka_scene_get_entity_sprite2d(const henka_scene* scene, henka_ent
  * This does not allocate, mutate a scene, or impose geometry-size limits. */
 henka_result henka_scene_transform_validate(henka_transform transform);
 henka_result henka_scene_set_entity_transform(henka_scene* scene, henka_entity entity, henka_transform transform);
+/* Publish an exact set of world-space transforms as one preflighted
+ * transaction. Duplicate entity links, invalid hierarchy or allocation
+ * failure leave the entire batch unchanged. */
+typedef struct henka_scene_entity_transform_update
+{
+    henka_scene* scene;
+    henka_entity entity;
+    henka_transform transform;
+} henka_scene_entity_transform_update;
+henka_result henka_scene_apply_entity_transform_updates(
+    const henka_scene_entity_transform_update* updates,size_t update_count);
 /* Applies name, transform, visibility, renderer enablement, interaction, and
  * optionally inline material state as one preflighted scene transaction. */
 henka_result henka_scene_apply_entity_presentation(

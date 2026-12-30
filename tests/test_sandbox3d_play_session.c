@@ -1284,8 +1284,93 @@ done_billiards:
 #undef BILLIARDS_TEST
 }
 
+
+static bool test_air_hockey_native_practice(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene_document* doc=NULL,*prior=NULL;
+    henka_scene* scene=NULL;henka_physics_world* world=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;sandbox3d_play_session* session=NULL;
+    henka_script_state_store* store=NULL;
+    sandbox3d_air_hockey_binding binding={0};
+    sandbox3d_air_hockey_view view={0},saved={0};
+    henka_scene_document_id actor=0;henka_entity entities[13]={0};henka_scene_document_id ids[13]={0};
+    bool pass=false,equal=false;
+#define AIR_TEST(c) do{if(!(c)){fprintf(stderr,"air hockey Play line %d: %s\n",__LINE__,#c);goto air_done;}}while(0)
+    AIR_TEST(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    AIR_TEST(henka_scene_document_create(&prior)==HENKA_SUCCESS);
+    AIR_TEST(henka_scene_create(&scene)==HENKA_SUCCESS);
+    AIR_TEST(henka_physics_world_create(&world)==HENKA_SUCCESS);
+    const henka_vec3 positions[13]={{0,.8f,.35f},{0,-.01f,0},
+        {0,.01f,0},{0,.02f,.60f},{0,.02f,-.60f},
+        {-.575f,.03f,0},{.575f,.03f,0},
+        {-.375f,.03f,-.925f},{.375f,.03f,-.925f},
+        {-.375f,.03f,.925f},{.375f,.03f,.925f},{0,.02f,-.98f},{0,.02f,.98f}};
+    const henka_vec3 half[13]={{.05f,.05f,.05f},{.55f,.01f,.9f},
+        {.04f,.01f,.04f},{.075f,.02f,.075f},{.075f,.02f,.075f},
+        {.025f,.03f,.925f},{.025f,.03f,.925f},{.175f,.03f,.025f},{.175f,.03f,.025f},
+        {.175f,.03f,.025f},{.175f,.03f,.025f},{.20f,.02f,.08f},{.20f,.02f,.08f}};
+    for(size_t i=0;i<13;++i)
+    {
+        henka_scene_document_object o=henka_scene_document_object_default();
+        o.transform.position=positions[i];
+        if(i>=1U&&i<=10U){o.interaction.enabled=true;o.interaction.max_distance=1.2f;memcpy(o.interaction.prompt,"Air hockey",sizeof("Air hockey"));}
+        if(i>=11U){o.visible=false;o.renderer.enabled=false;}
+        AIR_TEST(henka_scene_document_add_object(doc,&o,&ids[i])==HENKA_SUCCESS);
+    }
+    actor=ids[0];binding.table=ids[1];for(size_t i=0;i<11;++i)binding.bodies[i]=ids[i+2U];
+    AIR_TEST(henka_scene_document_copy(prior,doc)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    for(size_t i=0;i<13U;++i){
+        entities[i]=henka_scene_create_entity(scene);
+        AIR_TEST(entities[i]!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])==HENKA_SUCCESS&&
+            sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])==HENKA_SUCCESS);
+        AIR_TEST(henka_scene_set_entity_local_bounds(scene,entities[i],(henka_bounds){{0,0,0},half[i]})==HENKA_SUCCESS);
+    }
+    AIR_TEST(sandbox3d_play_session_create(bridge,world,&session)==HENKA_SUCCESS);
+    sandbox3d_air_hockey_binding bad=binding;bad.bodies[10]=bad.bodies[9];
+    AIR_TEST(sandbox3d_play_session_set_air_hockey(session,&bad)!=HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_set_air_hockey(session,&binding)==HENKA_SUCCESS);
+    AIR_TEST(henka_script_state_store_create(&store)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_set_script_state_store(session,store)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_input(session,(henka_vec2){0,-1})!=HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_open(session,(henka_ray){{0,.8f,.35f},{0,1,0}},actor)!=HENKA_SUCCESS);
+    sandbox3d_play_interaction_target target={0};
+    AIR_TEST(sandbox3d_play_session_query_interaction(session,(henka_ray){{0,.8f,0},{0,-1,0}},actor,&target)==HENKA_SUCCESS&&
+        target.result==HENKA_INTERACTION_RESULT_AVAILABLE&&target.document_id==binding.table);
+    AIR_TEST(sandbox3d_play_session_air_hockey_open(session,(henka_ray){{0,.8f,0},{0,-1,0}},actor)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_input(session,(henka_vec2){0,-1})==HENKA_SUCCESS);
+    for(unsigned i=0;i<30;++i)AIR_TEST(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_get_view(session,&view)==HENKA_SUCCESS&&view.active&&view.player_position.z<.15f);
+    AIR_TEST(hypotf(view.puck_velocity.x,view.puck_velocity.y)>.03f||fabsf(view.puck_position.z)>.03f);
+    AIR_TEST(sandbox3d_play_session_air_hockey_close(session)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_get_view(session,&saved)==HENKA_SUCCESS&&!saved.active);
+    for(unsigned i=0;i<10;++i)AIR_TEST(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_get_view(session,&view)==HENKA_SUCCESS&&
+        view.puck_position.x==saved.puck_position.x&&view.puck_position.z==saved.puck_position.z);
+    AIR_TEST(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    AIR_TEST(henka_scene_document_content_equal(doc,prior,&equal)==HENKA_SUCCESS&&equal);
+    AIR_TEST(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_get_view(session,&view)==HENKA_SUCCESS&&!view.active&&
+        view.puck_position.x==saved.puck_position.x&&view.puck_position.z==saved.puck_position.z&&
+        view.puck_velocity.x==saved.puck_velocity.x&&view.puck_velocity.y==saved.puck_velocity.y);
+    AIR_TEST(sandbox3d_play_session_air_hockey_open(session,(henka_ray){{0,.8f,.35f},{0,-1,0}},actor)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_reset(session)==HENKA_SUCCESS);
+    AIR_TEST(sandbox3d_play_session_air_hockey_get_view(session,&view)==HENKA_SUCCESS&&view.player_score==0&&
+        view.opponent_score==0&&fabsf(view.puck_position.z)<.001f);
+    AIR_TEST(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    pass=true;
+air_done:
+    sandbox3d_play_session_destroy(session);sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);henka_scene_destroy(scene);henka_scene_document_destroy(doc);henka_scene_document_destroy(prior);
+    henka_script_state_store_destroy(store);
+    return pass&&henka_memory_get_allocation_count()==baseline;
+#undef AIR_TEST
+}
 int main(void)
 {
+    if(!test_air_hockey_native_practice())return 1;
     if(!test_billiards_native_round())return 1;
     if(!test_native_static_mesh_play())return 1;
     if (!test_project_audio_source(false, false) || !test_project_audio_source(true, false) ||
