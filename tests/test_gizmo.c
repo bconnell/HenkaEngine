@@ -413,8 +413,56 @@ static void henka_test_gizmo_rotation_no_step(bool snapped)
     }
 }
 
+static void henka_test_gizmo_rotation_tracking(henka_gizmo_axis axis, float side, bool perspective)
+{
+    henka_gizmo_snap_settings snap = {0};
+    snap.enabled = perspective;
+    snap.rotate_snap_increment = HENKA_PI / 12.0f;
+    henka_camera camera = perspective
+        ? henka_camera_create_perspective(HENKA_PI / 3.0f, 1.0f, 0.1f, 100.0f)
+        : henka_camera_create_orthographic(6.0f, 1.0f, 0.1f, 100.0f);
+    const henka_viewport viewport = {100, 80, 600, 600};
+    henka_gizmo_model model;
+    henka_gizmo_handle_hit hit;
+    henka_gizmo_drag_state drag;
+    henka_transform output;
+    henka_vec2 start, end, projected;
+    henka_vec3 direction;
+    const float diagonal = sqrtf(0.5f);
+    const henka_vec3 point = {axis == HENKA_GIZMO_AXIS_X ? 0.0f : diagonal,
+        axis == HENKA_GIZMO_AXIS_Y ? 0.0f : diagonal, axis == HENKA_GIZMO_AXIS_Z ? 0.0f : diagonal};
+    HENKA_TEST_ASSERT(henka_gizmo_get_axis_direction(axis, &direction) == HENKA_SUCCESS);
+    camera.roll_radians = perspective ? 0.3f : 0.0f;
+    camera.position = henka_vec3_scale(direction, side * 5.0f);
+    camera.pitch_radians = axis == HENKA_GIZMO_AXIS_Y ? -side * HENKA_PI * 0.5f : 0.0f;
+    camera.yaw_radians = axis == HENKA_GIZMO_AXIS_X ? (side > 0 ? HENKA_PI : 0.0f) : -side * HENKA_PI * 0.5f;
+    HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 600, 600, point, &start, NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_gizmo_build_model(&camera, viewport, 1, henka_transform_identity(),
+        HENKA_GIZMO_MODE_ROTATE, (henka_vec2){start.x + 100, start.y + 80}, 1.0f, &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS && hit.hit && hit.axis == axis);
+    HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+    /* Follow quarter turns in both screen directions. */
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        end.x = model.screen_center.x - (float)sign * (start.y - model.screen_center.y);
+        end.y = model.screen_center.y + (float)sign * (start.x - model.screen_center.x);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, end, &snap, &output) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 600, 600,
+            henka_quat_rotate_vec3(output.rotation, point), &projected, NULL) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.x, end.x, 0.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.y, end.y, 0.001f);
+    }
+}
+
 void henka_test_gizmo(void)
 {
+    for (henka_gizmo_axis axis = HENKA_GIZMO_AXIS_X; axis <= HENKA_GIZMO_AXIS_Z; ++axis)
+    {
+        henka_test_gizmo_rotation_tracking(axis, 1.0f, false);
+        henka_test_gizmo_rotation_tracking(axis, -1.0f, false);
+        henka_test_gizmo_rotation_tracking(axis, 1.0f, true);
+        henka_test_gizmo_rotation_tracking(axis, -1.0f, true);
+    }
     henka_test_gizmo_rotation_no_step(false);
     henka_test_gizmo_rotation_no_step(true);
     henka_test_gizmo_uniform_step(1.0f, 1.0f);

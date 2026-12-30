@@ -1237,6 +1237,22 @@ henka_result henka_gizmo_begin_drag(
         out_drag->drag_axis_screen_direction = direction;
         out_drag->drag_start_projection = projection;
     }
+    else if (model->mode == HENKA_GIZMO_MODE_ROTATE &&
+        selected->point_count == HENKA_GIZMO_RING_SAMPLES)
+    {
+        /* Record the projected winding of a positive world turn. The Y
+         * ring is sampled from X toward Z, opposite its positive turn.
+         * Edge-on rings have no reliable winding, so retain the default. */
+        const henka_vec2 a = henka_gizmo_vec2_subtract(selected->points[0], model->screen_center);
+        const henka_vec2 b = henka_gizmo_vec2_subtract(
+            selected->points[(HENKA_GIZMO_RING_SAMPLES - 1U) / 4U], model->screen_center);
+        const double cross = (double)a.x * b.y - (double)a.y * b.x;
+        const double winding = hit->axis == HENKA_GIZMO_AXIS_Y ? -cross : cross;
+        const double radius_squared = (double)a.x * a.x + (double)a.y * a.y +
+            (double)b.x * b.x + (double)b.y * b.y;
+        if (fabs(winding) > 0.000001 * radius_squared)
+            out_drag->drag_start_projection = winding < 0.0 ? -1.0f : 1.0f;
+    }
     else if (uniform)
     {
         henka_vec2 start_from_center = henka_gizmo_vec2_subtract(out_drag->drag_start_mouse_local, out_drag->drag_center_screen);
@@ -1377,6 +1393,8 @@ henka_result henka_gizmo_apply_drag_to_transform(
             {
                 delta += HENKA_PI * 2.0f;
             }
+            if (drag->drag_start_projection < 0.0f)
+                delta = -delta;
             if (snap_settings != NULL && snap_settings->enabled)
             {
                 snap_result = henka_gizmo_snap_rotate(delta, snap_settings->rotate_snap_increment, &delta);
