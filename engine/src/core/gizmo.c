@@ -12,11 +12,23 @@ static float henka_gizmo_absf(float value)
     return value < 0.0f ? -value : value;
 }
 
-static float henka_gizmo_distance_sq_2d(henka_vec2 left, henka_vec2 right)
+static bool henka_gizmo_finite_point(henka_vec2 point)
 {
-    const float dx = left.x - right.x;
-    const float dy = left.y - right.y;
-    return dx * dx + dy * dy;
+    return isfinite(point.x) && isfinite(point.y);
+}
+
+static bool henka_gizmo_model_counts_valid(const henka_gizmo_model* model)
+{
+    if (model == NULL || !model->valid || model->handle_count > HENKA_GIZMO_MAX_HANDLES)
+        return false;
+    for (size_t i = 0; i < model->handle_count; ++i)
+    {
+        const henka_gizmo_handle_model* handle = &model->handles[i];
+        if (handle->type == HENKA_GIZMO_HANDLE_ROTATE_RING &&
+            handle->point_count > HENKA_GIZMO_RING_SAMPLES)
+            return false;
+    }
+    return true;
 }
 
 static henka_vec2 henka_gizmo_vec2_subtract(henka_vec2 left, henka_vec2 right)
@@ -303,6 +315,22 @@ henka_result henka_gizmo_snap_scale(float value, float increment, float minimum_
     return result;
 }
 
+static bool henka_gizmo_finite_vec3(henka_vec3 v)
+{
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+
+static double henka_gizmo_dot(henka_vec3 a, henka_vec3 b)
+{
+    return (double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z;
+}
+
+static bool henka_gizmo_valid_ray(henka_ray ray)
+{
+    return henka_gizmo_finite_vec3(ray.origin) && henka_gizmo_finite_vec3(ray.direction) &&
+        henka_gizmo_dot(ray.direction, ray.direction) > 0.0;
+}
+
 henka_result henka_gizmo_intersect_ray_plane(
     henka_ray ray,
     henka_vec3 plane_origin,
@@ -310,29 +338,30 @@ henka_result henka_gizmo_intersect_ray_plane(
     henka_vec3* out_point,
     float* out_distance)
 {
-    float denominator;
-    float distance;
-
-    if (out_point == NULL || out_distance == NULL)
-    {
+    if (out_point == NULL || out_distance == NULL || !henka_gizmo_valid_ray(ray) ||
+        !henka_gizmo_finite_vec3(plane_origin) || !henka_gizmo_finite_vec3(plane_normal))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    plane_normal = henka_vec3_normalize(plane_normal);
-    denominator = henka_vec3_dot(plane_normal, ray.direction);
-    if (henka_gizmo_absf(denominator) <= 0.0001f)
-    {
+    /* Test the angle, independent of the scales of both input vectors. */
+    const double denominator = henka_gizmo_dot(plane_normal, ray.direction);
+    const double magnitude = sqrt(henka_gizmo_dot(plane_normal, plane_normal) *
+        henka_gizmo_dot(ray.direction, ray.direction));
+    if (fabs(denominator) <= 0.0001 * magnitude)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    distance = henka_vec3_dot(henka_vec3_subtract(plane_origin, ray.origin), plane_normal) / denominator;
-    if (distance < 0.0f)
-    {
+    const double distance = (((double)plane_origin.x - ray.origin.x) * plane_normal.x +
+        ((double)plane_origin.y - ray.origin.y) * plane_normal.y +
+        ((double)plane_origin.z - ray.origin.z) * plane_normal.z) / denominator;
+    if (distance < 0.0)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    const double x = ray.origin.x + distance * ray.direction.x;
+    const double y = ray.origin.y + distance * ray.direction.y;
+    const double z = ray.origin.z + distance * ray.direction.z;
+    if (distance > FLT_MAX || fabs(x) > FLT_MAX || fabs(y) > FLT_MAX || fabs(z) > FLT_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
 
-    *out_distance = distance;
-    *out_point = henka_vec3_add(ray.origin, henka_vec3_scale(ray.direction, distance));
+    *out_distance = (float)distance;
+    *out_point = (henka_vec3){(float)x, (float)y, (float)z};
     return HENKA_SUCCESS;
 }
 
@@ -348,7 +377,9 @@ henka_result henka_gizmo_hit_test_axis(
     henka_gizmo_axis best_axis;
     henka_gizmo_axis axis;
 
-    if (out_axis == NULL || out_distance == NULL || axis_length <= 0.0f || axis_radius <= 0.0f)
+    if (out_axis == NULL || out_distance == NULL || !henka_gizmo_valid_ray(ray) ||
+        !henka_gizmo_finite_vec3(origin) || !isfinite(axis_length) || !isfinite(axis_radius) ||
+        axis_length <= 0.0f || axis_radius <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -423,7 +454,9 @@ henka_result henka_gizmo_hit_test_rotation_rings(
     henka_gizmo_axis best_axis;
     henka_gizmo_axis axis;
 
-    if (out_axis == NULL || out_distance == NULL || ring_radius <= 0.0f || ring_thickness <= 0.0f)
+    if (out_axis == NULL || out_distance == NULL || !henka_gizmo_valid_ray(ray) ||
+        !henka_gizmo_finite_vec3(origin) || !isfinite(ring_radius) || !isfinite(ring_thickness) ||
+        ring_radius <= 0.0f || ring_thickness <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -478,31 +511,27 @@ henka_result henka_gizmo_hit_test_uniform_handle(
     float radius,
     float* out_distance)
 {
-    henka_vec3 offset;
-    float projection;
-    henka_vec3 closest_point;
-    float closest_distance;
-
-    if (out_distance == NULL || radius <= 0.0f)
-    {
+    if (out_distance == NULL || !isfinite(radius) || radius <= 0.0f ||
+        !henka_gizmo_finite_vec3(origin) || !henka_gizmo_valid_ray(ray))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    offset = henka_vec3_subtract(origin, ray.origin);
-    projection = henka_vec3_dot(offset, ray.direction);
-    if (projection < 0.0f)
-    {
+    const double x = (double)origin.x - ray.origin.x;
+    const double y = (double)origin.y - ray.origin.y;
+    const double z = (double)origin.z - ray.origin.z;
+    const henka_vec3 d = ray.direction;
+    const double projection = (x * d.x + y * d.y + z * d.z) / henka_gizmo_dot(d, d);
+    if (projection < 0.0)
         return HENKA_ERROR_UNKNOWN;
-    }
 
-    closest_point = henka_vec3_add(ray.origin, henka_vec3_scale(ray.direction, projection));
-    closest_distance = henka_vec3_length(henka_vec3_subtract(origin, closest_point));
-    if (closest_distance > radius)
-    {
+    const double dx = x - projection * d.x;
+    const double dy = y - projection * d.y;
+    const double dz = z - projection * d.z;
+    if (dx * dx + dy * dy + dz * dz > (double)radius * radius)
         return HENKA_ERROR_UNKNOWN;
-    }
+    if (projection > FLT_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
 
-    *out_distance = projection;
+    *out_distance = (float)projection;
     return HENKA_SUCCESS;
 }
 
@@ -597,50 +626,31 @@ henka_result henka_gizmo_hit_test_segment_2d(
     float tolerance,
     float* out_distance)
 {
-    const float segment_dx = end.x - start.x;
-    const float segment_dy = end.y - start.y;
-    const float segment_length_sq = segment_dx * segment_dx + segment_dy * segment_dy;
-    float closest_x;
-    float closest_y;
-    float distance;
-    float t;
-
-    if (out_distance == NULL || tolerance <= 0.0f)
-    {
+    if (out_distance == NULL || !isfinite(tolerance) || tolerance <= 0.0f ||
+        !henka_gizmo_finite_point(point) || !henka_gizmo_finite_point(start) ||
+        !henka_gizmo_finite_point(end))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    if (segment_length_sq <= 0.00001f)
-    {
-        distance = sqrtf(henka_gizmo_distance_sq_2d(point, start));
-        if (distance > tolerance)
-        {
-            return HENKA_ERROR_UNKNOWN;
-        }
+    /* Use the nearest endpoint outside the segment. The first case also
+     * handles coincident endpoints without collapsing short segments. */
+    const double dx = (double)end.x - start.x;
+    const double dy = (double)end.y - start.y;
+    const double ax = (double)point.x - start.x;
+    const double ay = (double)point.y - start.y;
+    const double bx = (double)point.x - end.x;
+    const double by = (double)point.y - end.y;
+    double distance;
+    if (ax * dx + ay * dy <= 0.0)
+        distance = sqrt(ax * ax + ay * ay);
+    else if (bx * dx + by * dy >= 0.0)
+        distance = sqrt(bx * bx + by * by);
+    else
+        distance = fabs(ax * dy - ay * dx) / sqrt(dx * dx + dy * dy);
 
-        *out_distance = distance;
-        return HENKA_SUCCESS;
-    }
-
-    t = ((point.x - start.x) * segment_dx + (point.y - start.y) * segment_dy) / segment_length_sq;
-    if (t < 0.0f)
-    {
-        t = 0.0f;
-    }
-    if (t > 1.0f)
-    {
-        t = 1.0f;
-    }
-
-    closest_x = start.x + segment_dx * t;
-    closest_y = start.y + segment_dy * t;
-    distance = sqrtf((point.x - closest_x) * (point.x - closest_x) + (point.y - closest_y) * (point.y - closest_y));
     if (distance > tolerance)
-    {
         return HENKA_ERROR_UNKNOWN;
-    }
 
-    *out_distance = distance;
+    *out_distance = (float)distance;
     return HENKA_SUCCESS;
 }
 
@@ -650,15 +660,17 @@ bool henka_gizmo_hit_test_rect_2d(
     henka_vec2 half_extents,
     float padding)
 {
-    if (half_extents.x < 0.0f || half_extents.y < 0.0f || padding < 0.0f)
+    if (!henka_gizmo_finite_point(point) || !henka_gizmo_finite_point(center) ||
+        !henka_gizmo_finite_point(half_extents) || !isfinite(padding) ||
+        half_extents.x < 0.0f || half_extents.y < 0.0f || padding < 0.0f)
     {
         return false;
     }
 
-    return point.x >= center.x - (half_extents.x + padding) &&
-        point.x <= center.x + (half_extents.x + padding) &&
-        point.y >= center.y - (half_extents.y + padding) &&
-        point.y <= center.y + (half_extents.y + padding);
+    return point.x >= center.x - ((double)half_extents.x + padding) &&
+        point.x <= center.x + ((double)half_extents.x + padding) &&
+        point.y >= center.y - ((double)half_extents.y + padding) &&
+        point.y <= center.y + ((double)half_extents.y + padding);
 }
 
 henka_result henka_gizmo_hit_test_polyline_2d(
@@ -669,9 +681,10 @@ henka_result henka_gizmo_hit_test_polyline_2d(
     float* out_distance)
 {
     float best_distance;
+    bool found = false;
     size_t index;
 
-    if (points == NULL || out_distance == NULL || point_count < 2U || tolerance <= 0.0f)
+    if (points == NULL || out_distance == NULL || point_count < 2U || !isfinite(tolerance) || tolerance <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -681,17 +694,19 @@ henka_result henka_gizmo_hit_test_polyline_2d(
     {
         float segment_distance;
 
-        if (henka_gizmo_hit_test_segment_2d(point, points[index], points[index + 1U], tolerance, &segment_distance) == HENKA_SUCCESS &&
-            segment_distance < best_distance)
+        const henka_result result = henka_gizmo_hit_test_segment_2d(
+            point, points[index], points[index + 1U], tolerance, &segment_distance);
+        if (result == HENKA_ERROR_INVALID_ARGUMENT)
+            return result;
+        if (result == HENKA_SUCCESS && (!found || segment_distance < best_distance))
         {
             best_distance = segment_distance;
+            found = true;
         }
     }
 
-    if (best_distance == FLT_MAX)
-    {
+    if (!found)
         return HENKA_ERROR_UNKNOWN;
-    }
 
     *out_distance = best_distance;
     return HENKA_SUCCESS;
@@ -959,7 +974,7 @@ henka_result henka_gizmo_hit_test_model(
     int best_priority = -1;
     size_t index;
 
-    if (model == NULL || out_hit == NULL || !model->valid)
+    if (out_hit == NULL || !henka_gizmo_model_counts_valid(model))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1038,7 +1053,7 @@ henka_result henka_gizmo_build_overlay_model(
 {
     size_t index;
 
-    if (model == NULL || out_overlay == NULL || !model->valid)
+    if (out_overlay == NULL || !henka_gizmo_model_counts_valid(model))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1082,10 +1097,6 @@ henka_result henka_gizmo_build_overlay_model(
             case HENKA_GIZMO_HANDLE_ROTATE_RING:
                 primitive.type = HENKA_GIZMO_OVERLAY_PRIMITIVE_POLYLINE;
                 primitive.point_count = handle->point_count;
-                if (primitive.point_count > HENKA_GIZMO_RING_SAMPLES)
-                {
-                    primitive.point_count = HENKA_GIZMO_RING_SAMPLES;
-                }
                 memcpy(primitive.points, handle->points, primitive.point_count * sizeof(primitive.points[0]));
                 break;
 
@@ -1111,7 +1122,7 @@ henka_result henka_gizmo_begin_drag(
     float scale_axis_length = 0.0f;
     float scale_start_projection = 0.0f;
 
-    if (model == NULL || hit == NULL || out_drag == NULL || !model->valid || !hit->hit)
+    if (hit == NULL || out_drag == NULL || !hit->hit || !henka_gizmo_model_counts_valid(model))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1303,15 +1314,19 @@ henka_result henka_gizmo_apply_drag_to_transform(
                 return HENKA_ERROR_INVALID_ARGUMENT;
             }
 
+            if (!isfinite(drag->drag_start_angle) || fabsf(drag->drag_start_angle) > HENKA_PI ||
+                !henka_gizmo_finite_point(drag->drag_center_screen))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+
             current_angle = atan2f(
                 current_mouse_local.y - drag->drag_center_screen.y,
                 current_mouse_local.x - drag->drag_center_screen.x);
             delta = current_angle - drag->drag_start_angle;
-            while (delta > HENKA_PI)
+            if (delta > HENKA_PI)
             {
                 delta -= HENKA_PI * 2.0f;
             }
-            while (delta < -HENKA_PI)
+            else if (delta < -HENKA_PI)
             {
                 delta += HENKA_PI * 2.0f;
             }

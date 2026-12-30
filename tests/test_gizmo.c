@@ -61,9 +61,104 @@ static void henka_test_gizmo_perpendicular_drag(henka_gizmo_mode mode, henka_giz
     }
 }
 
+static void henka_test_gizmo_hit_geometry(void)
+{
+    const henka_vec2 origin = {0.0f, 0.0f};
+    const henka_vec2 short_end = {0.001f, 0.0f};
+    const henka_vec2 bad_line[] = {{0,0}, {1,0}, {NAN,0}};
+    float distance = 17.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_segment_2d(
+        origin, origin, short_end, NAN, &distance) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_polyline_2d(
+        origin, bad_line, 3U, 1.0f, &distance) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(distance == 17.0f);
+    HENKA_TEST_ASSERT(!henka_gizmo_hit_test_rect_2d(origin, origin, short_end, INFINITY));
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_segment_2d(
+        short_end, origin, short_end, 0.0001f, &distance) == HENKA_SUCCESS && distance == 0.0f);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_segment_2d((henka_vec2){0,2},
+        (henka_vec2){-FLT_MAX,0}, (henka_vec2){FLT_MAX,0}, 2.0f, &distance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(distance, 2.0f, 0.000001f);
+    const henka_vec2 duplicate[] = {origin, origin};
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_polyline_2d(
+        (henka_vec2){FLT_MAX, 0}, duplicate, 2U, FLT_MAX, &distance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(distance == FLT_MAX);
+}
+
+static void henka_test_gizmo_model_limits(void)
+{
+    henka_gizmo_model model = {0};
+    henka_gizmo_overlay_model overlay;
+    henka_gizmo_handle_hit hit = {0};
+    henka_gizmo_drag_state drag;
+    model.valid = true;
+    model.handle_count = 1U;
+    model.handles[0].visible = true;
+    model.handles[0].type = HENKA_GIZMO_HANDLE_ROTATE_RING;
+    model.handles[0].point_count = HENKA_GIZMO_RING_SAMPLES + 1U;
+    HENKA_TEST_ASSERT(henka_gizmo_build_overlay_model(&model, &overlay) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_ERROR_INVALID_ARGUMENT);
+    model.handles[0].point_count = 0U;
+    model.handle_count = HENKA_GIZMO_MAX_HANDLES + 1U;
+    hit.hit = true;
+    HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_gizmo_build_overlay_model(&model, &overlay) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_ERROR_INVALID_ARGUMENT);
+}
+
+static void henka_test_gizmo_ray_parameters(void)
+{
+    const henka_vec3 origin = {0};
+    const henka_vec3 normal = {0, 0, 1};
+    henka_ray ray = {{0, 0, 4}, {0, 0, -2}};
+    float distance = -1.0f;
+    henka_vec3 point = {1, 2, 3};
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_uniform_handle(origin, ray, 0.5f, &distance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(distance, 2.0f, 0.00001f);
+    ray.direction.z = -0.00001f;
+    HENKA_TEST_ASSERT(henka_gizmo_intersect_ray_plane(ray, origin, normal, &point, &distance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(distance * ray.direction.z, -4.0f, 0.00001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(point.z, 0.0f, 0.00001f);
+    ray.direction.z = -FLT_MIN;
+    ray.origin.z = FLT_MAX;
+    distance = 17.0f;
+    point = normal;
+    HENKA_TEST_ASSERT(henka_gizmo_intersect_ray_plane(ray, origin, normal, &point, &distance) == HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_uniform_handle(origin, ray, 0.5f, &distance) == HENKA_ERROR_NUMERIC_RANGE);
+    HENKA_TEST_ASSERT(distance == 17.0f && point.z == 1.0f);
+    ray.origin.z = 4.0f;
+    ray.direction.z = NAN;
+    distance = 17.0f;
+    point = normal;
+    HENKA_TEST_ASSERT(henka_gizmo_intersect_ray_plane(ray, origin, normal, &point, &distance) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_uniform_handle(origin, ray, 0.5f, &distance) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(distance == 17.0f && point.z == 1.0f);
+    henka_gizmo_axis axis = HENKA_GIZMO_AXIS_NONE;
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_axis(origin, ray, 1.0f, 0.1f, &axis, &distance) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_rotation_rings(origin, ray, 1.0f, 0.1f, &axis, &distance) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(axis == HENKA_GIZMO_AXIS_NONE && distance == 17.0f);
+    ray.direction = origin;
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_uniform_handle(ray.origin, ray, 0.5f, &distance) == HENKA_ERROR_INVALID_ARGUMENT);
+    ray.direction.z = -1.0f;
+    ray.origin.x = 2.0f;
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_uniform_handle(origin, ray, 0.5f, &distance) == HENKA_ERROR_UNKNOWN);
+    HENKA_TEST_ASSERT(distance == 17.0f);
+}
+
 void henka_test_gizmo(void)
 {
+    henka_gizmo_drag_state invalid_rotation = {0};
+    henka_transform unchanged = henka_transform_identity();
+    invalid_rotation.dragging = true;
+    invalid_rotation.active_mode = HENKA_GIZMO_MODE_ROTATE;
+    invalid_rotation.active_axis = HENKA_GIZMO_AXIS_Z;
+    invalid_rotation.drag_start_angle = NAN;
+    HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(
+        &invalid_rotation, (henka_vec2){1,1}, NULL, &unchanged) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(unchanged.scale.x == 1.0f);
+    henka_test_gizmo_ray_parameters();
     henka_test_gizmo_snap_range();
+    henka_test_gizmo_hit_geometry();
+    henka_test_gizmo_model_limits();
     henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_X);
     henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_Y);
     henka_test_gizmo_perpendicular_drag(HENKA_GIZMO_MODE_MOVE,HENKA_GIZMO_AXIS_Z);
