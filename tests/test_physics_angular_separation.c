@@ -128,7 +128,7 @@ static void henka_test_physics_angular_unproven_separation(void)
         HENKA_TEST_ASSERT(henka_physics_body_create(w,&r,&rod)==HENKA_SUCCESS);
         henka_physics_body_desc b=henka_test_physics_body(HENKA_PHYSICS_BODY_DYNAMIC,
             henka_physics_collider_sphere(.0175f),(henka_vec3){0,.098f,case_index==0?.04249f:case_index==1?.035f:.04249f});
-        b.linear_velocity.z=case_index==2?0:2;
+        b.linear_velocity.z=case_index==2?0.f:2.f;
         HENKA_TEST_ASSERT(henka_physics_body_create(w,&b,&ball)==HENKA_SUCCESS);
         henka_physics_body_state before,after;
         HENKA_TEST_ASSERT(henka_physics_body_get_state(w,ball,&before)==HENKA_SUCCESS);
@@ -232,7 +232,7 @@ static void henka_test_physics_kinematic_drive_batch(void)
         nodes[i]=henka_scene_create_entity_named(scene,"Rod figure");
         HENKA_TEST_ASSERT(nodes[i]!=HENKA_INVALID_ENTITY);
         henka_physics_body_desc d=henka_test_physics_body(HENKA_PHYSICS_BODY_KINEMATIC,
-            henka_physics_collider_oriented_box((henka_vec3){.024f,.086f,.025f}),(henka_vec3){i*.3f,.098f,0});
+            henka_physics_collider_oriented_box((henka_vec3){.024f,.086f,.025f}),(henka_vec3){(float)i*.3f,.098f,0});
         d.linked_scene=scene;d.linked_entity=nodes[i];d.collider.layer=2;d.collider.mask=1;
         HENKA_TEST_ASSERT(henka_physics_body_create(w,&d,&ids[i])==HENKA_SUCCESS);
     }
