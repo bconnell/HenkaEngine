@@ -195,6 +195,121 @@ static void air_hockey_manifest_test(const char* root)
     sandbox3d_project_routes_destroy(routes);henka_settings_destroy(m);assert(remove(path)==0);
 }
 
+static void screen_manifest_test(const char* root)
+{
+    char scene_path[160],media_path[160],key[120],audio_key[120],loop_key[120];
+    assert(snprintf(scene_path,sizeof scene_path,"%s/screen.hscene",root)>0);
+    assert(snprintf(media_path,sizeof media_path,"%s/local.avi",root)>0);
+    FILE* f=NULL;
+#ifdef _WIN32
+    assert(fopen_s(&f,media_path,"wbx")==0);
+#else
+    f=fopen(media_path,"wbx");assert(f);
+#endif
+    assert(fputc(0,f)==0&&fclose(f)==0);
+    henka_scene_document* d=NULL;assert(henka_scene_document_create(&d)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(d,root,"home.hscene")==HENKA_SUCCESS);
+    henka_scene_document_object o=henka_scene_document_object_default();
+    o.visible=true;o.renderer.enabled=true;
+    o.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
+    o.source.primitive=HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
+    o.interaction.enabled=true;o.interaction.max_distance=2;
+    memcpy(o.interaction.prompt,"Power screen",sizeof("Power screen"));
+    henka_scene_document_id id=0U;assert(henka_scene_document_add_object(d,&o,&id)==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(d,root,"screen.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(d);
+    assert(snprintf(key,sizeof key,"runtime_scene.home.screen.%llu.video",(unsigned long long)id)>0);
+    assert(snprintf(audio_key,sizeof audio_key,"runtime_scene.home.screen.%llu.audio",(unsigned long long)id)>0);
+    assert(snprintf(loop_key,sizeof loop_key,"runtime_scene.home.screen.%llu.loop",(unsigned long long)id)>0);
+    henka_settings* m=manifest();set(m,"runtime_scene.home.path","screen.hscene");
+    set(m,key,"local.avi");set(m,loop_key,"false");
+    sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    const sandbox3d_runtime_scene* scene=sandbox3d_project_routes_find_scene(routes,"screen.hscene");
+    assert(scene&&sandbox3d_project_scene_find_screen(scene,id)==&scene->screens[0]&&
+        !sandbox3d_project_scene_find_screen(scene,2U)&&scene->screen_count==1U&&scene->screens[0].screen==id&&
+        !scene->screens[0].looping&&!strcmp(scene->screens[0].video,"local.avi"));
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(m,key,"../local.avi");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,key,"missing.avi");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,key,"local.avi");set(m,audio_key,"local.avi");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    assert(henka_settings_remove(m,audio_key)==HENKA_SUCCESS);
+    set(m,loop_key,"yes");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,loop_key,"true");
+    set(m,"runtime_scene.home.screen.2.video","local.avi");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    henka_settings_destroy(m);assert(remove(media_path)==0&&remove(scene_path)==0);
+}
+
+/* Thirteen actual required flags are independent; two optional possessions
+ * make no difference. Exercise every omission and revocation, not just count. */
+static void required_route_state_test(const char* root)
+{
+    henka_settings* m=manifest();
+    set(m,"project_state_enabled","true");
+    set(m,"runtime_route.checkout.condition_object","1");
+    set(m,"runtime_route.checkout.condition_behavior","2");
+    set(m,"runtime_route.checkout.condition_key","5");
+    set(m,"runtime_route.checkout.condition_scope","project");
+    set(m,"runtime_scene.shop.project_state.1.2.5","900:901:17:i32:rw");
+    static const unsigned required[]={1,2,5,6,7,8,9,10,11,12,13,14,15};
+    for(size_t i=0;i<sizeof required/sizeof required[0];++i)
+    {
+        char key[128],value[80];
+        assert(snprintf(key,sizeof key,"runtime_scene.shop.project_state.1.2.%u",100U+required[i])>0);
+        assert(snprintf(value,sizeof value,"900:901:%u:bool:r",100U+required[i])>0);set(m,key,value);
+        assert(snprintf(key,sizeof key,"runtime_route.checkout.condition_all.%u",100U+required[i])>0);set(m,key,"true");
+    }
+    sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    const sandbox3d_runtime_route* route=&routes->routes[0];
+    const sandbox3d_runtime_scene* source=&routes->scenes[route->source];
+    assert(route->required_true_count==13U);
+    henka_script_state_store* store=NULL;assert(henka_script_state_store_create(&store)==HENKA_SUCCESS);
+    const henka_script_state_identity domain={900U,901U};
+    const henka_script_state_value paid={HENKA_SCRIPT_STATE_VALUE_I32,{.i32=-7}};
+    const henka_script_state_value yes={HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}};
+    const henka_script_state_value no={HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=false}};
+    bool allowed=true;
+    assert(henka_script_state_store_set(store,domain,17U,paid)==HENKA_SUCCESS);
+    for(size_t i=0;i<sizeof required/sizeof required[0];++i)
+    {
+        assert(sandbox3d_project_route_project_allowed(route,source,true,store,&allowed)==HENKA_SUCCESS&&!allowed);
+        assert(henka_script_state_store_set(store,domain,100U+required[i],yes)==HENKA_SUCCESS);
+    }
+    assert(sandbox3d_project_route_project_allowed(route,source,true,store,&allowed)==HENKA_SUCCESS&&allowed);
+    for(size_t i=0;i<sizeof required/sizeof required[0];++i)
+    {
+        assert(henka_script_state_store_set(store,domain,100U+required[i],no)==HENKA_SUCCESS);
+        assert(sandbox3d_project_route_project_allowed(route,source,true,store,&allowed)==HENKA_SUCCESS&&!allowed);
+        assert(henka_script_state_store_set(store,domain,100U+required[i],yes)==HENKA_SUCCESS);
+    }
+    assert(sandbox3d_project_route_project_allowed(route,source,true,store,&allowed)==HENKA_SUCCESS&&allowed);
+    assert(henka_script_state_store_set(store,domain,17U,(henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_I32,{.i32=0}})==HENKA_SUCCESS);
+    assert(sandbox3d_project_route_project_allowed(route,source,true,store,&allowed)==HENKA_SUCCESS&&!allowed);
+    henka_script_state_store_destroy(store);sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(m,"runtime_route.checkout.condition_all.101","false");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,"runtime_route.checkout.condition_all.101","true");
+    set(m,"runtime_route.checkout.condition_all.0101","true");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    assert(henka_settings_remove(m,"runtime_route.checkout.condition_all.0101")==HENKA_SUCCESS);
+    set(m,"runtime_route.checkout.condition_all.103","true"); /* optional but undeclared */
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    assert(henka_settings_remove(m,"runtime_route.checkout.condition_all.103")==HENKA_SUCCESS);
+    set(m,"runtime_scene.shop.project_state.1.2.101","900:901:102:bool:r"); /* alias */
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,"runtime_scene.shop.project_state.1.2.101","900:901:101:bool:r");
+    set(m,"runtime_route.checkout.condition_scope","scene");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    henka_settings_destroy(m);
+    puts("REQUIRED-ROUTE-STATE-PASS");
+}
+
 int main(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -242,6 +357,8 @@ int main(void)
     billiards_manifest_test(root);
     air_hockey_manifest_test(root);
     foosball_manifest_test(root);
+    screen_manifest_test(root);
+    required_route_state_test(root);
     sandbox3d_project_routes* routes=NULL;
     henka_settings* s=manifest();
     assert(sandbox3d_project_routes_load(root,s,"shop.hscene",&routes)==HENKA_SUCCESS && routes);

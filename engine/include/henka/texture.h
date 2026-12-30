@@ -196,6 +196,19 @@ henka_result henka_texture_create_from_rgba32f_with_descriptor(
     const henka_texture_descriptor* descriptor,
     henka_texture** out_texture);
 
+/* Stable caller-owned RGBA8 frame texture. Explicit single-level, no-flip
+ * descriptor; exact pixel byte length. Two bounded GPU allocations are
+ * retained so a failed upload cannot publish a partial frame. Call from
+ * the owning renderer thread; no decoder, timing or media I/O is implied. */
+henka_result henka_texture_create_stream_rgba8(
+    henka_engine* engine,int width,int height,const unsigned char* pixels,
+    size_t pixel_bytes,const henka_texture_descriptor* descriptor,
+    henka_texture** out_texture);
+/* Publish one complete frame on success. Invalid inputs or backend failure
+ * leave the current texture identity, content revision and frame unchanged. */
+henka_result henka_texture_stream_rgba8_update(
+    henka_texture* texture,const unsigned char* pixels,size_t pixel_bytes);
+
 henka_result henka_texture_get_info(
     const henka_texture* texture,
     henka_texture_info* out_info);

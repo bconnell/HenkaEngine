@@ -513,6 +513,7 @@ struct henka_texture
     bool asset_manager_owned;
     bool owns_backend;
     void* backend_data;
+    struct henka_texture* stream_spare; /* owned second allocation, never aliased */
     int width;
     int height;
     int original_channel_count;
@@ -763,6 +764,7 @@ henka_result henka_renderer_create_texture_from_ktx2_memory_with_mip_limit(
     const henka_texture_descriptor* descriptor,
     uint32_t max_resident_mips,
     struct henka_texture** out_texture);
+henka_result henka_renderer_update_rgba8_back_buffer(struct henka_texture* texture,const unsigned char* pixels);
 void henka_renderer_destroy_texture(struct henka_texture* texture);
 
 henka_result henka_opengl_renderer_create(struct henka_renderer* renderer, struct henka_platform* platform, bool enable_vsync);
@@ -971,6 +973,7 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
     const henka_texture_descriptor* descriptor,
     uint32_t max_resident_mips,
     struct henka_texture** out_texture);
+henka_result henka_opengl_renderer_update_rgba8_back_buffer(struct henka_texture* texture,const unsigned char* pixels);
 void henka_opengl_renderer_destroy_texture(struct henka_texture* texture);
 
 char* henka_asset_copy_display_name(const char* path);

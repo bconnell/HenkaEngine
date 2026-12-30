@@ -611,6 +611,35 @@ static henka_result scene_foosball_field(sandbox3d_runtime_scene* scene,const ch
     *slot=id;scene->foosball_declared=true;return HENKA_SUCCESS;
 }
 
+const sandbox3d_screen_binding* sandbox3d_project_scene_find_screen(const sandbox3d_runtime_scene* scene,henka_scene_document_id id)
+{
+    if(scene)for(size_t i=0;i<scene->screen_count;++i)
+        if(scene->screens[i].screen==id)return &scene->screens[i];
+    return NULL;
+}
+
+static henka_result scene_screen_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
+{
+    const char* key=field;
+    uint64_t id=0U;
+    if(parse_grant_id(&key,'.',UINT64_MAX,&id)!=HENKA_SUCCESS)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(strcmp(key,"video")&&strcmp(key,"audio")&&strcmp(key,"loop"))return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t i=0U;while(i<scene->screen_count&&scene->screens[i].screen!=id)++i;
+    if(i==scene->screen_count)
+    {
+        if(i>=SIZE_MAX/sizeof(*scene->screens))return HENKA_ERROR_LIMIT;
+        sandbox3d_screen_binding* next=henka_realloc(scene->screens,(i+1U)*sizeof(*next));
+        if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+        scene->screens=next;next[i]=(sandbox3d_screen_binding){0};next[i].screen=id;next[i].looping=true;
+        ++scene->screen_count;
+    }
+    sandbox3d_screen_binding* screen=&scene->screens[i];
+    if(!strcmp(key,"video"))return screen->video[0]?HENKA_ERROR_INVALID_ARGUMENT:copy_path(screen->video,value);
+    if(!strcmp(key,"audio"))return screen->audio[0]?HENKA_ERROR_INVALID_ARGUMENT:copy_path(screen->audio,value);
+    if(screen->loop_declared||(strcmp(value,"true")&&strcmp(value,"false")))return HENKA_ERROR_INVALID_ARGUMENT;
+    screen->looping=!strcmp(value,"true");screen->loop_declared=true;return HENKA_SUCCESS;
+}
+
 static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
 {
     if (!strcmp(field,"path")) return copy_path(scene->path,value);
@@ -626,6 +655,10 @@ static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field
     const henka_result foos_result=namespace_key(field,"foosball",&foos_key);
     if(foos_result!=HENKA_SUCCESS)return foos_result;
     if(foos_key)return scene_foosball_field(scene,foos_key,value);
+    const char* screen_key=NULL;
+    const henka_result screen_result=namespace_key(field,"screen",&screen_key);
+    if(screen_result!=HENKA_SUCCESS)return screen_result;
+    if(screen_key)return scene_screen_field(scene,screen_key,value);
     const char* grant_key=NULL;
     const henka_result result=namespace_key(field,"project_state",&grant_key);
     if (result!=HENKA_SUCCESS) return result;
@@ -682,6 +715,23 @@ static henka_result route_field(sandbox3d_runtime_route* route,const char* field
         const henka_result result=numeric_id(value,UINT32_MAX,&key);
         if (result==HENKA_SUCCESS) route->condition_key=(uint32_t)key;
         return result;
+    }
+    const char* required_key=NULL;
+    const henka_result required_result=namespace_key(field,"condition_all",&required_key);
+    if(required_result!=HENKA_SUCCESS)return required_result;
+    if(required_key)
+    {
+        uint64_t number=0U;
+        if(strcmp(value,"true")||numeric_id(required_key,UINT32_MAX,&number)!=HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t i=0;i<route->required_true_count;++i)
+            if(route->required_true_keys[i]==(uint32_t)number)return HENKA_ERROR_INVALID_ARGUMENT;
+        if(route->required_true_count>=SIZE_MAX/sizeof(*route->required_true_keys))return HENKA_ERROR_LIMIT;
+        uint32_t* next=henka_realloc(route->required_true_keys,
+            (route->required_true_count+1U)*sizeof(*next));
+        if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+        route->required_true_keys=next;
+        next[route->required_true_count++]=(uint32_t)number;return HENKA_SUCCESS;
     }
     if (!strcmp(field,"condition_bool"))
     {
@@ -746,7 +796,7 @@ static bool foosball_owns_object(const sandbox3d_runtime_scene* scene,henka_scen
 
 static henka_result validate_project_grant_document(const sandbox3d_runtime_scene* scene,const char* root)
 {
-    if (!scene->project_grant_count&&!scene->door_state_count&&!scene->billiards_declared&&!scene->air_hockey_declared&&!scene->foosball_declared) return HENKA_SUCCESS;
+    if (!scene->project_grant_count&&!scene->door_state_count&&!scene->billiards_declared&&!scene->air_hockey_declared&&!scene->foosball_declared&&!scene->screen_count) return HENKA_SUCCESS;
     henka_scene_document* document=NULL;
     henka_result result=henka_scene_document_create(&document);
     if (result==HENKA_SUCCESS) result=henka_scene_document_load_file(document,root,scene->path);
@@ -808,6 +858,43 @@ static henka_result validate_project_grant_document(const sandbox3d_runtime_scen
                     if(scene->billiards.pockets[j]==id)result=HENKA_ERROR_INVALID_ARGUMENT;
             }
         }
+    }
+    for(size_t i=0;result==HENKA_SUCCESS&&i<scene->screen_count;++i)
+    {
+        const sandbox3d_screen_binding* screen=&scene->screens[i];
+        const henka_scene_document_id id=screen->screen;
+        henka_scene_document_object object={0};
+        result=henka_scene_document_get_object(document,id,&object);
+        char key[32];(void)snprintf(key,sizeof key,"dialogue.%llu",(unsigned long long)id);
+        /* A screen owns an inline render-only panel and its own F action.
+         * Never hijack behavior, physics, door, proxy, dialogue or recreation authority. */
+        if(result==HENKA_SUCCESS&&(!object.visible||!object.renderer.enabled||
+            object.renderer.material_path[0]||object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_NONE||
+            object.renderer.base_color_uv_set!=0||!object.interaction.enabled||
+            object.interaction.proxy_parent_id||object.behavior_count||object.physics.enabled||
+            object.hinged_door.enabled||object.audio.enabled||id==scene->player_id||
+            henka_settings_has_key(scene->scope,key)||air_hockey_owns_object(scene,id)||
+            foosball_owns_object(scene,id)||!screen->video[0]||
+            (screen->audio[0]&&!strcmp(screen->audio,screen->video))))
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+        if(result==HENKA_SUCCESS&&scene->billiards_declared)
+        {
+            if(scene->billiards.table==id||scene->billiards.surface==id)result=HENKA_ERROR_INVALID_ARGUMENT;
+            for(size_t j=0;j<SANDBOX3D_BILLIARDS_BALLS;++j)
+                if(scene->billiards.balls[j]==id)result=HENKA_ERROR_INVALID_ARGUMENT;
+            for(size_t j=0;j<SANDBOX3D_BILLIARDS_POCKETS;++j)
+                if(scene->billiards.pockets[j]==id)result=HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        char* resolved=NULL;
+        if(result==HENKA_SUCCESS)result=henka_path_resolve_confined_file(root,screen->video,false,&resolved);
+        henka_free(resolved);resolved=NULL;
+        if(result==HENKA_SUCCESS&&screen->audio[0])
+            result=henka_path_resolve_confined_file(root,screen->audio,false,&resolved);
+        henka_free(resolved);
+        /* A malformed/missing path rejects the declaration before Play.
+         * Decoder admission remains lazy and bounded on the F edge. */
+        if(result!=HENKA_SUCCESS&&result!=HENKA_ERROR_OUT_OF_MEMORY&&result!=HENKA_ERROR_LIMIT)
+            result=HENKA_ERROR_INVALID_ARGUMENT;
     }
     henka_scene_document_destroy(document);
     return result;
@@ -1362,6 +1449,59 @@ henka_result sandbox3d_project_scene_choice_available(const sandbox3d_runtime_sc
     return result;
 }
 
+static henka_result validate_required_route_state(const sandbox3d_runtime_route* route,
+    const sandbox3d_runtime_scene* source,bool project_enabled)
+{
+    if(!route||!source)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=sandbox3d_route_travel_validate_condition(&route->travel,project_enabled,
+        source->project_grants,source->project_grant_count,route->condition_identity,route->condition_key,
+        route->condition_value.type);
+    if(result!=HENKA_SUCCESS||!route->required_true_count)return result;
+    if(!route->travel.project_condition||!route->required_true_keys)return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_script_project_state_grant* primary=henka_script_project_state_find_grant(
+        source->project_grants,source->project_grant_count,route->condition_identity,route->condition_key);
+    if(!primary)return HENKA_ERROR_INVALID_ARGUMENT;
+    for(size_t i=0;i<route->required_true_count;++i)
+    {
+        const henka_script_project_state_grant* grant=henka_script_project_state_find_grant(
+            source->project_grants,source->project_grant_count,route->condition_identity,route->required_true_keys[i]);
+        if(!grant||grant->type!=HENKA_SCRIPT_STATE_VALUE_BOOL||
+            same_project_key(primary,grant->project,grant->project_key))return HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t j=0;j<i;++j)
+        {
+            const henka_script_project_state_grant* earlier=henka_script_project_state_find_grant(
+                source->project_grants,source->project_grant_count,route->condition_identity,route->required_true_keys[j]);
+            if(!earlier||same_project_key(earlier,grant->project,grant->project_key))return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_route_project_allowed(const sandbox3d_runtime_route* route,
+    const sandbox3d_runtime_scene* source,bool project_enabled,
+    const henka_script_state_store* state,bool* allowed)
+{
+    if(!allowed)return HENKA_ERROR_INVALID_ARGUMENT;
+    *allowed=false;
+    if(!route||!source||!state||!route->travel.project_condition)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=validate_required_route_state(route,source,project_enabled);
+    if(result!=HENKA_SUCCESS)return result;
+    bool primary=false;
+    result=sandbox3d_route_travel_project_condition(&route->travel,project_enabled,
+        source->project_grants,source->project_grant_count,state,route->condition_identity,
+        route->condition_key,route->condition_value,&primary);
+    if(result!=HENKA_SUCCESS||!primary)return result;
+    for(size_t i=0;i<route->required_true_count;++i)
+    {
+        const henka_script_project_state_grant* grant=henka_script_project_state_find_grant(
+            source->project_grants,source->project_grant_count,route->condition_identity,route->required_true_keys[i]);
+        henka_script_state_value actual={0};bool present=false;
+        result=henka_script_project_state_read_grant(state,grant,HENKA_SCRIPT_STATE_VALUE_BOOL,&actual,&present);
+        if(result!=HENKA_SUCCESS||!present||!actual.as.boolean)return result;
+    }
+    *allowed=true;return HENKA_SUCCESS;
+}
+
 static henka_result validate_routes(sandbox3d_project_routes* routes)
 {
     for (size_t i=0U;i<routes->route_count;++i)
@@ -1377,10 +1517,8 @@ static henka_result validate_routes(sandbox3d_project_routes* routes)
             return HENKA_ERROR_INVALID_ARGUMENT;
         const sandbox3d_runtime_scene* source=&routes->scenes[route->source];
         if((source->billiards_declared&&source->billiards.table==route->exit_id)||
-            (air_hockey_owns_object(source,route->exit_id)||foosball_owns_object(source,route->exit_id)))return HENKA_ERROR_INVALID_ARGUMENT;
-        henka_result result=sandbox3d_route_travel_validate_condition(&route->travel,routes->project_state_enabled,
-            source->project_grants,source->project_grant_count,route->condition_identity,route->condition_key,
-            route->condition_value.type);
+            (air_hockey_owns_object(source,route->exit_id)||foosball_owns_object(source,route->exit_id)||sandbox3d_project_scene_find_screen(source,route->exit_id)))return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_result result=validate_required_route_state(route,source,routes->project_state_enabled);
         if(result!=HENKA_SUCCESS)return result;
         henka_camera_path* path=NULL;
         result=sandbox3d_route_travel_compile(&route->travel,&path);
@@ -1478,6 +1616,15 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
                 if(route->condition_identity.entity_id==trigger->requester.entity_id &&
                     route->condition_identity.behavior_id==trigger->requester.behavior_id &&
                     route->condition_key==trigger->once_key)result=HENKA_ERROR_INVALID_ARGUMENT;
+                /* An automatic once record is host-owned and must never be
+                 * substituted for a required state, even via a grant alias. */
+                const henka_script_project_state_grant* once=automatic_scene_grant(source,trigger,trigger->once_key);
+                for(size_t k=0;k<route->required_true_count&&result==HENKA_SUCCESS;++k)
+                {
+                    const henka_script_project_state_grant* grant=henka_script_project_state_find_grant(
+                        source->project_grants,source->project_grant_count,route->condition_identity,route->required_true_keys[k]);
+                    if(once&&grant&&same_project_key(grant,once->project,once->project_key))result=HENKA_ERROR_INVALID_ARGUMENT;
+                }
             }
         }
         if (result==HENKA_SUCCESS) result=validate_choice_rules(routes,root);
@@ -1497,6 +1644,7 @@ void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes)
         henka_settings_destroy(routes->scenes[i].scope);
         henka_free(routes->scenes[i].project_grants);
         henka_free(routes->scenes[i].door_states);
+        henka_free(routes->scenes[i].screens);
         for (size_t j=0U;j<routes->scenes[i].hud_count;++j)
         {
             sandbox3d_project_hud_field* field=&routes->scenes[i].hud[j];
@@ -1524,7 +1672,11 @@ void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes)
         }
         henka_free(routes->scenes[i].summaries);
     }
-    for(size_t i=0U;i<routes->route_count;++i) sandbox3d_route_travel_dispose(&routes->routes[i].travel);
+    for(size_t i=0U;i<routes->route_count;++i)
+    {
+        henka_free(routes->routes[i].required_true_keys);
+        sandbox3d_route_travel_dispose(&routes->routes[i].travel);
+    }
     henka_free(routes->scenes);henka_free(routes->routes);henka_free(routes);
 }
 

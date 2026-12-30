@@ -10,6 +10,7 @@
 #include "billiards_binding.h"
 #include "air_hockey_binding.h"
 #include "foosball_binding.h"
+#include "screen_binding.h"
 
 #define SANDBOX3D_ROUTE_TOKEN_BYTES 65U
 
@@ -91,6 +92,8 @@ typedef struct sandbox3d_runtime_scene
     sandbox3d_air_hockey_binding air_hockey;
     bool foosball_declared;
     sandbox3d_foosball_binding foosball;
+    sandbox3d_screen_binding* screens;
+    size_t screen_count;
     henka_script_project_state_grant* project_grants;
     size_t project_grant_count;
     sandbox3d_door_state_binding* door_states;
@@ -120,6 +123,8 @@ typedef struct sandbox3d_runtime_route
     henka_script_state_identity condition_identity;
     uint32_t condition_key;
     henka_script_state_value condition_value;
+    uint32_t* required_true_keys; /* additional same-requester project grants */
+    size_t required_true_count;
     sandbox3d_route_travel travel;
 } sandbox3d_runtime_route;
 
@@ -137,6 +142,13 @@ typedef struct sandbox3d_project_routes
 henka_result sandbox3d_project_routes_load(const char* project_root,const henka_settings* manifest,
     const char* canonical_startup,sandbox3d_project_routes** out_routes);
 void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes);
+/* Read-only project route admission, including every required Boolean.
+ * Missing, false or mismatched state never permits transition. */
+henka_result sandbox3d_project_route_project_allowed(const sandbox3d_runtime_route* route,
+    const sandbox3d_runtime_scene* source,bool project_enabled,
+    const henka_script_state_store* state,bool* allowed);
+const sandbox3d_screen_binding* sandbox3d_project_scene_find_screen(
+    const sandbox3d_runtime_scene* scene,henka_scene_document_id id);
 const sandbox3d_runtime_scene* sandbox3d_project_routes_find_scene(const sandbox3d_project_routes* routes,
     const char* canonical_path);
 const sandbox3d_runtime_route* sandbox3d_project_routes_find_exit(const sandbox3d_project_routes* routes,

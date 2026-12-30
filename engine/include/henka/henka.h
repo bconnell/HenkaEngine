@@ -36,6 +36,7 @@
 #include <henka/shader.h>
 #include <henka/time.h>
 #include <henka/texture.h>
+#include <henka/video.h>
 #include <henka/terrain_mesh.h>
 #include <henka/terrain_edit_history.h>
 #include <henka/terrain_render.h>

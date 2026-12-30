@@ -5424,6 +5424,19 @@ henka_result sandbox3d_game_authoring_get_entity_for_document_id(
 }
 
 
+henka_result sandbox3d_game_authoring_get_play_entity_for_document_id(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id id,henka_entity* out)
+{
+    if(out)*out=HENKA_INVALID_ENTITY;
+    if(!authoring||!authoring->play_bridge||!authoring->play_scene||!id||!out||
+        sandbox3d_game_authoring_get_play_state(authoring)!=SANDBOX3D_PLAY_SESSION_RUNNING)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=sandbox3d_scene_document_bridge_get_entity(authoring->play_bridge,id,out);
+    if(result==HENKA_SUCCESS&&!henka_scene_is_entity_valid(authoring->play_scene,*out))
+    {*out=HENKA_INVALID_ENTITY;result=HENKA_ERROR_INVALID_STATE;}
+    return result;
+}
+
 henka_result sandbox3d_game_authoring_resolve_visual_rig(
     const sandbox3d_game_authoring* authoring,henka_scene_document_id root,bool require_play,henka_entity* out)
 {

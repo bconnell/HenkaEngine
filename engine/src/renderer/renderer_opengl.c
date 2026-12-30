@@ -12067,12 +12067,30 @@ static henka_result henka_opengl_collect_texture_errors(
     return result;
 }
 
+/* Client pointers are tightly packed. The previous GL client may have
+ * left row/skip/swap state nonzero; treating that state as part of the
+ * source layout silently reads unrelated bytes. Capture and restore it
+ * for all raw/KTX uploads, including frame updates. */
+static const GLenum henka_texture_unpack_fields[]={
+    GL_UNPACK_ROW_LENGTH,GL_UNPACK_SKIP_ROWS,GL_UNPACK_SKIP_PIXELS,
+    GL_UNPACK_SWAP_BYTES,GL_UNPACK_LSB_FIRST};
+enum { HENKA_TEXTURE_UNPACK_FIELD_COUNT=sizeof(henka_texture_unpack_fields)/sizeof(henka_texture_unpack_fields[0]) };
+static void henka_opengl_capture_tight_unpack(GLint* previous)
+{
+    for(size_t i=0;i<HENKA_TEXTURE_UNPACK_FIELD_COUNT;++i)
+    {
+        glGetIntegerv(henka_texture_unpack_fields[i],&previous[i]);
+        glPixelStorei(henka_texture_unpack_fields[i],0);
+    }
+}
 static henka_result henka_opengl_restore_texture_binding(
     GLint previous_active_texture,
     GLint previous_texture_binding,
     GLint previous_unpack_alignment,
-    GLint previous_unpack_buffer)
+    GLint previous_unpack_buffer,const GLint* previous_unpack_fields)
 {
+    for(size_t i=0;i<HENKA_TEXTURE_UNPACK_FIELD_COUNT;++i)
+        glPixelStorei(henka_texture_unpack_fields[i],previous_unpack_fields[i]);
     g_gl.ActiveTexture(GL_TEXTURE0);
     glBindTexture(
         GL_TEXTURE_2D,
@@ -12221,6 +12239,7 @@ static henka_result henka_opengl_create_texture_from_pixels(
     GLint previous_texture_binding;
     GLint previous_unpack_alignment;
     GLint previous_unpack_buffer;
+    GLint previous_unpack_fields[HENKA_TEXTURE_UNPACK_FIELD_COUNT]={0};
     henka_result restore_result;
     henka_texture* texture;
     henka_opengl_texture_data* texture_data;
@@ -12282,6 +12301,7 @@ static henka_result henka_opengl_create_texture_from_pixels(
         GL_PIXEL_UNPACK_BUFFER_BINDING,
         &previous_unpack_buffer);
     g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0U);
+    henka_opengl_capture_tight_unpack(previous_unpack_fields);
     operation_result = henka_opengl_collect_texture_errors(
         "texture state capture");
     if (operation_result != HENKA_SUCCESS)
@@ -12290,7 +12310,7 @@ static henka_result henka_opengl_create_texture_from_pixels(
             previous_active_texture,
             previous_texture_binding,
             previous_unpack_alignment,
-            previous_unpack_buffer);
+            previous_unpack_buffer,previous_unpack_fields);
         context_result = henka_opengl_end_texture_context(
             state,
             &context_guard,
@@ -12309,7 +12329,7 @@ static henka_result henka_opengl_create_texture_from_pixels(
             previous_active_texture,
             previous_texture_binding,
             previous_unpack_alignment,
-            previous_unpack_buffer);
+            previous_unpack_buffer,previous_unpack_fields);
         context_result = henka_opengl_end_texture_context(
             state,
             &context_guard,
@@ -12394,7 +12414,7 @@ static henka_result henka_opengl_create_texture_from_pixels(
         previous_active_texture,
         previous_texture_binding,
         previous_unpack_alignment,
-        previous_unpack_buffer);
+        previous_unpack_buffer,previous_unpack_fields);
     if (operation_result == HENKA_SUCCESS &&
         restore_result != HENKA_SUCCESS)
     {
@@ -12557,6 +12577,7 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
     GLint previous_texture_binding = 0;
     GLint previous_unpack_alignment = 4;
     GLint previous_unpack_buffer = 0;
+    GLint previous_unpack_fields[HENKA_TEXTURE_UNPACK_FIELD_COUNT]={0};
     uint32_t level;
     GLenum internal_format;
     uint64_t logical_texture_bytes;
@@ -12611,6 +12632,7 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &previous_unpack_alignment);
     glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack_buffer);
     g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0U);
+    henka_opengl_capture_tight_unpack(previous_unpack_fields);
     operation_result = henka_opengl_collect_texture_errors("KTX2 texture state capture");
     if (operation_result == HENKA_SUCCESS)
     {
@@ -12690,7 +12712,7 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory_with_mip_limi
         previous_active_texture,
         previous_texture_binding,
         previous_unpack_alignment,
-        previous_unpack_buffer);
+        previous_unpack_buffer,previous_unpack_fields);
     if (operation_result == HENKA_SUCCESS && restore_result != HENKA_SUCCESS)
         operation_result = restore_result;
     if (operation_result != HENKA_SUCCESS && texture_data != NULL && texture_data->texture_id != 0U)
@@ -12764,6 +12786,44 @@ henka_result henka_opengl_renderer_create_texture_from_ktx2_memory(
         descriptor,
         0U,
         out_texture);
+}
+
+henka_result henka_opengl_renderer_update_rgba8_back_buffer(
+    struct henka_texture* texture,const unsigned char* pixels)
+{
+    henka_opengl_renderer_state* state=texture->renderer->backend_state;
+    const henka_opengl_texture_data* data=texture->backend_data;
+    if(!data->texture_id)return HENKA_ERROR_INVALID_STATE;
+    henka_opengl_texture_context_guard guard;
+    henka_result result=henka_opengl_begin_texture_context(state,&guard,"RGBA8 frame upload");
+    if(result!=HENKA_SUCCESS)return result;
+    henka_opengl_discard_prior_texture_errors("RGBA8 frame upload");
+    GLint active=GL_TEXTURE0,binding=0,alignment=4,buffer=0;
+    GLint unpack[HENKA_TEXTURE_UNPACK_FIELD_COUNT]={0};
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    g_gl.ActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&buffer);
+    g_gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER,0U);
+    henka_opengl_capture_tight_unpack(unpack);
+    result=henka_opengl_collect_texture_errors("RGBA8 frame state capture");
+    if(result==HENKA_SUCCESS)
+    {
+        glBindTexture(GL_TEXTURE_2D,data->texture_id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+        result=henka_opengl_collect_texture_errors("RGBA8 frame back-buffer binding");
+        if(result==HENKA_SUCCESS)
+        {
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,texture->width,texture->height,
+                GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+            result=henka_opengl_collect_texture_errors("RGBA8 frame upload");
+        }
+    }
+    const henka_result restore=henka_opengl_restore_texture_binding(active,binding,alignment,buffer,unpack);
+    const henka_result context=henka_opengl_end_texture_context(state,&guard,"RGBA8 frame upload");
+    if(context!=HENKA_SUCCESS)return context;
+    return result==HENKA_SUCCESS?restore:result;
 }
 
 void henka_opengl_renderer_destroy_texture(
