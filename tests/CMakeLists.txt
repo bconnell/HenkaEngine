@@ -606,6 +606,7 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/project_scene_catalog.c
     ../examples/sandbox3d/project_progress.c
     ../examples/sandbox3d/project_routes.c
+    ../examples/sandbox3d/project_screen_runtime.c
     ../examples/sandbox3d/project_route_travel.c
     ../examples/sandbox3d/project_save_transaction.c
     ../examples/sandbox3d/audio_runtime.c
