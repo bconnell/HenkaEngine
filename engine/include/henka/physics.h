@@ -332,6 +332,16 @@ henka_result henka_physics_body_set_linear_velocity(henka_physics_world* world, 
 henka_result henka_physics_body_set_angular_velocity(henka_physics_world* world, henka_physics_body_id body, henka_vec3 velocity);
 henka_result henka_physics_body_apply_force(henka_physics_world* world, henka_physics_body_id body, henka_vec3 force);
 henka_result henka_physics_body_apply_impulse(henka_physics_world* world, henka_physics_body_id body, henka_vec3 impulse);
+/* Apply an instantaneous world-space impulse at an explicit world point.
+ * Full rotational inertia is supported for dynamic spheres, oriented boxes
+ * and compounds; legacy AABB/upright-capsule shapes reject this operation.
+ * The lever arm is relative to the existing world-space collider center.
+ * Both velocities publish atomically; poses, other bodies and accumulated
+ * force/torque remain unchanged. Invalid inputs or numeric range failure
+ * leave all body and world state unchanged. */
+henka_result henka_physics_body_apply_impulse_at_point(
+    henka_physics_world* world, henka_physics_body_id body,
+    henka_vec3 impulse, henka_vec3 world_point);
 henka_result henka_physics_body_apply_torque(henka_physics_world* world, henka_physics_body_id body, henka_vec3 torque);
 henka_result henka_physics_body_clear_velocity(henka_physics_world* world, henka_physics_body_id body);
 
@@ -351,7 +361,9 @@ henka_result henka_physics_world_step_fixed(henka_physics_world* world);
  * sphere, upright capsule, AABB, static plane, static triangle mesh
  * and sampled heightfield pairs. Default false;
  * rotating geometry is not swept. A bounded impact budget rejects an
- * unconverged fixed step without publishing any candidate state.
+ * unconverged fixed step without publishing any candidate state. The
+ * legacy base batch allowance scales linearly with live dynamic spheres;
+ * consecutive nonadvancing batches retain the base stagnation guard.
  * Swept contacts are observed by the existing event history; the contact
  * array describes the final pose, including touching primitive pairs. */
 /* Retained as a source-compatibility constant. CCD traversal storage grows
@@ -418,6 +430,12 @@ henka_result henka_physics_body_try_rotate_about_point(henka_physics_world* worl
     henka_physics_body_id body,henka_vec3 world_pivot,henka_vec3 angular_displacement,
     henka_physics_sweep_hit* out_blocker);
 henka_result henka_physics_world_reset(henka_physics_world* world);
+/* Transactionally reset an explicit subset of unjointed dynamic bodies
+ * to their original transforms and zero velocities/forces. Only their live
+ * scene links and warm caches change. Last completed-step contact/event
+ * observations remain until the next ordinary step. */
+henka_result henka_physics_world_reset_selected(henka_physics_world* world,
+    const henka_physics_body_id* bodies,size_t count);
 /* Diagnostics describe the last committed fixed tick, not a failed
  * candidate. The advanced final solver uses bounded local rows. */
 typedef struct henka_physics_contact_solver_stats

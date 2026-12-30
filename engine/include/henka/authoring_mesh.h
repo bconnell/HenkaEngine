@@ -286,6 +286,23 @@ static inline henka_authoring_triangle_corners henka_authoring_triangle_at(
  * Counts are cleared before validation and remain zero on failure. */
 henka_result henka_authoring_mesh_evaluate(const henka_authoring_mesh* mesh, henka_authoring_render_data* out_data);
 
+/* Owned triangle positions and indices preserve native source vertex
+ * identity and the same face-order tessellation as render evaluation.
+ * Loose vertices/edges do not enter the face geometry. Distinct source
+ * IDs are never merged merely because their positions coincide.
+ * The output must be zero initialized; only success publishes it. */
+typedef struct henka_authoring_triangle_geometry
+{
+    henka_vec3* positions;
+    uint32_t* indices;
+    uint32_t vertex_count;
+    uint32_t index_count;
+} henka_authoring_triangle_geometry;
+henka_result henka_authoring_mesh_export_triangle_geometry(
+    const henka_authoring_mesh* mesh,henka_authoring_triangle_geometry* out_geometry);
+void henka_authoring_triangle_geometry_destroy(henka_authoring_triangle_geometry* geometry);
+
+
 /* History grows with successful allocation. Zero max_steps retains every
  * checkpoint until explicitly destroyed; a positive max_steps is a caller
  * selected retention policy (including the initial checkpoint).

@@ -137,6 +137,15 @@ henka_result sandbox3d_scene_document_bridge_make_physics_body_desc(
     const sandbox3d_scene_document_bridge* bridge,
     henka_scene_document_id document_id,
     henka_physics_body_desc* out_desc);
+/* Builds a static collider from the same confined native source as the
+ * scene's unmodified geometry. Physics owns verified array copies after
+ * publication; no borrowed mesh data escapes. */
+henka_result sandbox3d_scene_document_bridge_create_native_mesh_body(
+    const sandbox3d_scene_document_bridge* bridge,
+    henka_scene_document_id document_id,
+    henka_physics_world* world,
+    henka_physics_body_id* out_body);
+
 
 /* Explicit runtime attachment using persistent document object IDs as
  * physics body IDs. No implicit creation or mutation of authored objects.

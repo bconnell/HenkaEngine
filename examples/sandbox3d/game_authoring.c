@@ -90,6 +90,7 @@ struct sandbox3d_game_authoring
     size_t project_grant_count;
     const sandbox3d_door_state_binding* door_states;
     size_t door_state_count;
+    sandbox3d_billiards_binding billiards_binding;
     /* Edit-owned state is never borrowed by a live Play host.  The last
      * stopped Play store is retained only for an explicit save operation. */
     henka_script_state_store* play_script_state_store;
@@ -8188,6 +8189,29 @@ static henka_result sandbox3d_game_authoring_prepare_startup_clips(sandbox3d_gam
     return r;
 }
 
+henka_result sandbox3d_game_authoring_configure_billiards(sandbox3d_game_authoring* a,
+    const sandbox3d_billiards_binding* binding)
+{
+    if(!a||!a->runtime_scope||a->billiards_binding.table||a->play_script_state_store||
+        sandbox3d_game_authoring_is_play_locked(a))return HENKA_ERROR_INVALID_STATE;
+    const henka_result r=sandbox3d_billiards_validate_binding(a->document,binding);
+    if(r==HENKA_SUCCESS)a->billiards_binding=*binding;
+    return r;
+}
+henka_result sandbox3d_game_authoring_billiards_open(sandbox3d_game_authoring* a,henka_ray ray,henka_scene_document_id actor)
+{return a?sandbox3d_play_session_billiards_open(a->play_session,ray,actor):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_billiards_close(sandbox3d_game_authoring* a)
+{return a?sandbox3d_play_session_billiards_close(a->play_session):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_billiards_get_view(const sandbox3d_game_authoring* a,sandbox3d_billiards_view* view)
+{return sandbox3d_play_session_billiards_get_view(a?a->play_session:NULL,view);}
+henka_result sandbox3d_game_authoring_billiards_shoot(sandbox3d_game_authoring* a,henka_vec3 d,float power)
+{return a?sandbox3d_play_session_billiards_shoot(a->play_session,d,power):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_billiards_respot(sandbox3d_game_authoring* a)
+{return a?sandbox3d_play_session_billiards_respot(a->play_session):HENKA_ERROR_INVALID_ARGUMENT;}
+henka_result sandbox3d_game_authoring_billiards_new_rack(sandbox3d_game_authoring* a)
+{return a?sandbox3d_play_session_billiards_new_rack(a->play_session):HENKA_ERROR_INVALID_ARGUMENT;}
+
+
 henka_result sandbox3d_game_authoring_start_play(
     sandbox3d_game_authoring* authoring)
 {
@@ -8251,6 +8275,8 @@ henka_result sandbox3d_game_authoring_start_play(
             authoring->project_grants,authoring->project_grant_count);
     if(result==HENKA_SUCCESS&&authoring->door_state_count)
         result=sandbox3d_play_session_set_door_states(play_session,authoring->door_states,authoring->door_state_count);
+    if(result==HENKA_SUCCESS&&authoring->billiards_binding.table)
+        result=sandbox3d_play_session_set_billiards(play_session,&authoring->billiards_binding);
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_play_session_set_audio_system(

@@ -445,6 +445,17 @@ static double physics_contact_dot(henka_vec3 a,henka_vec3 b)
     return (double)a.x*b.x+(double)a.y*b.y+(double)a.z*b.z;
 }
 
+/* Penetration witnesses can lie inside a sphere. The tangential velocity
+ * must be sampled on the physical spherical surface, not at a shortened
+ * (or extended) penetration arm. The normal is A-to-B. */
+static henka_vec3 physics_contact_arm(const henka_physics_body_state* body,
+    henka_vec3 point,henka_vec3 normal,bool first,bool spherical_pair)
+{
+    if (spherical_pair && body->collider.shape==HENKA_PHYSICS_SHAPE_SPHERE)
+        return henka_vec3_scale(normal,(first?1.0f:-1.0f)*henka_physics_sphere_radius(body));
+    return henka_vec3_subtract(point,henka_physics_collider_center(body));
+}
+
 static henka_vec3 physics_contact_velocity(const henka_physics_body_state* body,henka_vec3 arm)
 {
     if (body->type==HENKA_PHYSICS_BODY_STATIC) return (henka_vec3){0,0,0};
@@ -471,7 +482,7 @@ static bool physics_obb_impulse(henka_physics_body_state* a,henka_physics_body_s
 
 #include "physics_contact_patch.inc"
 
-static bool physics_obb_resolve(henka_physics_body_record* first,henka_physics_body_record* second,
+static bool physics_obb_resolve(const henka_physics_world* world,henka_physics_body_record* first,henka_physics_body_record* second,
     const henka_physics_contact* contact)
 {
     henka_physics_body_state* a=&first->state,*b=&second->state;
@@ -480,10 +491,11 @@ static bool physics_obb_resolve(henka_physics_body_record* first,henka_physics_b
     physics_contact_patch patch;
     if (!physics_patch_build(a,b,contact,&patch)) return false;
     if (patch.count>=2U) return physics_patch_solve(a,b,&patch,contact,
-        physics_contact_restitution(first,second,contact));
+        physics_contact_restitution(world,first,second,contact));
     const henka_vec3 n=contact->normal;
-    const henka_vec3 ra=henka_vec3_subtract(contact->point,henka_physics_collider_center(a));
-    const henka_vec3 rb=henka_vec3_subtract(contact->point,henka_physics_collider_center(b));
+    const bool spherical_pair=physics_sphere_contact_pair(a,b);
+    const henka_vec3 ra=physics_contact_arm(a,contact->point,n,true,spherical_pair);
+    const henka_vec3 rb=physics_contact_arm(b,contact->point,n,false,spherical_pair);
     henka_vec3 relative=henka_vec3_subtract(physics_contact_velocity(b,rb),physics_contact_velocity(a,ra));
     const double speed=physics_contact_dot(relative,n);
     if (!isfinite(speed)) return false;
@@ -493,7 +505,7 @@ static bool physics_obb_resolve(henka_physics_body_record* first,henka_physics_b
         !henka_physics_try_add_scaled_vec3(b->transform.position,n,correction*mb,&pb)) return false;
     a->transform.position=pa;b->transform.position=pb;
     if (speed>=0) return true;
-    const double restitution=physics_contact_restitution(first,second,contact);
+    const double restitution=physics_contact_restitution(world,first,second,contact);
     double impulse;
     if (!physics_obb_impulse(a,b,ra,rb,n,-(1+restitution)*speed,DBL_MAX,&impulse)) return false;
     relative=henka_vec3_subtract(physics_contact_velocity(b,rb),physics_contact_velocity(a,ra));

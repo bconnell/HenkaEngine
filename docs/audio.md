@@ -49,7 +49,7 @@ service in `engine/include/henka/audio.h`.
   borrowed objects.
 - Historically, HSCN v3 introduced per-object audio emitter settings and HSCN
   v4 introduced the document-level listener. The current writer emits HSCN
-  v34 with custom texture descriptors, otherwise v33 with authored hinged doors, otherwise v32 with authored oriented boxes, v31 with interaction proxy parent IDs, v30 with authored precipitation, v29 with extended local lights or v28. The reader accepts HSCN v1 through v34; older versions default fields
+  v35 with native-source triangle colliders, otherwise v34 with custom texture descriptors, otherwise v33 with authored hinged doors, otherwise v32 with authored oriented boxes, v31 with interaction proxy parent IDs, v30 with authored precipitation, v29 with extended local lights or v28. The reader accepts HSCN v1 through v35; older versions default fields
   that were not yet present, and loading a legacy document does not rewrite it.
 
 The headless-safe mixer is the deterministic production-output boundary for
@@ -115,3 +115,8 @@ long-form content coverage, and broader spatial/occlusion features remain
 future work. The supported decoder boundary is intentionally limited to
 mono/stereo PCM WAV, Ogg Vorbis, MP3, and FLAC; additional codecs and
 multichannel routing are outside the current Audio scope.
+
+When the player cannot open an audio playback device, its existing mixer still
+loads authored emitters and advances their playback state through bounded
+discarded PCM blocks. Output availability remains false and audible preview
+remains unavailable. No physical audio playback is implied by silent progress.

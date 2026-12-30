@@ -2890,10 +2890,57 @@ done:
 #undef DOOR_CHECK
 }
 
+static bool test_native_static_mesh_document(void)
+{
+    const char* path="test-native-static-mesh.hscene";
+    const char* round="test-native-static-mesh-round.hscene";
+    henka_scene_document *doc=NULL,*loaded=NULL;
+    henka_scene_document_object o=henka_scene_document_object_default(),candidate,seen;
+    henka_scene_document_id id=0;
+    bool pass=false,equal=false;
+    const size_t baseline=henka_memory_get_allocation_count();
+#define MESH_DOC_CHECK(c) do { if (!(c)) { fprintf(stderr,"native mesh document line %d: %s\n",__LINE__,#c); goto done_mesh; } } while(0)
+    MESH_DOC_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_create(&loaded)==HENKA_SUCCESS);
+    o.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+    memcpy(o.source.path,"test-surface.hams",sizeof("test-surface.hams"));
+    o.physics.enabled=true;
+    o.physics.shape=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
+    o.physics.layer=4U;o.physics.mask=8U;
+    o.transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},.5f);
+    MESH_DOC_CHECK(henka_scene_document_add_object(doc,&o,&id)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_get_object(doc,id,&o)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_save_file(doc,".",path)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    MESH_DOC_CHECK(henka_scene_document_save_file(loaded,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(path,round));
+    MESH_DOC_CHECK(test_scene_document_patch_u32(path,4L,34U));
+    MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_ERROR_INVALID_ARGUMENT);
+    MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    candidate=o;candidate.physics.body_type=HENKA_PHYSICS_BODY_DYNAMIC;candidate.physics.mass=1;
+    MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=o;candidate.physics.body_type=HENKA_PHYSICS_BODY_KINEMATIC;
+    MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=o;candidate.physics.is_trigger=true;
+    MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=o;memcpy(candidate.source.native_metadata_path,"mod.native-settings",sizeof("mod.native-settings"));
+    MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=o;candidate.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_ASSET;candidate.source.asset_kind=HENKA_SCENE_DOCUMENT_ASSET_MESH;
+    MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    MESH_DOC_CHECK(henka_scene_document_get_object(doc,id,&seen)==HENKA_SUCCESS&&seen.physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH);
+    MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    pass=true;
+done_mesh:
+    henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
+    (void)remove(path);(void)remove(round);
+    return pass&&henka_memory_get_allocation_count()==baseline;
+#undef MESH_DOC_CHECK
+}
 int main(void)
 {
     if(!test_scene_document_oriented_box())return 1;
     if(!test_scene_document_hinged_door())return 1;
+    if(!test_native_static_mesh_document())return 1;
     if(!test_scene_document_extended_lights())return 1;
     if(!test_scene_document_precipitation())return 1;
     if(!test_scene_document_interaction_proxy())return 1;

@@ -279,6 +279,41 @@ Runtime transforms, velocities, contacts, body IDs, and other simulation state a
 
 Materialization and fixed-step failures move the Play session into a failed state. Cleanup retains authored state.
 
+### Scene-local billiards binding and checkpoint
+
+A scene that already owns a native physics table can add the following optional
+settings to its existing routed manifest:
+
+```text
+runtime_scene.<token>.billiards.table=<interactive object ID>
+runtime_scene.<token>.billiards.surface=<static triangle cloth ID>
+runtime_scene.<token>.billiards.cue=<dynamic sphere ID>
+runtime_scene.<token>.billiards.ball.1=<dynamic sphere ID>
+# Continue every numbered ball through ball.15.
+runtime_scene.<token>.billiards.pocket.1=<static triangle liner ID>
+# Continue every numbered pocket through pocket.6.
+```
+
+All 24 distinct IDs are required. Partial bindings, duplicate fields, invalid
+numeric suffixes, incompatible objects and conflicting interaction ownership
+are rejected. The 16 spheres must have matching positive radius, mass and
+collision filters; the static cloth and liners must use the verified native
+triangle-collider path. The table interaction cannot have its own behavior.
+The existing Play world and query authority validate reach and score an object
+ball only once when a real liner contact occurs wholly below the cloth.
+A blocked cue spot is not overwritten. Explicit restart atomically resets
+all selected balls and preserves unrelated bodies.
+
+While practice is open the player owns a modal input context, retains the
+physical actor location and audio listener, and renders the real table from
+a temporary overhead camera. Leaving restores the actor camera without
+triggering a second global Escape action. The current round is committed
+to the existing scene-local State store under the un-scripted table ID and
+a reserved native identity. Versioned records bind all 24 IDs and preserve
+the score, scratch status and actual body poses and velocities. A partial
+or mismatched record fails closed during unpublished Play startup. Native
+practice does not implement opponents, competitive foul rules or multiplayer.
+
 ## Runtime hierarchy foundation
 
 The public runtime scene supports a bounded parent/child relationship using the
@@ -340,7 +375,7 @@ New/remapped owners, active edit gestures, unsupported bodies, contacts,
 joints or transforms/bounds changed on an unlisted linked body are rejected
 before publication. Broader structural and contact reconciliation remain open.
 
-HSCN v34 persists custom texture descriptors on material instance overrides. HSCN v33 persists opt-in hinged-door motion configuration and explicit oriented-box collider configuration, including a disabled authored oriented-box shape, as well as v31 decorative interaction proxy parent identities and v30 authored initial precipitation and the v29 extended local lights, lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
+HSCN v35 persists static native-source triangle colliders using the existing physics record. HSCN v34 persists custom texture descriptors on material instance overrides. HSCN v33 persists opt-in hinged-door motion configuration and explicit oriented-box collider configuration, including a disabled authored oriented-box shape, as well as v31 decorative interaction proxy parent identities and v30 authored initial precipitation and the v29 extended local lights, lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -349,7 +384,7 @@ descriptors, reflection-probe volume descriptors, prefab-instance provenance,
 and explicit non-root prefab local-transform override metadata. It validates
 references, cycles, camera values, controller values, renderer values,
 environment values, scene render settings, and render-resource values during
-load. The reader explicitly accepts HSCN v1 through v34 and applies defaults
+load. The reader explicitly accepts HSCN v1 through v35 and applies defaults
 for fields absent from older versions without rewriting the source file.
 The writer emits v34 for nondefault texture descriptors, otherwise v33 only when an authored hinged door is enabled, otherwise v32 when an object has the explicit oriented-box shape, otherwise v31 for an interaction proxy parent ID, v30 for nonzero authored precipitation, v29 for a nonempty sparse local-light extension, and v28 without these extensions. v33 adds a flagged object-local record of seven 32-bit fields (six finite floats and a positive duration in fixed ticks), preserving exact earlier conditional forms. v32 retains the v31 wire layout and admits the explicit oriented-box shape value in the existing physics record; half extents and world-space collider offset retain their existing semantics. Earlier readers reject v32; the current reader rejects an oriented-box shape under v1-v31 and rejects unrecognized shape values without replacing the active document. v29 appends a nonzero count and ascending distinct slot IDs beyond the four legacy slots after the scene-name field; each record includes its full active light descriptor, including the independently enabled flag. v30 permits a zero light count and appends twelve little-endian floats (rain, snow, wind x/y, rain offset x/y/z, snow offset x/y/z, storm strength, storm phase). Unknown, duplicate or malformed slots, nonfinite/out-of-range weather values and invalid/truncated lengths fail closed before replacing the document. Pre-v30 scenes default to zero precipitation. Utility Settings provides authored rain, snow, storm and horizontal wind adjustments, phase reset and clear; these edit the active scene only when Play is stopped. Save persists the descriptor; the isolated Play clock advances the clone, leaving authored data unchanged.
 V31 retains the v30 weather block (zero weather is valid) and stores an unsigned 64-bit stable direct parent ID immediately after the existing interaction prompt for each explicitly flagged proxy object. Unflagged objects retain their prior layout. The Interaction inspector stages Bind Parent Use / Clear Parent Use through ordinary Game Authoring history. A proxy is a noninteractive decorative child expressly pinned to its actual direct parent; graphical activation requires actual rendered child mesh geometry, and a visible explicitly interactive parent assembly may intentionally omit its own renderer; disabled, hidden, helper, stale or excluded parent fails closed, with no recursive ancestor delegation. The exact nearest geometry remains authoritative, unrelated nearer geometry blocks, and the HUD availability preflight tests the child's bounds but evaluates its pinned parent's range. Clear before reparenting or deleting an owner while the proxy would survive; deleting an entire validated subtree leaves no dangling proxy. Older documents default to no proxy; no legacy click-through.

@@ -183,12 +183,10 @@ bool sandbox3d_audio_runtime_is_output_available(
     return runtime != NULL && runtime->output != NULL;
 }
 
-henka_audio_system* sandbox3d_audio_runtime_get_system_if_available(
+henka_audio_system* sandbox3d_audio_runtime_get_system(
     const sandbox3d_audio_runtime* runtime)
 {
-    return sandbox3d_audio_runtime_is_output_available(runtime)
-        ? runtime->system
-        : NULL;
+    return runtime != NULL ? runtime->system : NULL;
 }
 
 henka_result sandbox3d_audio_runtime_update_listener(
@@ -197,7 +195,6 @@ henka_result sandbox3d_audio_runtime_update_listener(
 {
     henka_audio_listener listener;
     if (runtime == NULL || camera == NULL ||
-        !sandbox3d_audio_runtime_is_output_available(runtime) ||
         !henka_camera_is_valid(camera))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -216,7 +213,7 @@ henka_result sandbox3d_audio_runtime_pump(
     double available_frames;
     uint32_t frame_count;
 
-    if (runtime == NULL || !sandbox3d_audio_runtime_is_output_available(runtime) ||
+    if (runtime == NULL ||
         !isfinite(delta_seconds) || delta_seconds < 0.0)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -241,9 +238,28 @@ henka_result sandbox3d_audio_runtime_pump(
         frame_count = (uint32_t)floor(available_frames);
         runtime->frame_accumulator = available_frames - (double)frame_count;
     }
-    return frame_count == 0U
-        ? HENKA_SUCCESS
-        : henka_audio_output_pump(runtime->output, frame_count);
+    if (frame_count == 0U)
+    {
+        return HENKA_SUCCESS;
+    }
+    if (sandbox3d_audio_runtime_is_output_available(runtime))
+    {
+        return henka_audio_output_pump(runtime->output, frame_count);
+    }
+    /* The mixer remains authoritative when no playback device opened.
+     * Discard bounded blocks without allocating a second output queue. */
+    while (frame_count != 0U)
+    {
+        float discarded[256U * HENKA_AUDIO_OUTPUT_CHANNELS];
+        const uint32_t block = frame_count < 256U ? frame_count : 256U;
+        henka_result result = henka_audio_system_mix(runtime->system, discarded, block);
+        if (result != HENKA_SUCCESS)
+        {
+            return result;
+        }
+        frame_count -= block;
+    }
+    return HENKA_SUCCESS;
 }
 
 henka_result sandbox3d_audio_runtime_get_output_info(
@@ -288,7 +304,7 @@ static henka_result sandbox3d_audio_runtime_validate_fixture_mode(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    system = sandbox3d_audio_runtime_get_system_if_available(runtime);
+    system = sandbox3d_audio_runtime_get_system(runtime);
     if (system == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;

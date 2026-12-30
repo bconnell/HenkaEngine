@@ -28,7 +28,8 @@ static henka_result numeric_id(const char* text,uint64_t max,uint64_t* out)
     uint64_t value=0U;
     for (const char* at=text;*at;++at)
     {
-        if (*at<'0' || *at>'9' || value>(max-(uint64_t)(*at-'0'))/10U)
+        if (*at<'0' || *at>'9' || (uint64_t)(*at-'0')>max ||
+            value>(max-(uint64_t)(*at-'0'))/10U)
             return HENKA_ERROR_INVALID_ARGUMENT;
         value=value*10U+(uint64_t)(*at-'0');
     }
@@ -508,9 +509,45 @@ static henka_result scene_summary_field(sandbox3d_runtime_scene* scene,const cha
     return hud_text(&next[summary->label_count-1U].label,value);
 }
 
+static henka_result scene_billiards_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
+{
+    henka_scene_document_id* slot=NULL;
+    uint64_t id=0,index=0;const char* suffix=NULL;
+    henka_result r=numeric_id(value,UINT64_MAX,&id);
+    if(r!=HENKA_SUCCESS)return r;
+    if(!strcmp(field,"table"))slot=&scene->billiards.table;
+    else if(!strcmp(field,"surface"))slot=&scene->billiards.surface;
+    else if(!strcmp(field,"cue"))slot=&scene->billiards.balls[0];
+    else
+    {
+        r=namespace_key(field,"ball",&suffix);
+        if(r!=HENKA_SUCCESS)return r;
+        if(suffix)
+        {
+            r=numeric_id(suffix,SANDBOX3D_BILLIARDS_BALLS-1U,&index);
+            if(r!=HENKA_SUCCESS)return r;
+            slot=&scene->billiards.balls[index];
+        }
+        else
+        {
+            r=namespace_key(field,"pocket",&suffix);
+            if(r!=HENKA_SUCCESS||!suffix)return HENKA_ERROR_INVALID_ARGUMENT;
+            r=numeric_id(suffix,SANDBOX3D_BILLIARDS_POCKETS,&index);
+            if(r!=HENKA_SUCCESS)return r;
+            slot=&scene->billiards.pockets[index-1U];
+        }
+    }
+    if(!slot||*slot)return HENKA_ERROR_INVALID_ARGUMENT;
+    *slot=id;scene->billiards_declared=true;return HENKA_SUCCESS;
+}
+
 static henka_result scene_field(sandbox3d_runtime_scene* scene,const char* field,const char* value)
 {
     if (!strcmp(field,"path")) return copy_path(scene->path,value);
+    const char* billiards_key=NULL;
+    const henka_result billiards_result=namespace_key(field,"billiards",&billiards_key);
+    if(billiards_result!=HENKA_SUCCESS)return billiards_result;
+    if(billiards_key)return scene_billiards_field(scene,billiards_key,value);
     const char* grant_key=NULL;
     const henka_result result=namespace_key(field,"project_state",&grant_key);
     if (result!=HENKA_SUCCESS) return result;
@@ -614,7 +651,7 @@ static henka_result validate_scene_scope(sandbox3d_runtime_scene* scene,const ch
 
 static henka_result validate_project_grant_document(const sandbox3d_runtime_scene* scene,const char* root)
 {
-    if (!scene->project_grant_count&&!scene->door_state_count) return HENKA_SUCCESS;
+    if (!scene->project_grant_count&&!scene->door_state_count&&!scene->billiards_declared) return HENKA_SUCCESS;
     henka_scene_document* document=NULL;
     henka_result result=henka_scene_document_create(&document);
     if (result==HENKA_SUCCESS) result=henka_scene_document_load_file(document,root,scene->path);
@@ -631,6 +668,13 @@ static henka_result validate_project_grant_document(const sandbox3d_runtime_scen
         henka_scene_document_object object;
         result=henka_scene_document_get_object(document,scene->door_states[i].door_id,&object);
         if(result==HENKA_SUCCESS&&!object.hinged_door.enabled)result=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if(result==HENKA_SUCCESS && scene->billiards_declared)
+    {
+        result=sandbox3d_billiards_validate_binding(document,&scene->billiards);
+        char key[32];(void)snprintf(key,sizeof key,"dialogue.%llu",(unsigned long long)scene->billiards.table);
+        if(result==HENKA_SUCCESS && (scene->billiards.table==scene->player_id ||
+            henka_settings_has_key(scene->scope,key)))result=HENKA_ERROR_INVALID_ARGUMENT;
     }
     henka_scene_document_destroy(document);
     return result;
@@ -1199,6 +1243,7 @@ static henka_result validate_routes(sandbox3d_project_routes* routes)
             route->spawn_id!=routes->scenes[route->destination].player_id)
             return HENKA_ERROR_INVALID_ARGUMENT;
         const sandbox3d_runtime_scene* source=&routes->scenes[route->source];
+        if(source->billiards_declared&&source->billiards.table==route->exit_id)return HENKA_ERROR_INVALID_ARGUMENT;
         henka_result result=sandbox3d_route_travel_validate_condition(&route->travel,routes->project_state_enabled,
             source->project_grants,source->project_grant_count,route->condition_identity,route->condition_key,
             route->condition_value.type);

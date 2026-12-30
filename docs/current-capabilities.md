@@ -161,14 +161,29 @@ The Sandbox has a bounded Game Authoring V1 path for its registered scene object
 - The Scene Objects panel edits the persistent scene-level name through Game
   Authoring history. HSCN v1-v16 files use the legacy `Untitled Scene` default;
   HSCN v1-v17 files default to disabled clouds and zero aerial extinction.
-  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v34, applying versioned defaults for fields absent from HSCN v1-v33 files. Saves use HSCN v34 with custom texture descriptors, otherwise v33 with authored hinged-door configuration, otherwise v32 only with explicit authored oriented-box configuration (including disabled colliders), otherwise v31 with parent-use proxy identities, v30 with nonzero authored precipitation, v29 with an extended local-light collection, or v28.
+  HSCN v1-v18 files default to a fully illuminated Moon. HSCN v1-v19 files default to no authored sprite. The reader accepts HSCN v1-v35, applying versioned defaults for fields absent from HSCN v1-v34 files. Saves use HSCN v35 with native-source triangle colliders, otherwise v34 with custom texture descriptors, otherwise v33 with authored hinged-door configuration, otherwise v32 only with explicit authored oriented-box configuration (including disabled colliders), otherwise v31 with parent-use proxy identities, v30 with nonzero authored precipitation, v29 with an extended local-light collection, or v28.
 - New Scene creates an empty, camera-ready Scene Document without a saved
   project-relative path. Save As creates its initial `.hscene` file; ordinary
   Save and Reload require an active saved path.
 - Authored renderer enablement is persisted and applied as a separate runtime state from scene visibility; disabling it leaves the entity's visibility state intact while excluding it from the renderer passes.
 - Object Details exposes authored Physics and Interaction values for bound objects.
-- Supported values include primitive body/shape and trigger choices, interaction enablement, and prompt inspection. A decorative noninteractive child may explicitly bind its current direct parent through Parent Use; the pinned stable identity is not changed by reparenting and legacy children still block normally.
+- Supported values include primitive body/shape and trigger choices, eligible static native-source triangle colliders, interaction enablement, and prompt inspection. A decorative noninteractive child may explicitly bind its current direct parent through Parent Use; the pinned stable identity is not changed by reparenting and legacy children still block normally.
 - Edits validate before the working scene is updated.
+
+### Optional native billiards practice
+
+A routed project can opt a scene into a single native billiards practice table.
+The manifest binds one existing interactive table, its static cloth collider,
+16 dynamic sphere bodies, and six static pocket liners by stable document ID
+(see [scene authoring architecture](scene-authoring-architecture.md)).
+Use **F** while the table is in reach, **Left/Right** to aim, **Up/Down**
+to change power, **Enter** to shoot, **R** to respot a scratched cue ball,
+**G** to start a new rack, and **Esc** to leave the table without exiting Play.
+The existing physics world owns motion and contacts; no second minigame
+simulation is used. The displayed aim line indicates direction, not a
+collision prediction. Scene-local progression checkpoints preserve the round
+when the project uses the existing progress mechanism. This is practice scoring,
+not a complete competitive eight-ball ruleset or a general-purpose minigame editor.
 
 ### Save and reload
 
@@ -306,7 +321,7 @@ The public runtime scene now provides a bounded generation-checked parent/child
 transform foundation with cycle rejection, keep-local/keep-world reparenting,
 deterministic direct-child enumeration, subtree propagation, and parent-
 destruction promotion. Passing `HENKA_INVALID_ENTITY` enumerates root entities.
-HSCN v34 persists custom texture descriptors on material instance overrides. HSCN v33 persists opt-in hinged-door motion configuration and explicit oriented-box colliders alongside v31 decorative interaction proxy parent identities, v30 authored initial rain, snow, wind, periodic offsets and storm phase, the v29 sparse extended local-light collection and lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
+HSCN v35 admits static native-source triangle colliders. HSCN v34 persists custom texture descriptors on material instance overrides. HSCN v33 persists opt-in hinged-door motion configuration and explicit oriented-box colliders alongside v31 decorative interaction proxy parent identities, v30 authored initial rain, snow, wind, periodic offsets and storm phase, the v29 sparse extended local-light collection and lunar phase, cloud and aerial perspective values alongside the scene-level name, parent IDs, an optional authored scene
 camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,
 supported non-terrain material-instance texture overrides by confined source
@@ -1004,6 +1019,11 @@ static, dynamic, and kinematic modes, fixed-step motion, collision/trigger
 events, raycast, and reset. Numeric, allocation, and body-replacement failures
 preserve prior simulation state where the contract requires retry safety.
 
+The runtime also exposes world-point impulse application with shape-specific
+inertia and a transactional reset of explicitly selected, unjointed dynamic
+bodies. Reset preserves unrelated body state and does not erase last
+completed-tick contact observations until the next ordinary simulation step.
+
 ### Outside this declared scope
 
 - Mesh/mesh collision
@@ -1091,7 +1111,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29/v30/v31/v32/v33/v34 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v34 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29/v30/v31/v32/v33/v34/v35 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v34 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 

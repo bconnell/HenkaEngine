@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(34)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(35)
+#define HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION UINT32_C(35)
 #define HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION UINT32_C(34)
 #define HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION UINT32_C(33)
 #define HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION UINT32_C(32)
@@ -379,6 +380,11 @@ typedef struct henka_scene_document_object
     uint32_t animation2d_flags;
     henka_scene_document_controller2d controller2d;
 } henka_scene_document_object;
+/* Eligibility for static source-triangle physics; actual mesh geometry,
+ * regular-file confinement and collider limits are validated at Play. */
+bool henka_scene_document_native_triangle_collider_eligible(
+    const henka_scene_document_object* object);
+
 
 henka_scene_document_object henka_scene_document_object_default(void);
 /* Project authored sprite values to a caller-resolved atlas identity. */

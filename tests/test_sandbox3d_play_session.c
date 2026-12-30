@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include <henka/audio.h>
+#include <henka/authoring_mesh.h>
 #include <henka/assets.h>
 #include <henka/character_controller.h>
 #include <henka/input.h>
@@ -1070,8 +1071,223 @@ cleanup:
     return ok && henka_memory_get_allocation_count() == baseline;
 }
 
+static bool test_native_static_mesh_play(void)
+{
+    const char* path="test-play-native-triangle-surface.hams";
+    henka_scene_document *doc=NULL,*prior=NULL;
+    henka_scene* scene=NULL;henka_physics_world* world=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;sandbox3d_play_session* session=NULL;
+    henka_authoring_mesh* mesh=NULL;bool owned=false,pass=false,equal=false;
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene_document_object o[3];
+    henka_scene_document_id ids[3]={0};henka_entity entities[3]={0};
+#define NATIVE_PLAY(c) do {if(!(c)){fprintf(stderr,"native mesh Play line %d: %s\n",__LINE__,#c);goto done_native_play;}}while(0)
+    NATIVE_PLAY(henka_scene_document_create(&doc)==HENKA_SUCCESS&&henka_scene_document_create(&prior)==HENKA_SUCCESS);
+    NATIVE_PLAY(henka_scene_create(&scene)==HENKA_SUCCESS&&henka_physics_world_create(&world)==HENKA_SUCCESS);
+    for(unsigned i=0;i<3;++i)o[i]=henka_scene_document_object_default();
+    o[0].source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+    (void)snprintf(o[0].source.path,sizeof o[0].source.path,"%s",path);
+    o[0].physics.enabled=true;o[0].physics.shape=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
+    o[0].physics.layer=4;o[0].physics.mask=8;
+    for(unsigned i=1;i<3;++i){
+        o[i].physics.enabled=true;o[i].physics.body_type=HENKA_PHYSICS_BODY_DYNAMIC;
+        o[i].physics.shape=HENKA_PHYSICS_SHAPE_SPHERE;o[i].physics.sphere_radius=.1f;
+        o[i].physics.mass=1;o[i].physics.layer=8;o[i].physics.mask=4;
+        o[i].transform.position=(henka_vec3){i==1?1.f:0.f,1,0};
+    }
+    for(unsigned i=0;i<3;++i)NATIVE_PLAY(henka_scene_document_add_object(doc,&o[i],&ids[i])==HENKA_SUCCESS);
+    NATIVE_PLAY(henka_scene_document_copy(prior,doc)==HENKA_SUCCESS);
+    NATIVE_PLAY(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    NATIVE_PLAY(sandbox3d_scene_document_bridge_set_project_assets(bridge,NULL,".")==HENKA_SUCCESS);
+    for(unsigned i=0;i<3;++i){
+        entities[i]=henka_scene_create_entity(scene);
+        NATIVE_PLAY(entities[i]!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])==HENKA_SUCCESS);
+        NATIVE_PLAY(sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])==HENKA_SUCCESS);
+    }
+    NATIVE_PLAY(sandbox3d_play_session_create_with_project_root(bridge,world,".",&session)==HENKA_SUCCESS);
+    /* Missing source fails actual Play atomically and identifies the object. */
+    NATIVE_PLAY(sandbox3d_play_session_start(session)!=HENKA_SUCCESS&&sandbox3d_play_session_get_last_collider_failure_document_id(session)==ids[0]);
+    NATIVE_PLAY(henka_physics_world_get_body_count(world)==0&&!sandbox3d_scene_document_bridge_is_play_locked(bridge));
+    const henka_authoring_mesh_desc limits={4,4,1,4};
+    NATIVE_PLAY(henka_authoring_mesh_create(&limits,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 vertices[]={{.5f,0,-1},{.5f,0,1},{1.5f,0,1},{1.5f,0,-1}};
+    henka_authoring_vertex_id v[4];henka_authoring_face_id face;
+    for(unsigned j=0;j<4;++j)NATIVE_PLAY(henka_authoring_mesh_add_vertex(mesh,vertices[j],(henka_vec2){0,0},0,&v[j])==HENKA_SUCCESS);
+    NATIVE_PLAY(henka_authoring_mesh_add_face(mesh,v,4,0,false,&face)==HENKA_SUCCESS);
+    NATIVE_PLAY(henka_authoring_mesh_save_file_new(mesh,path)==HENKA_SUCCESS);owned=true;
+    henka_authoring_mesh_destroy(mesh);mesh=NULL;
+    NATIVE_PLAY(sandbox3d_play_session_start(session)==HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==3);
+    for(unsigned i=0;i<120;++i)NATIVE_PLAY(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    henka_transform supported,unsupported;
+    NATIVE_PLAY(henka_scene_get_entity_transform(scene,entities[1],&supported)==HENKA_SUCCESS);
+    NATIVE_PLAY(henka_scene_get_entity_transform(scene,entities[2],&unsupported)==HENKA_SUCCESS);
+    NATIVE_PLAY(fabsf(supported.position.y-.1f)<.035f&&unsupported.position.y<-3.f);
+    NATIVE_PLAY(sandbox3d_play_session_stop(session)==HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==0);
+    NATIVE_PLAY(henka_scene_document_content_equal(prior,doc,&equal)==HENKA_SUCCESS&&equal);
+    for(unsigned i=1;i<3;++i){henka_transform t;NATIVE_PLAY(henka_scene_get_entity_transform(scene,entities[i],&t)==HENKA_SUCCESS&&t.position.y==1);}
+    pass=true;
+done_native_play:
+    sandbox3d_play_session_destroy(session);sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);henka_scene_destroy(scene);
+    henka_scene_document_destroy(doc);henka_scene_document_destroy(prior);
+    henka_authoring_mesh_destroy(mesh);if(owned)(void)remove(path);
+    return pass&&henka_memory_get_allocation_count()==baseline;
+#undef NATIVE_PLAY
+}
+
+static bool test_billiards_native_round(void)
+{
+    const char* path="test-billiards-native-surface.hams";
+    henka_scene_document *doc=NULL,*prior=NULL;
+    henka_scene* scene=NULL;henka_physics_world* world=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;sandbox3d_play_session* session=NULL;
+    henka_authoring_mesh* mesh=NULL;bool owned=false,pass=false,equal=false;
+    henka_script_state_store *store=NULL,*restored=NULL;
+    const char* state_path="test-billiards-round.hstate";
+    bool state_owned=false;
+    const size_t baseline=henka_memory_get_allocation_count();
+    sandbox3d_billiards_binding binding={0};
+    sandbox3d_billiards_view view={0};
+    henka_scene_document_id actor=0;
+    henka_entity cue_entity=HENKA_INVALID_ENTITY;
+    henka_scene_document_object o;
+    const henka_authoring_mesh_desc limits={4,4,1,4};
+#define BILLIARDS_TEST(c) do {if(!(c)){fprintf(stderr,"billiards Play line %d: %s\n",__LINE__,#c);goto done_billiards;} }while(0)
+    BILLIARDS_TEST(henka_scene_document_create(&doc)==HENKA_SUCCESS&&henka_scene_document_create(&prior)==HENKA_SUCCESS);
+    BILLIARDS_TEST(henka_scene_create(&scene)==HENKA_SUCCESS&&henka_physics_world_create(&world)==HENKA_SUCCESS);
+    BILLIARDS_TEST(henka_authoring_mesh_create(&limits,&mesh)==HENKA_SUCCESS);
+    const henka_vec3 verts[]={{-2,0,-1.5f},{-2,0,1.5f},{2,0,1.5f},{2,0,-1.5f}};
+    henka_authoring_vertex_id v[4];henka_authoring_face_id face;
+    for(unsigned j=0;j<4;++j)BILLIARDS_TEST(henka_authoring_mesh_add_vertex(mesh,verts[j],(henka_vec2){0,0},0,&v[j])==HENKA_SUCCESS);
+    BILLIARDS_TEST(henka_authoring_mesh_add_face(mesh,v,4,0,false,&face)==HENKA_SUCCESS);
+    BILLIARDS_TEST(henka_authoring_mesh_save_file_new(mesh,path)==HENKA_SUCCESS);owned=true;
+    henka_authoring_mesh_destroy(mesh);mesh=NULL;
+    o=henka_scene_document_object_default();o.transform.position=(henka_vec3){-3,.2f,0};
+    BILLIARDS_TEST(henka_scene_document_add_object(doc,&o,&actor)==HENKA_SUCCESS);
+    o=henka_scene_document_object_default();o.transform.position=(henka_vec3){-2.5f,.2f,0};
+    o.interaction.enabled=true;o.interaction.max_distance=1.0f;
+    memcpy(o.interaction.prompt,"Play pool",sizeof("Play pool"));
+    BILLIARDS_TEST(henka_scene_document_add_object(doc,&o,&binding.table)==HENKA_SUCCESS);
+    o=henka_scene_document_object_default();o.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+    (void)snprintf(o.source.path,sizeof o.source.path,"%s",path);
+    o.visible=false;o.renderer.enabled=false;o.physics.enabled=true;
+    o.physics.shape=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;o.physics.layer=4;o.physics.mask=8;
+    o.physics.material.static_friction=.3f;o.physics.material.dynamic_friction=.2f;
+    BILLIARDS_TEST(henka_scene_document_add_object(doc,&o,&binding.surface)==HENKA_SUCCESS);
+    for(unsigned i=0;i<6;++i){
+        o.transform.position=(henka_vec3){-1.5f+(float)(i%3)*1.5f,-.4f,i<3?1.8f:-1.8f};
+        o.transform.scale=(henka_vec3){.1f,1,.1f};
+        BILLIARDS_TEST(henka_scene_document_add_object(doc,&o,&binding.pockets[i])==HENKA_SUCCESS);
+    }
+    for(unsigned i=0;i<16;++i){
+        o=henka_scene_document_object_default();o.physics.enabled=true;
+        o.physics.body_type=HENKA_PHYSICS_BODY_DYNAMIC;o.physics.shape=HENKA_PHYSICS_SHAPE_SPHERE;
+        o.physics.sphere_radius=.1f;o.physics.mass=.17f;o.physics.layer=8;o.physics.mask=4|8;
+        o.physics.material=(henka_physics_material){.static_friction=.3f,.dynamic_friction=.2f,.linear_damping=1,.angular_damping=1};
+        o.transform.position=(henka_vec3){i==0?-1.5f:-.4f+(float)(i%5)*.24f,.1f,(float)(i/5)*.3f-.4f};
+        if(i==15)o.transform.position=(henka_vec3){0,.2f,1.8f};
+        BILLIARDS_TEST(henka_scene_document_add_object(doc,&o,&binding.balls[i])==HENKA_SUCCESS);
+    }
+    BILLIARDS_TEST(henka_scene_document_copy(prior,doc)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_scene_document_bridge_set_project_assets(bridge,NULL,".")==HENKA_SUCCESS);
+    for(size_t i=0;i<henka_scene_document_get_object_count(doc);++i){
+        BILLIARDS_TEST(henka_scene_document_get_object_at(doc,i,&o)==HENKA_SUCCESS);
+        henka_entity entity=henka_scene_create_entity(scene);
+        BILLIARDS_TEST(entity!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_bind(bridge,o.id,entity)==HENKA_SUCCESS);
+        BILLIARDS_TEST(sandbox3d_scene_document_bridge_apply_object(bridge,o.id)==HENKA_SUCCESS);
+        if(o.id==binding.table)BILLIARDS_TEST(henka_scene_set_entity_local_bounds(scene,entity,(henka_bounds){{0,0,0},{.1f,.1f,.1f}})==HENKA_SUCCESS);
+        if(o.id==binding.balls[0])cue_entity=entity;
+    }
+    BILLIARDS_TEST(sandbox3d_play_session_create_with_project_root(bridge,world,".",&session)==HENKA_SUCCESS);
+    sandbox3d_billiards_binding invalid=binding;invalid.balls[1]=invalid.balls[0];
+    BILLIARDS_TEST(sandbox3d_play_session_set_billiards(session,&invalid)==HENKA_ERROR_INVALID_ARGUMENT);
+    BILLIARDS_TEST(sandbox3d_play_session_set_billiards(session,&binding)==HENKA_SUCCESS);
+    BILLIARDS_TEST(henka_script_state_store_create(&store)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_set_script_state_store(session,store)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_shoot(session,(henka_vec3){1,0,0},.5f)!=HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_open(session,(henka_ray){{-3,.2f,0},{-1,0,0}},actor)!=HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_open(session,(henka_ray){{-3,.2f,0},{1,0,0}},actor)==HENKA_SUCCESS);
+    for(unsigned i=0;i<120;++i)BILLIARDS_TEST(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&view.active&&view.ready&&view.pocketed_mask==(UINT32_C(1)<<15)&&view.shots==0);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_shoot(session,(henka_vec3){1,0,0},NAN)!=HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_shoot(session,(henka_vec3){1,0,0},.8f)==HENKA_SUCCESS);
+    henka_physics_body_state cue={0};bool have=false;
+    for(size_t i=0;i<henka_physics_world_get_debug_shape_count(world);++i){
+        henka_physics_debug_shape sh;BILLIARDS_TEST(henka_physics_world_get_debug_shape(world,i,&sh)==HENKA_SUCCESS);
+        henka_physics_body_state b;BILLIARDS_TEST(henka_physics_body_get_state(world,sh.body,&b)==HENKA_SUCCESS);
+        if(b.linked_entity==cue_entity){cue=b;have=true;break;}
+    }
+    BILLIARDS_TEST(have&&cue.linear_velocity.x>1.4f&&cue.angular_velocity.z<0);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&view.shots==1&&!view.ready);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_shoot(session,(henka_vec3){1,0,0},.8f)!=HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_close(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&!view.active&&view.shots==1);
+    BILLIARDS_TEST(sandbox3d_play_session_stop(session)==HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==0);
+    BILLIARDS_TEST(henka_scene_document_content_equal(prior,doc,&equal)==HENKA_SUCCESS&&equal);
+    BILLIARDS_TEST(henka_script_state_store_get_count(store)>0U);
+    BILLIARDS_TEST(henka_script_state_store_save_file(store,".",state_path)==HENKA_SUCCESS);
+    state_owned=true;
+    BILLIARDS_TEST(henka_script_state_store_create(&restored)==HENKA_SUCCESS);
+    BILLIARDS_TEST(henka_script_state_store_load_file(restored,".",state_path)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_set_script_state_store(session,restored)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&
+        !view.active&&view.moving&&view.shots==1&&view.pocketed_mask==(UINT32_C(1)<<15));
+    have=false;
+    for(size_t i=0;i<henka_physics_world_get_debug_shape_count(world);++i){
+        henka_physics_debug_shape sh;BILLIARDS_TEST(henka_physics_world_get_debug_shape(world,i,&sh)==HENKA_SUCCESS);
+        henka_physics_body_state b;BILLIARDS_TEST(henka_physics_body_get_state(world,sh.body,&b)==HENKA_SUCCESS);
+        if(b.linked_entity==cue_entity){
+            BILLIARDS_TEST(!memcmp(&b.transform.position,&cue.transform.position,sizeof(henka_vec3)));
+            BILLIARDS_TEST(!memcmp(&b.linear_velocity,&cue.linear_velocity,sizeof(henka_vec3)));
+            BILLIARDS_TEST(!memcmp(&b.angular_velocity,&cue.angular_velocity,sizeof(henka_vec3)));
+            cue=b;have=true;break;
+        }
+    }
+    BILLIARDS_TEST(have);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_open(session,(henka_ray){{-3,.2f,0},{1,0,0}},actor)==HENKA_SUCCESS);
+    /* Controlled native drop into a real pocket plate verifies scratch
+     * scoring and the safe authored cue spot without fabricating contacts. */
+    henka_transform drop=cue.transform;drop.position=(henka_vec3){-1.5f,.2f,1.8f};
+    BILLIARDS_TEST(henka_physics_body_set_transform(world,cue.id,drop,true)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_respot(session)!=HENKA_SUCCESS);
+    for(unsigned i=0;i<120;++i)BILLIARDS_TEST(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&view.scratch&&
+        !view.moving&&!view.ready&&view.scratches==1&&view.pocketed_mask==(UINT32_C(1)<<15));
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_respot(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&
+        !view.scratch&&view.scratches==1&&view.ready&&view.cue_position.x==-1.5f);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_shoot(session,(henka_vec3){1,0,0},.8f)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_new_rack(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&
+        !view.scratch&&!view.moving&&view.ready&&view.shots==0&&view.scratches==0&&view.pocketed_mask==0);
+    BILLIARDS_TEST(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_billiards_get_view(session,&view)==HENKA_SUCCESS&&
+        !view.active&&!view.scratch&&!view.moving&&view.shots==0&&view.scratches==0&&view.pocketed_mask==0);
+    BILLIARDS_TEST(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    BILLIARDS_TEST(henka_script_state_store_remove(restored,(henka_script_state_identity){binding.table,UINT64_MAX},1)==HENKA_SUCCESS);
+    BILLIARDS_TEST(sandbox3d_play_session_start(session)!=HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==0);
+    BILLIARDS_TEST(henka_scene_document_content_equal(prior,doc,&equal)==HENKA_SUCCESS&&equal);
+    pass=true;
+done_billiards:
+    sandbox3d_play_session_destroy(session);sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);henka_scene_destroy(scene);
+    henka_scene_document_destroy(doc);henka_scene_document_destroy(prior);
+    henka_authoring_mesh_destroy(mesh);
+    henka_script_state_store_destroy(restored);henka_script_state_store_destroy(store);
+    if(state_owned)(void)remove(state_path);
+    if(owned)(void)remove(path);
+    return pass&&henka_memory_get_allocation_count()==baseline;
+#undef BILLIARDS_TEST
+}
+
 int main(void)
 {
+    if(!test_billiards_native_round())return 1;
+    if(!test_native_static_mesh_play())return 1;
     if (!test_project_audio_source(false, false) || !test_project_audio_source(true, false) ||
         !test_project_audio_source(false, true) || !test_project_audio_source(true, true))
     {

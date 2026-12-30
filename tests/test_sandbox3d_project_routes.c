@@ -49,6 +49,56 @@ static henka_settings* manifest(void)
     set(s,"runtime_route.checkout.spawn_id","2");
     return s;
 }
+static void billiards_manifest_test(const char* root)
+{
+    char path[160];assert(snprintf(path,sizeof path,"%s/pool.hscene",root)>0);
+    henka_scene_document* d=NULL;assert(henka_scene_document_create(&d)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(d,root,"home.hscene")==HENKA_SUCCESS);
+    sandbox3d_billiards_binding binding={0};
+    henka_scene_document_object o=henka_scene_document_object_default();
+    o.interaction.enabled=true;o.interaction.max_distance=2;
+    memcpy(o.interaction.prompt,"Play pool",sizeof("Play pool"));
+    assert(henka_scene_document_add_object(d,&o,&binding.table)==HENKA_SUCCESS);
+    o=henka_scene_document_object_default();
+    o.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+    memcpy(o.source.path,"test.hams",sizeof("test.hams"));o.physics.enabled=true;
+    o.physics.shape=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;o.physics.layer=4;o.physics.mask=8;
+    assert(henka_scene_document_add_object(d,&o,&binding.surface)==HENKA_SUCCESS);
+    for(unsigned i=0;i<6;++i)assert(henka_scene_document_add_object(d,&o,&binding.pockets[i])==HENKA_SUCCESS);
+    o=henka_scene_document_object_default();o.physics.enabled=true;
+    o.physics.body_type=HENKA_PHYSICS_BODY_DYNAMIC;o.physics.shape=HENKA_PHYSICS_SHAPE_SPHERE;
+    o.physics.mass=.17f;o.physics.sphere_radius=.03f;o.physics.layer=8;o.physics.mask=4|8;
+    for(unsigned i=0;i<16;++i)assert(henka_scene_document_add_object(d,&o,&binding.balls[i])==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(d,root,"pool.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(d);
+    henka_settings* m=manifest();
+    set(m,"runtime_scene.home.path","pool.hscene");
+    char key[100],value[32];
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.table);set(m,"runtime_scene.home.billiards.table",value);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.surface);set(m,"runtime_scene.home.billiards.surface",value);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.balls[0]);set(m,"runtime_scene.home.billiards.cue",value);
+    for(unsigned i=1;i<16;++i){snprintf(key,sizeof key,"runtime_scene.home.billiards.ball.%u",i);
+        snprintf(value,sizeof value,"%llu",(unsigned long long)binding.balls[i]);set(m,key,value);}
+    for(unsigned i=1;i<=6;++i){snprintf(key,sizeof key,"runtime_scene.home.billiards.pocket.%u",i);
+        snprintf(value,sizeof value,"%llu",(unsigned long long)binding.pockets[i-1]);set(m,key,value);}
+    sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    const sandbox3d_runtime_scene* scene=sandbox3d_project_routes_find_scene(routes,"pool.hscene");
+    assert(scene&&scene->billiards.table==binding.table&&scene->billiards.balls[15]==binding.balls[15]);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    assert(henka_settings_remove(m,"runtime_scene.home.billiards.ball.15")==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.balls[0]);set(m,"runtime_scene.home.billiards.ball.15",value);
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)binding.balls[15]);set(m,"runtime_scene.home.billiards.ball.15",value);
+    set(m,"runtime_scene.home.billiards.pocket.7","12");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    assert(henka_settings_remove(m,"runtime_scene.home.billiards.pocket.7")==HENKA_SUCCESS);
+    set(m,"runtime_scene.home.Billiards.ball.0","12");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    henka_settings_destroy(m);assert(remove(path)==0);
+}
+
 int main(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -93,6 +143,7 @@ int main(void)
     assert(henka_scene_document_save_file(doc,root,"shop.hscene")==HENKA_SUCCESS);
     assert(henka_scene_document_save_file(doc,root,"home.hscene")==HENKA_SUCCESS);
     henka_scene_document_destroy(doc);
+    billiards_manifest_test(root);
     sandbox3d_project_routes* routes=NULL;
     henka_settings* s=manifest();
     assert(sandbox3d_project_routes_load(root,s,"shop.hscene",&routes)==HENKA_SUCCESS && routes);

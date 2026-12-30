@@ -6236,7 +6236,7 @@ static henka_result sandbox3d_replace_scene_document(
     {
         result = sandbox3d_game_authoring_set_audio_system(
             candidate_authoring,
-            sandbox3d_audio_runtime_get_system_if_available(
+            sandbox3d_audio_runtime_get_system(
                 state->audio_runtime));
         candidate_audio_system_setter_succeeded = result == HENKA_SUCCESS;
     }
@@ -43120,13 +43120,18 @@ details_group_physics:
         }
         if (authored_object_available)
         {
+            const bool native_mesh_collider=
+                authored_object.physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
             const henka_physics_body_type next_body_type =
                 sandbox3d_physics_next_body_type(authored_object.physics.body_type);
             const henka_physics_shape_type next_shape_type =
-                sandbox3d_physics_next_shape_type(authored_object.physics.shape);
+                authored_object.physics.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX &&
+                henka_scene_document_native_triangle_collider_eligible(&authored_object)
+                ? HENKA_PHYSICS_SHAPE_TRIANGLE_MESH :
+                    sandbox3d_physics_next_shape_type(authored_object.physics.shape);
             const char* const physics_labels[3] = {
                 authored_object.physics.enabled ? "Disable" : "Enable",
-                henka_physics_body_type_get_label(next_body_type),
+                native_mesh_collider ? "Static mesh" : henka_physics_body_type_get_label(next_body_type),
                 henka_physics_shape_type_get_label(next_shape_type)};
             henka_ui_rect physics_controls[3] = {{0}};
             size_t physics_rows = 0U;
@@ -43147,7 +43152,10 @@ details_group_physics:
                     (void)sandbox3d_commit_game_authoring_object(
                         state, entity, &authored_object);
                 }
-                if (henka_ui_button(
+                if (native_mesh_collider)
+                    (void)henka_ui_label(state->ui,physics_controls[1].x+4.0f,
+                        physics_controls[1].y+6.0f,1.0f,physics_labels[1]);
+                else if (henka_ui_button(
                         state->ui, "game_authoring_physics_body",
                         physics_controls[1], physics_labels[1]) &&
                     !sandbox3d_game_authoring_is_play_locked(state->game_authoring))
@@ -43229,7 +43237,10 @@ details_group_physics:
                         fflush(stdout);
                     }
                 }
-                if (henka_ui_button(
+                if (native_mesh_collider)
+                    (void)henka_ui_label(state->ui,trigger_bounds.x+4.0f,
+                        trigger_bounds.y+6.0f,1.0f,"Solid mesh");
+                else if (henka_ui_button(
                         state->ui,
                         "game_authoring_physics_trigger",
                         trigger_bounds,
@@ -49965,7 +49976,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
     }
     result = sandbox3d_game_authoring_set_audio_system(
         state->game_authoring,
-        sandbox3d_audio_runtime_get_system_if_available(state->audio_runtime));
+        sandbox3d_audio_runtime_get_system(state->audio_runtime));
     if (result != HENKA_SUCCESS)
     {
         goto fail;
@@ -49980,7 +49991,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
     if (!sandbox3d_audio_runtime_is_output_available(state->audio_runtime))
     {
         HENKA_LOG_WARN(
-            "Audio playback device is unavailable; authored Audio Play will fail closed.");
+            "Audio playback device is unavailable; authored audio advances silently; audible preview unavailable.");
     }
     if (state->authoring_object != NULL &&
         state->cube_entity != HENKA_INVALID_ENTITY &&
@@ -52184,8 +52195,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
      * engine-owned scene before any frame work can dereference the previous
      * runtime pointer (environment, terrain, input, or physics). */
     sandbox3d_update_game_authoring(engine, state, delta_seconds);
-    if (state != NULL && state->audio_runtime != NULL &&
-        sandbox3d_audio_runtime_is_output_available(state->audio_runtime))
+    if (state != NULL && state->audio_runtime != NULL)
     {
         henka_result audio_result = sandbox3d_audio_runtime_update_listener(
             state->audio_runtime,

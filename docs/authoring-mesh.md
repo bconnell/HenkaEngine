@@ -830,6 +830,12 @@ The contract requires:
 
 The renderer owns the resulting mesh resource. The function does not create material authority. glTF scene/material ownership remains in the existing asset path.
 
+### Native indexed triangle geometry
+
+`henka_authoring_mesh_export_triangle_geometry` exports face-backed positions and indices in the same deterministic face tessellation used by render evaluation. It preserves source vertex identity across adjacent faces, including shared edges, and does not merge distinct source vertices at coincident positions. Loose points and edges are excluded. UV and normal splits used for rendering do not become topology seams in this geometry view.
+
+The caller provides a zero-initialized `henka_authoring_triangle_geometry`. Successful export owns both arrays; `henka_authoring_triangle_geometry_destroy` releases them and resets the result. Invalid input, size overflow, and allocation or tessellation failure leave an empty output unchanged. This is a source geometry API, not automatic collision or a replacement for physical shape validation.
+
 ### Bounds
 
 `henka_authoring_mesh_get_bounds` computes bounds from active source vertices. Consuming scenes can publish local bounds from the same geometry source.

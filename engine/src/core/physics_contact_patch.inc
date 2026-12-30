@@ -206,8 +206,9 @@ static bool physics_patch_prepare(henka_physics_body_state* a,henka_physics_body
     row->point=point;row->angular=angular;
     if (angular)
     {
-        row->ra=henka_vec3_subtract(point,henka_physics_collider_center(a));
-        row->rb=henka_vec3_subtract(point,henka_physics_collider_center(b));
+        const bool spherical_pair=physics_sphere_contact_pair(a,b);
+        row->ra=physics_contact_arm(a,point,axes[0],true,spherical_pair);
+        row->rb=physics_contact_arm(b,point,axes[0],false,spherical_pair);
         if (!henka_physics_is_finite_vec3(row->ra) || !henka_physics_is_finite_vec3(row->rb)) return false;
     }
     const double mass=henka_physics_inverse_mass(a)+henka_physics_inverse_mass(b);

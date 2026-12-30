@@ -7,6 +7,7 @@
 #include <henka/scene_behavior_runtime.h>
 #include "project_route_travel.h"
 #include "door_state_binding.h"
+#include "billiards_binding.h"
 
 #define SANDBOX3D_ROUTE_TOKEN_BYTES 65U
 
@@ -82,6 +83,8 @@ typedef struct sandbox3d_runtime_scene
     char path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     henka_settings* scope; /* owned normalized read-only runtime binding view */
     henka_scene_document_id player_id;
+    bool billiards_declared;
+    sandbox3d_billiards_binding billiards;
     henka_script_project_state_grant* project_grants;
     size_t project_grant_count;
     sandbox3d_door_state_binding* door_states;

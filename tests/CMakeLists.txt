@@ -107,6 +107,22 @@ henka_enable_project_warnings(henka_headless_runtime_tests)
 
 add_test(NAME henka_headless_runtime_tests COMMAND henka_headless_runtime_tests)
 
+add_executable(henka_physics_point_impulse_tests test_physics_point_impulse.c)
+target_link_libraries(henka_physics_point_impulse_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_physics_point_impulse_tests)
+add_test(NAME henka_physics_point_impulse_tests COMMAND henka_physics_point_impulse_tests)
+add_executable(henka_physics_sphere_contact_tests test_physics_sphere_contact.c)
+target_link_libraries(henka_physics_sphere_contact_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_physics_sphere_contact_tests)
+add_test(NAME henka_physics_sphere_contact_tests COMMAND henka_physics_sphere_contact_tests)
+add_executable(henka_authoring_triangle_geometry_tests test_authoring_triangle_geometry.c)
+target_link_libraries(henka_authoring_triangle_geometry_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_triangle_geometry_tests)
+add_test(NAME henka_authoring_triangle_geometry_tests COMMAND henka_authoring_triangle_geometry_tests)
+
+
+
+
 add_executable(henka_scene_interaction_target_tests test_scene_interaction_targets.c)
 target_link_libraries(henka_scene_interaction_target_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_scene_interaction_target_tests)
@@ -839,6 +855,11 @@ if(HENKA_BUILD_CLIENT)
         NAME henka_sandbox3d_audio_runtime_tests
         COMMAND henka_sandbox3d_audio_runtime_tests
     )
+    add_test(NAME henka_sandbox3d_silent_audio_runtime_tests
+        COMMAND henka_sandbox3d_audio_runtime_tests --silent)
+    set_tests_properties(henka_sandbox3d_silent_audio_runtime_tests PROPERTIES
+        ENVIRONMENT "SDL_AUDIODRIVER=henka-intentionally-unavailable-test-driver"
+        TIMEOUT 60)
 endif()
 
 if(WIN32)
