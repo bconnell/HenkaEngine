@@ -99,6 +99,53 @@ static void billiards_manifest_test(const char* root)
     henka_settings_destroy(m);assert(remove(path)==0);
 }
 
+static void foosball_manifest_test(const char* root)
+{
+    char path[160];assert(snprintf(path,sizeof path,"%s/foosball.hscene",root)>0);
+    henka_scene_document* d=NULL;assert(henka_scene_document_create(&d)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(d,root,"home.hscene")==HENKA_SUCCESS);
+    henka_scene_document_id ids[SANDBOX3D_FOOS_BINDING_IDS]={0};
+    henka_scene_document_object o=henka_scene_document_object_default();
+    o.interaction.enabled=true;o.interaction.max_distance=2.f;memcpy(o.interaction.prompt,"Foosball",sizeof("Foosball"));
+    assert(henka_scene_document_add_object(d,&o,&ids[0])==HENKA_SUCCESS);
+    o=henka_scene_document_object_default();
+    for(unsigned i=1U;i<SANDBOX3D_FOOS_BINDING_IDS;++i)
+    {
+        o.visible=i!=8U&&i!=9U;o.renderer.enabled=o.visible;
+        assert(henka_scene_document_add_object(d,&o,&ids[i])==HENKA_SUCCESS);
+    }
+    assert(henka_scene_document_save_file(d,root,"foosball.hscene")==HENKA_SUCCESS);henka_scene_document_destroy(d);
+    henka_settings* m=manifest();set(m,"runtime_scene.home.path","foosball.hscene");
+    char key[128],value[32];
+    for(unsigned i=0;i<SANDBOX3D_FOOS_BINDING_IDS;++i)
+    {
+        snprintf(value,sizeof value,"%llu",(unsigned long long)ids[i]);
+        if(i==0U)snprintf(key,sizeof key,"runtime_scene.home.foosball.table");
+        else if(i==1U)snprintf(key,sizeof key,"runtime_scene.home.foosball.ball");
+        else if(i<8U)snprintf(key,sizeof key,"runtime_scene.home.foosball.rail.%u",i-1U);
+        else if(i<10U)snprintf(key,sizeof key,"runtime_scene.home.foosball.goal.%u",i-7U);
+        else snprintf(key,sizeof key,"runtime_scene.home.foosball.actor.%u",i-9U);
+        set(m,key,value);
+    }
+    sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    const sandbox3d_runtime_scene* scene=sandbox3d_project_routes_find_scene(routes,"foosball.hscene");
+    assert(scene&&scene->foosball_declared&&scene->foosball.table==ids[0]&&scene->foosball.actors[37]==ids[47]);
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    assert(henka_settings_remove(m,"runtime_scene.home.foosball.actor.38")==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)ids[46]);set(m,"runtime_scene.home.foosball.actor.38",value);
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    snprintf(value,sizeof value,"%llu",(unsigned long long)ids[47]);set(m,"runtime_scene.home.foosball.actor.38",value);
+    set(m,"runtime_scene.home.foosball.actor.39","13");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    assert(henka_settings_remove(m,"runtime_scene.home.foosball.actor.39")==HENKA_SUCCESS);
+    snprintf(key,sizeof key,"runtime_scene.home.dialogue.%llu",(unsigned long long)ids[1]);
+    set(m,key,"checkout.hdlg");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)!=HENKA_SUCCESS&&!routes);
+    henka_settings_destroy(m);assert(remove(path)==0);
+}
+
 static void air_hockey_manifest_test(const char* root)
 {
     char path[160];assert(snprintf(path,sizeof path,"%s/hockey.hscene",root)>0);
@@ -194,6 +241,7 @@ int main(void)
     henka_scene_document_destroy(doc);
     billiards_manifest_test(root);
     air_hockey_manifest_test(root);
+    foosball_manifest_test(root);
     sandbox3d_project_routes* routes=NULL;
     henka_settings* s=manifest();
     assert(sandbox3d_project_routes_load(root,s,"shop.hscene",&routes)==HENKA_SUCCESS && routes);

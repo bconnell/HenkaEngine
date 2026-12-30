@@ -8,6 +8,7 @@
 #include "door_state_binding.h"
 #include "billiards_binding.h"
 #include "air_hockey_binding.h"
+#include "foosball_binding.h"
 #include "scene_document_bridge.h"
 
 #include <henka/dialogue.h>
@@ -105,6 +106,15 @@ henka_result sandbox3d_play_session_air_hockey_input(sandbox3d_play_session* ses
 henka_result sandbox3d_play_session_air_hockey_reset(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_air_hockey_get_view(const sandbox3d_play_session* session,
     sandbox3d_air_hockey_view* out);
+henka_result sandbox3d_foosball_validate_binding(const henka_scene_document* document,const sandbox3d_foosball_binding* binding);
+henka_result sandbox3d_play_session_set_foosball(sandbox3d_play_session* session,const sandbox3d_foosball_binding* binding);
+henka_result sandbox3d_play_session_foosball_open(sandbox3d_play_session* session,henka_ray ray,henka_scene_document_id actor);
+henka_result sandbox3d_play_session_foosball_close(sandbox3d_play_session* session);
+henka_result sandbox3d_play_session_foosball_input(sandbox3d_play_session* session,unsigned row,henka_vec2 input);
+henka_result sandbox3d_play_session_foosball_serve(sandbox3d_play_session* session);
+henka_result sandbox3d_play_session_foosball_reset(sandbox3d_play_session* session);
+henka_result sandbox3d_play_session_foosball_get_view(const sandbox3d_play_session* session,sandbox3d_foosball_view* out);
+
 
 henka_result sandbox3d_play_session_create(
     sandbox3d_scene_document_bridge* bridge,

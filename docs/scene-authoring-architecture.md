@@ -342,6 +342,42 @@ bound object and preserve the scores, mover poses, and velocities. Partial or
 mismatched checkpoints are rejected. The existing progress store commits these
 and other native recreation records transactionally.
 
+### Scene-local native foosball practice binding
+
+A routed scene may opt into the shared 3D table practice using distinct
+stable document IDs. Rail order is left side, right side, near-left,
+near-right, far-left, far-right; goals are near then far. The 38 numbered
+actors are grouped by row in order along the field, each shaft then grip
+then its figures (1, 2, 3, 5, 5, 3, 2, 1).
+
+```text
+runtime_scene.<token>.foosball.table=<interactive field ID>
+runtime_scene.<token>.foosball.ball=<ball ID>
+runtime_scene.<token>.foosball.rail.1=<left rail ID>
+# Continue through rail.6.
+runtime_scene.<token>.foosball.goal.1=<hidden near sensor ID>
+runtime_scene.<token>.foosball.goal.2=<hidden far sensor ID>
+runtime_scene.<token>.foosball.actor.1=<first shaft ID>
+# Continue through actor.38.
+```
+
+The actual native bounds define the playing surface, goal openings, rail
+enclosure, centered figure colliders, shaft/handle stops and ball radius.
+Visible bound parts may share the table's interaction prompt and range;
+a nearest hit delegates only to the available native table. The isolated
+table world uses the existing shared native 3D solver, and linked actor
+transforms commit through the same fixed-step transaction. Real swept
+goal events, complete mouth clearance and the outward crossing govern
+scoring, not a decorative object or an arbitrary distance threshold. A ball
+that first crosses above the goal cannot score later by falling into the
+trigger from outside. Rails must cover the resting ball envelope. A dead ball awaits an explicit
+serve rather than moving invisibly in the scene. Native versioned local
+state binds all 48 IDs and stores 113 values covering ball pose/velocities,
+rod shift/angle, goals and serve status; incomplete or wrong-authority
+records refuse unpublished startup. Recreation saves share the existing
+state transaction. The authored scene, actor position and unrelated
+progress remain outside the table's authority.
+
 ### Resource-admitted 3D object inventory
 
 Native document objects and 3D editor/Play bindings are not restricted to

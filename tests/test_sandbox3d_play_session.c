@@ -1368,6 +1368,119 @@ air_done:
     return pass&&henka_memory_get_allocation_count()==baseline;
 #undef AIR_TEST
 }
+static bool test_foosball_native_practice(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_scene_document *doc=NULL,*prior=NULL;henka_scene* scene=NULL;henka_physics_world* world=NULL;
+    sandbox3d_scene_document_bridge* bridge=NULL;sandbox3d_play_session* session=NULL;
+    henka_script_state_store* store=NULL;sandbox3d_foosball_binding b={0};
+    sandbox3d_foosball_view view={0},saved={0};bool ok=false,equal=false;
+    enum {N=SANDBOX3D_FOOS_BINDING_IDS+1};
+    henka_scene_document_id ids[N]={0};henka_entity entities[N]={0};
+    henka_vec3 pos[N]={{0,.8f,.35f},{0,-.01f,0},{0,.0175f,0},
+        {-.515f,.028f,0},{.515f,.028f,0},{-.325f,.043f,-.875f},{.325f,.043f,-.875f},
+        {-.325f,.043f,.875f},{.325f,.043f,.875f},{0,.045f,-.88f},{0,.045f,.88f}};
+    henka_vec3 half[N]={{.05f,.05f,.05f},{.495f,.01f,.84f},{.0175f,.0175f,.0175f},
+        {.035f,.07f,.91f},{.035f,.07f,.91f},{.17f,.07f,.035f},{.17f,.07f,.035f},
+        {.17f,.07f,.035f},{.17f,.07f,.035f},{.155f,.08f,.04f},{.155f,.08f,.04f}};
+    const unsigned counts[]={1U,2U,3U,5U,5U,3U,2U,1U};
+    const bool handles[]={false,false,true,false,true,false,true,true};
+    const float spacing[]={0.f,.32f,.26f,.16f,.16f,.26f,.32f,0.f};
+    for(unsigned row=0;row<SANDBOX3D_FOOS_ROWS;++row)
+    {
+        const unsigned i=11U+sandbox3d_foos_row_first(row);const float z=-.73f+.208f*(float)row;
+        pos[i]=(henka_vec3){0,.098f,z};half[i]=(henka_vec3){.79f,.0105f,.0105f};
+        pos[i+1U]=(henka_vec3){handles[row]?.735f:-.735f,.098f,z};half[i+1U]=(henka_vec3){.062f,.024f,.024f};
+        for(unsigned j=0;j<counts[row];++j)
+        {
+            pos[i+2U+j]=(henka_vec3){((float)j-((float)counts[row]-1.f)*.5f)*spacing[row],.098f,z};
+            half[i+2U+j]=(henka_vec3){.03f,.09f,.027f};
+        }
+    }
+#define FOOS_TEST(x) do{if(!(x)){fprintf(stderr,"Foosball Play line %d: %s\n",__LINE__,#x);goto done_foos;}}while(0)
+    FOOS_TEST(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    FOOS_TEST(henka_scene_document_create(&prior)==HENKA_SUCCESS);
+    FOOS_TEST(henka_scene_create(&scene)==HENKA_SUCCESS);
+    FOOS_TEST(henka_physics_world_create(&world)==HENKA_SUCCESS);
+    for(unsigned i=0;i<N;++i)
+    {
+        henka_scene_document_object o=henka_scene_document_object_default();o.transform.position=pos[i];
+        if(i==9U||i==10U){o.visible=false;o.renderer.enabled=false;}
+        else if(i){o.interaction.enabled=true;o.interaction.max_distance=1.5f;memcpy(o.interaction.prompt,"Foosball",sizeof("Foosball"));}
+        FOOS_TEST(henka_scene_document_add_object(doc,&o,&ids[i])==HENKA_SUCCESS);
+    }
+    b.table=ids[1];b.ball=ids[2];
+    for(unsigned i=0;i<8;++i)b.boxes[i]=ids[i+3U];
+    for(unsigned i=0;i<SANDBOX3D_FOOS_ACTORS;++i)b.actors[i]=ids[i+11U];
+    FOOS_TEST(henka_scene_document_copy(prior,doc)==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_scene_document_bridge_create(doc,scene,&bridge)==HENKA_SUCCESS);
+    for(unsigned i=0;i<N;++i)
+    {
+        entities[i]=henka_scene_create_entity(scene);
+        FOOS_TEST(entities[i]!=HENKA_INVALID_ENTITY&&sandbox3d_scene_document_bridge_bind(bridge,ids[i],entities[i])==HENKA_SUCCESS&&
+            sandbox3d_scene_document_bridge_apply_object(bridge,ids[i])==HENKA_SUCCESS);
+        FOOS_TEST(henka_scene_set_entity_local_bounds(scene,entities[i],(henka_bounds){{0,0,0},half[i]})==HENKA_SUCCESS);
+    }
+    FOOS_TEST(sandbox3d_play_session_create(bridge,world,&session)==HENKA_SUCCESS);
+    sandbox3d_foosball_binding bad=b;bad.actors[1]=bad.actors[0];
+    FOOS_TEST(sandbox3d_play_session_set_foosball(session,&bad)!=HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_set_foosball(session,&b)==HENKA_SUCCESS);
+    FOOS_TEST(henka_script_state_store_create(&store)==HENKA_SUCCESS);
+    const henka_script_state_identity other={ids[0],2U};
+    FOOS_TEST(henka_script_state_store_set(store,other,1U,(henka_script_state_value){.type=HENKA_SCRIPT_STATE_VALUE_I32,.as.i32=77})==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_set_script_state_store(session,store)==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    const henka_ray ray={{0,.8f,0},{0,-1,0}};
+    FOOS_TEST(sandbox3d_play_session_foosball_open(session,(henka_ray){{0,.8f,0},{0,1,0}},ids[0])!=HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_serve(session)!=HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_open(session,ray,ids[0])==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_input(session,8U,(henka_vec2){0})!=HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_serve(session)==HENKA_SUCCESS);
+    bool struck=false;
+    for(unsigned tick=0;tick<80U;++tick)
+    {
+        FOOS_TEST(sandbox3d_play_session_foosball_get_view(session,&view)==HENKA_SUCCESS&&view.active);
+        const float rel=view.state.ball.position.z-pos[11U+sandbox3d_foos_row_first(3U)].z;
+        henka_vec2 input={0,rel<.063f&&rel>.033f?-1.f:0.f};
+        FOOS_TEST(sandbox3d_play_session_foosball_input(session,3U,input)==HENKA_SUCCESS);
+        FOOS_TEST(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+        FOOS_TEST(sandbox3d_play_session_foosball_get_view(session,&view)==HENKA_SUCCESS);
+        if(view.state.ball_velocity.z>.3f){struck=true;break;}
+    }
+    FOOS_TEST(struck);
+    FOOS_TEST(sandbox3d_play_session_foosball_close(session)==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_get_view(session,&saved)==HENKA_SUCCESS&&!saved.active);
+    for(unsigned i=0;i<5U;++i)FOOS_TEST(sandbox3d_play_session_tick(session)==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_get_view(session,&view)==HENKA_SUCCESS&&
+        !memcmp(&view.state.ball,&saved.state.ball,sizeof(saved.state.ball)));
+    FOOS_TEST(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    FOOS_TEST(henka_scene_document_content_equal(doc,prior,&equal)==HENKA_SUCCESS&&equal);
+    henka_script_state_value value={0};bool present=false;
+    FOOS_TEST(henka_script_state_store_get(store,other,1U,&value,&present)==HENKA_SUCCESS&&present&&value.as.i32==77);
+    FOOS_TEST(sandbox3d_play_session_start(session)==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_get_view(session,&view)==HENKA_SUCCESS&&!view.active&&
+        fabsf(view.state.ball.position.z-saved.state.ball.position.z)<.000001f&&
+        fabsf(view.state.ball_velocity.z-saved.state.ball_velocity.z)<.000001f&&
+        fabsf(view.state.angles[3]-saved.state.angles[3])<.00001f);
+    FOOS_TEST(sandbox3d_play_session_foosball_open(session,ray,ids[0])==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_reset(session)==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_foosball_get_view(session,&view)==HENKA_SUCCESS&&view.state.awaiting_serve&&
+        !view.state.scores[0]&&!view.state.scores[1]&&fabsf(view.state.ball.position.z)<.00001f);
+    FOOS_TEST(sandbox3d_play_session_stop(session)==HENKA_SUCCESS);
+    const henka_script_state_identity native={b.table,UINT64_MAX};
+    FOOS_TEST(henka_script_state_store_remove(store,native,1U)==HENKA_SUCCESS);
+    FOOS_TEST(sandbox3d_play_session_start(session)==HENKA_ERROR_INVALID_ARGUMENT&&
+        sandbox3d_play_session_get_state(session)==SANDBOX3D_PLAY_SESSION_STOPPED&&
+        !sandbox3d_scene_document_bridge_is_play_locked(bridge));
+    ok=true;
+done_foos:
+    sandbox3d_play_session_destroy(session);sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_physics_world_destroy(world);henka_scene_destroy(scene);henka_scene_document_destroy(doc);henka_scene_document_destroy(prior);
+    henka_script_state_store_destroy(store);
+    return ok&&henka_memory_get_allocation_count()==baseline;
+#undef FOOS_TEST
+}
+
 static bool test_dynamic_play_inventory(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -1427,6 +1540,7 @@ done:
 int main(void)
 {
     if(!test_dynamic_play_inventory())return 1;
+    if(!test_foosball_native_practice())return 1;
     if(!test_air_hockey_native_practice())return 1;
     if(!test_billiards_native_round())return 1;
     if(!test_native_static_mesh_play())return 1;

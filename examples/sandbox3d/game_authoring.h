@@ -529,6 +529,14 @@ henka_result sandbox3d_game_authoring_air_hockey_input(sandbox3d_game_authoring*
 henka_result sandbox3d_game_authoring_air_hockey_reset(sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_air_hockey_get_view(const sandbox3d_game_authoring* authoring,
     sandbox3d_air_hockey_view* out);
+henka_result sandbox3d_game_authoring_configure_foosball(sandbox3d_game_authoring* authoring,const sandbox3d_foosball_binding* binding);
+henka_result sandbox3d_game_authoring_foosball_open(sandbox3d_game_authoring* authoring,henka_ray ray,henka_scene_document_id actor);
+henka_result sandbox3d_game_authoring_foosball_close(sandbox3d_game_authoring* authoring);
+henka_result sandbox3d_game_authoring_foosball_input(sandbox3d_game_authoring* authoring,unsigned row,henka_vec2 input);
+henka_result sandbox3d_game_authoring_foosball_serve(sandbox3d_game_authoring* authoring);
+henka_result sandbox3d_game_authoring_foosball_reset(sandbox3d_game_authoring* authoring);
+henka_result sandbox3d_game_authoring_foosball_get_view(const sandbox3d_game_authoring* authoring,sandbox3d_foosball_view* out);
+
 
 henka_result sandbox3d_game_authoring_start_play(
     sandbox3d_game_authoring* authoring);

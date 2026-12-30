@@ -9,6 +9,7 @@
 #include "door_state_binding.h"
 #include "billiards_binding.h"
 #include "air_hockey_binding.h"
+#include "foosball_binding.h"
 
 #define SANDBOX3D_ROUTE_TOKEN_BYTES 65U
 
@@ -88,6 +89,8 @@ typedef struct sandbox3d_runtime_scene
     sandbox3d_billiards_binding billiards;
     bool air_hockey_declared;
     sandbox3d_air_hockey_binding air_hockey;
+    bool foosball_declared;
+    sandbox3d_foosball_binding foosball;
     henka_script_project_state_grant* project_grants;
     size_t project_grant_count;
     sandbox3d_door_state_binding* door_states;

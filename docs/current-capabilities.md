@@ -197,6 +197,22 @@ native objects. Scene-local progress preserves both scores and all three
 physical poses and velocities; closing the table freezes the round. This is
 local practice, not networked or tournament play.
 
+### Optional native foosball practice
+
+A routed scene may declare one authored playing field, a ball, six rail
+pieces, two goal sensors, eight shafts, eight handles and 22 figures. The
+shared 3D physics solver moves linked objects through measured rod stops,
+detects physical strikes and counts a goal only on an outward crossing
+that fits the full ball through the authored goal mouth and meets a real
+goal trigger. **F** opens the table in reach, **Enter** serves,
+**Tab** cycles rods, **Left/Right** slides the selected rod, **Up/Down**
+rotates it, **G** resets the round, and **Esc** leaves the table. Both sides
+are controllable in practice; no competitive AI, multiplayer or tournament
+rules are implied. An obstructed rigid drive yields only when the native
+transaction can advance with motors stopped. Scene-local progress stores
+the physical ball state, rod positions and angles, both goal counts and
+whether the ball is awaiting a serve. The authored scene stays unchanged.
+
 ### Save and reload
 
 Save, Save As, Reload, and Open Scene use the confined, checksummed `.hscene` format. Save As creates a new project-relative scene file without overwriting an existing scene and updates the `henka.project` startup-scene selection. The scene and manifest are committed transactionally; a manifest commit failure rolls back the scene write and leaves the active authoring path unchanged. The Open Scene form also provides **Startup** to choose the project startup scene independently of the active document. It validates the selected project-relative scene and stages a project-settings change; the live scene and saved file remain unchanged. The startup selection participates in Save/Discard/Cancel: Save commits it through the project-save transaction, Discard restores the saved selection, and Cancel retains the draft. Open Scene loads an explicitly chosen project-relative scene without changing the startup-scene selection. It validates an isolated candidate before replacing the active document; a cancelled or failed load retains the current scene and authoring state. The filesystem rollback path reports the recovery location if rollback itself cannot complete.
