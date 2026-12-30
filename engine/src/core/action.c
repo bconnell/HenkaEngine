@@ -1326,26 +1326,21 @@ henka_result henka_action_execute(
                     goto mutation_done;
                 }
 
-                result.has_after_transform = true;
-                result.after_transform = next_transform;
-                result.status = HENKA_ACTION_STATUS_OK;
-                result.engine_result = HENKA_SUCCESS;
-                result.success = true;
-                if (!request->dry_run)
+                result.engine_result = henka_scene_change_entity_transform(
+                    context->scene, entity, next_transform, request->dry_run, &result.after_transform);
+                result.status = henka_action_status_from_result(result.engine_result);
+                result.success = result.engine_result == HENKA_SUCCESS;
+                result.has_after_transform = result.success;
+                if (!result.success)
                 {
-                    result.engine_result = henka_scene_set_entity_transform(context->scene, entity, next_transform);
-                    result.status = henka_action_status_from_result(result.engine_result);
-                    result.success = result.engine_result == HENKA_SUCCESS;
-                    if (result.success)
-                    {
-                        henka_scene_get_entity_transform(context->scene, entity, &result.after_transform);
-                    }
+                    henka_action_set_message(&result, "The scene rejected the transform.");
+                    goto mutation_done;
                 }
-                if (result.success && request->command == HENKA_ACTION_COMMAND_RESET_TRANSFORM)
+                if (request->command == HENKA_ACTION_COMMAND_RESET_TRANSFORM)
                 {
                     henka_action_set_message(&result, request->dry_run ? "Validated transform reset." : "Object transform reset.");
                 }
-                else if (result.success)
+                else
                 {
                     henka_action_set_message(&result, request->dry_run ? "Validated transform action." : "Object transform updated.");
                 }

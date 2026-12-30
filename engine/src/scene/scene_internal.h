@@ -17,6 +17,13 @@
 
 /* Shared action preview and scene commit. Only publish the resulting
  * world transform after all hierarchy and revision checks succeed. */
+henka_result henka_scene_change_entity_transform(
+    henka_scene* scene,
+    henka_entity entity,
+    henka_transform transform,
+    bool dry_run,
+    henka_transform* out_world);
+
 henka_result henka_scene_change_entity_parent(
     henka_scene* scene,
     henka_entity entity,

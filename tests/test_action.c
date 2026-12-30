@@ -90,6 +90,28 @@ static void henka_test_action_parenting(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.position.z, 3.0f, 0.0001f);
     HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene, child, &child_world) == HENKA_SUCCESS);
 
+    {
+        henka_action_request edit = {0};
+        const uint64_t before_revision = henka_scene_get_render_revision(scene);
+        edit.command = HENKA_ACTION_COMMAND_SET_SCALE;
+        edit.params.set_scale.entity = root;
+        edit.params.set_scale.scale = (henka_vec3){2.0f, 1.0f, 1.0f};
+        HENKA_TEST_ASSERT(henka_action_validate(actions, &edit, &result) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_TRANSFORM);
+        HENKA_TEST_ASSERT(!result.has_after_transform);
+        HENKA_TEST_ASSERT(henka_action_execute(actions, &edit, &result) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_TRANSFORM);
+        HENKA_TEST_ASSERT(!result.has_after_transform);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == before_revision);
+        edit.command = HENKA_ACTION_COMMAND_SET_ROTATION;
+        edit.params.set_rotation.entity = child;
+        edit.params.set_rotation.rotation = (henka_quat){0, 0, 0, 2};
+        HENKA_TEST_ASSERT(henka_action_validate(actions, &edit, &result) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(result.success && result.has_after_transform);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(result.after_transform.rotation.w, 1.0f, 0.000001f);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == before_revision);
+    }
+
     /* A preview must reject a cycle without disturbing the hierarchy. */
     const uint64_t revision = henka_scene_get_render_revision(scene);
     request.params.set_parent.entity = root;
