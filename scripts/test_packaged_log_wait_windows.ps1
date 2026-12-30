@@ -1009,4 +1009,101 @@ try {
     }
 }
 
+# Native expanded New Cube Details trace: the old 14-event budget reaches
+# 672 px without Actions; actual flow continues to grow as rows materialize.
+$scroll14 = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=1022 point=(1246.0,394.0) content=1946.0 viewport=540.0 delta=48.0 offset=624.0->672.0 handled=1 authored=1 document=2'
+$scroll15 = 'HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=1082 point=(1246.0,394.0) content=2048.0 viewport=540.0 delta=48.0 offset=672.0->720.0 handled=1 authored=1 document=2'
+$state14 = Get-HenkaMeasuredDetailsScrollState -Line $scroll14 -Direction 1
+$state15 = Get-HenkaMeasuredDetailsScrollState -Line $scroll15 -Direction 1
+if (-not $state14.Advanced -or $state14.AtBoundary -or $state14.Maximum -ne 1406.0 -or
+    -not $state15.Advanced -or $state15.Maximum -ne 1508.0 -or $state15.AtBoundary) {
+    throw 'Measured Details progress failed to account for live reflow beyond the old fixed attempt count.'
+}
+$bottom = Get-HenkaMeasuredDetailsScrollState -Line ($scroll15.Replace('672.0->720.0','1488.0->1508.0')) -Direction 1
+$top = Get-HenkaMeasuredDetailsScrollState -Line ($scroll15.Replace('delta=48.0','delta=-48.0').Replace('672.0->720.0','0.0->0.0')) -Direction -1
+if (-not $bottom.AtBoundary -or -not $bottom.Advanced -or -not $top.AtBoundary -or $top.Advanced) {
+    throw 'Measured Details boundary classification did not preserve the last valid row search.'
+}
+foreach ($line in @(
+    $scroll15.Replace('handled=1','handled=0'),
+    $scroll15.Replace('672.0->720.0','672.0->672.0'),
+    $scroll15.Replace('672.0->720.0','672.0->1600.0'),
+    $scroll15.Replace('delta=48.0','delta=-48.0'),
+    $scroll15.Replace('viewport=540.0','viewport=0.0'),
+    $scroll15.Replace('content=2048.0','content=NaN')
+)) {
+    $rejected = $false
+    try { $null = Get-HenkaMeasuredDetailsScrollState -Line $line -Direction 1 } catch { $rejected = $true }
+    if (-not $rejected) { throw 'Invalid/stalled Details scroll was admitted.' }
+}
+Write-Output '[pass] Real expanded Details receipts measure live reflow and reject stalled, wrong-direction, invalid or unhandled scrolls.'
+
+
+# Exercise the actual measured seeker rather than only its receipt parser.
+# This fixture models a growing native flow; no product click is synthesized.
+# Exact native application interaction is independently required by the
+# packaged product gate.
+& {
+    $finder = $checkerAst.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'Find-HenkaPackagedDetailsControl'
+    }, $true)
+    if ($null -eq $finder) { throw 'Packaged Details seeker is missing.' }
+    . ([scriptblock]::Create($finder.Extent.Text))
+    $root = Join-Path ([IO.Path]::GetTempPath()) ('henka-details-seeker-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($root) | Out-Null
+    try {
+        $automationInputPath = Join-Path $root 'input.events'
+        $stdoutPath = Join-Path $root 'stdout.log'
+        $encoding = [Text.UTF8Encoding]::new($false)
+        [IO.File]::WriteAllText($automationInputPath, '', $encoding)
+        $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=17 .* expanded=0\.$'
+        $row = 'HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=17 x=846.0 y=484.0 width=295.0 height=28.0 expanded=0.'
+        [IO.File]::WriteAllText($stdoutPath, $row + [Environment]::NewLine, $encoding)
+        $start = Get-FileLengthSafe -Path $stdoutPath
+        # This callback represents a synchronous deterministic fixture, not
+        # a timeout waiver for the real product. Shared log-wait tests above
+        # separately cover true partial writes and bounded waiting.
+        function Wait-FileContainsAfterOffset {
+            param($Path, $Pattern, $StartingOffset, $TimeoutMilliseconds)
+            $bytes = [IO.File]::ReadAllBytes($Path)
+            if ($bytes.Length -le $StartingOffset) { return $false }
+            $text = [Text.Encoding]::UTF8.GetString($bytes, [int]$StartingOffset, $bytes.Length - [int]$StartingOffset)
+            return [Regex]::IsMatch((Normalize-HenkaLogLineEndings -Text $text), $Pattern, [Text.RegularExpressions.RegexOptions]::Multiline)
+        }
+        function Send-HenkaBackgroundFramebufferScroll {
+            param($Handle, $FramebufferWidth, $FramebufferHeight, $FramebufferX, $FramebufferY, $WheelDelta)
+            if ($WheelDelta -ne -1) { throw 'Unexpected fixture scroll direction.' }
+            $nl = [Environment]::NewLine
+            [IO.File]::AppendAllText($automationInputPath, 'move 1246 394' + $nl + 'wheel 0 -1' + $nl, $encoding)
+            $record = [IO.File]::ReadAllLines($automationInputPath).Length
+            $step = [int]($record / 2)
+            if ($step -gt 17) { throw 'Measured seeker overshot the newly exposed row.' }
+            $content = if ($step -le 14) { 1946 } else { 2048 }
+            $before = ($step - 1) * 48
+            $after = $step * 48
+            $line = "HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=$record point=(1246.0,394.0) content=$content.0 viewport=540.0 delta=48.0 offset=$before.0->$after.0 handled=1 authored=1 document=2"
+            [IO.File]::AppendAllText($stdoutPath, $line + $nl, $encoding)
+            if ($step -eq 17) { [IO.File]::AppendAllText($stdoutPath, $row + $nl, $encoding) }
+            [IO.File]::AppendAllText($stdoutPath, "input_frame_complete record=$record frame=$record" + $nl, $encoding)
+        }
+        $arguments = @{
+            Handle = [IntPtr]::new(1); FramebufferWidth = 1280; FramebufferHeight = 720
+            DetailsX = 830; DetailsY = 97; DetailsWidth = 435; DetailsHeight = 540
+            StdoutPath = $stdoutPath; Pattern = $rowPattern; StartingOffset = $start
+            Description = 'fixture Actions'
+        }
+        $result = Find-HenkaPackagedDetailsControl @arguments
+        if (-not $result.Match.Success -or [IO.File]::ReadAllLines($automationInputPath).Length -ne 34) {
+            throw 'Measured seeker reused the stale pre-selection row or stopped at the old 14-scroll budget.'
+        }
+        Write-Output '[pass] Packaged Details seeker rejects stale geometry and follows newly measured extent beyond 14 native scrolls.'
+    } finally {
+        [IO.File]::Delete((Join-Path $root 'stdout.log'))
+        [IO.File]::Delete((Join-Path $root 'input.events'))
+        [IO.Directory]::Delete($root, $false)
+    }
+}
+
 exit 0

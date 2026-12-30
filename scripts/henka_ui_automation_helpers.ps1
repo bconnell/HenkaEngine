@@ -1172,6 +1172,47 @@ function Wait-FileContainsAfterOffset {
     return $false
 }
 
+# Measured Details flow scroll receipts, emitted only by the actual product.
+# Bounds may grow/shrink as native groups reflow. Do not infer progress from
+# consumed input alone, or impose a fixed count of wheel events.
+function Get-HenkaMeasuredDetailsScrollState {
+    param(
+        [Parameter(Mandatory = $true)][string]$Line,
+        [Parameter(Mandatory = $true)][ValidateSet(-1, 1)][int]$Direction
+    )
+    $number = '[-0-9.]+'
+    $pattern = '^HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=[0-9]+ point=\(' + $number + ',' + $number + '\) ' +
+        'content=(?<content>' + $number + ') viewport=(?<viewport>' + $number + ') delta=(?<delta>' + $number + ') ' +
+        'offset=(?<before>' + $number + ')->(?<after>' + $number + ') handled=(?<handled>[01]) authored=[01] document=[0-9]+$'
+    $match = [Regex]::Match($Line.Trim(), $pattern)
+    if (-not $match.Success -or $match.Groups['handled'].Value -ne '1') {
+        throw 'Details scroll did not provide a handled native receipt.'
+    }
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $content = [double]::Parse($match.Groups['content'].Value, $culture)
+    $viewport = [double]::Parse($match.Groups['viewport'].Value, $culture)
+    $delta = [double]::Parse($match.Groups['delta'].Value, $culture)
+    $before = [double]::Parse($match.Groups['before'].Value, $culture)
+    $after = [double]::Parse($match.Groups['after'].Value, $culture)
+    foreach ($value in @($content, $viewport, $delta, $before, $after)) {
+        if ([double]::IsNaN($value) -or [double]::IsInfinity($value)) { throw 'Nonfinite Details scroll receipt.' }
+    }
+    $tolerance = 0.2 # product logs tenths of a pixel
+    $maximum = [Math]::Max(0.0, $content - $viewport)
+    if ($content -lt 0.0 -or $viewport -le 0.0 -or $before -lt 0.0 -or
+        $after -lt 0.0 -or $after -gt $maximum + $tolerance -or
+        $delta * $Direction -le 0.0) {
+        throw 'Invalid Details scroll extent or direction.'
+    }
+    $advanced = ($after - $before) * $Direction -gt $tolerance
+    $atBoundary = if ($Direction -gt 0) { $after -ge $maximum - $tolerance } else { $after -le $tolerance }
+    if (-not $advanced -and -not $atBoundary) {
+        throw 'Details scroll was consumed without advancing toward the measured boundary.'
+    }
+    return [PSCustomObject]@{ Content = $content; Viewport = $viewport; Maximum = $maximum;
+        Before = $before; After = $after; Advanced = $advanced; AtBoundary = $atBoundary }
+}
+
 function ConvertFrom-HenkaAutomationDiagnosticFields {
     param(
         [Parameter(Mandatory = $true)][string]$Line,

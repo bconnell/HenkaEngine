@@ -1360,6 +1360,60 @@ function Send-HenkaBackgroundFramebufferScroll {
     }
 }
 
+function Find-HenkaPackagedDetailsControl {
+    param(
+        [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
+        [Parameter(Mandatory = $true)][int]$FramebufferWidth,
+        [Parameter(Mandatory = $true)][int]$FramebufferHeight,
+        [Parameter(Mandatory = $true)][double]$DetailsX,
+        [Parameter(Mandatory = $true)][double]$DetailsY,
+        [Parameter(Mandatory = $true)][double]$DetailsWidth,
+        [Parameter(Mandatory = $true)][double]$DetailsHeight,
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][string]$Pattern,
+        [Parameter(Mandatory = $true)][long]$StartingOffset,
+        [Parameter(Mandatory = $true)][string]$Description,
+        [switch]$Rewind
+    )
+    $offset = $StartingOffset
+    $direction = if ($Rewind) { -1 } else { 1 }
+    $scrollPattern = '^HENKA_AUTOMATION_DIAGNOSTIC details-scroll frame=[0-9]+ point=\([^\r\n]+\) content=[-0-9.]+ viewport=[-0-9.]+ delta=[-0-9.]+ offset=[-0-9.]+->[-0-9.]+ handled=[01] authored=[01] document=[0-9]+$'
+    while ($true) {
+        # A row from before the current selection/scroll is not click authority.
+        if ($direction -eq 1 -and (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $Pattern -StartingOffset $offset -TimeoutMilliseconds 350)) {
+            $control = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $Pattern
+            if ($null -ne $control) { return [PSCustomObject]@{ Match = $control; Offset = $offset } }
+        }
+        $offset = Get-FileLengthSafe -Path $StdoutPath
+        $wheelRecord = [long]([System.IO.File]::ReadAllLines($automationInputPath).Length) + 2L
+        $scrollArguments = @{
+            Handle = $Handle; FramebufferWidth = $FramebufferWidth; FramebufferHeight = $FramebufferHeight
+            FramebufferX = ($DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0))
+            FramebufferY = ($DetailsY + [Math]::Max(30.0, $DetailsHeight * 0.55))
+            WheelDelta = (-$direction)
+        }
+        Send-HenkaBackgroundFramebufferScroll @scrollArguments
+        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern ('input_frame_complete record=' + $wheelRecord + ' frame=[0-9]+') -StartingOffset $offset -TimeoutMilliseconds 5000) -or
+            -not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $scrollPattern -StartingOffset $offset -TimeoutMilliseconds 1500)) {
+            throw "The product did not complete a native Details scroll frame while locating $Description."
+        }
+        $receipt = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $scrollPattern
+        if ($null -eq $receipt) { throw "Missing measured Details scroll while locating $Description." }
+        $progress = Get-HenkaMeasuredDetailsScrollState -Line $receipt.Value -Direction $direction
+        if ($direction -lt 0) {
+            if ($progress.AtBoundary) { $direction = 1 }
+            continue
+        }
+        # The final boundary frame may expose the row. Check that frame before
+        # failing, without ever exceeding the existing input-record safety gate.
+        if (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $Pattern -StartingOffset $offset -TimeoutMilliseconds 350) {
+            $control = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $Pattern
+            if ($null -ne $control) { return [PSCustomObject]@{ Match = $control; Offset = $offset } }
+        }
+        if ($progress.AtBoundary) { throw "Object Details reached its measured bottom without exposing $Description." }
+    }
+}
+
 function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     param(
         [Parameter(Mandatory = $true)][string]$Name,
@@ -1405,7 +1459,9 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
         throw "The hidden-row selection control requires a distinct alternate object."
     }
     if ($row.Groups['hidden'].Value -ne '1') {
-        if ($row.Groups['selected'].Value -ne '1') {
+        $selectionOffset = Get-FileLengthSafe -Path $StdoutPath
+        $rewindDetails = $row.Groups['selected'].Value -eq '1'
+        if (-not $rewindDetails) {
             $rowX = [double]$row.Groups['x'].Value
             $rowY = [double]$row.Groups['y'].Value
             $rowWidth = [double]$row.Groups['width'].Value
@@ -1434,18 +1490,14 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
 
         $actionsPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_details_disclosure id=actions entity=' +
             $entity + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=28\.0 expanded=(?<expanded>[01])\.'
-        $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsPattern
-        for ($attempt = 0; $attempt -lt 14 -and $null -eq $actions; ++$attempt) {
-            Send-HenkaBackgroundFramebufferScroll `
-                -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0)) `
-                -FramebufferY ($DetailsY + [Math]::Max(30.0, $DetailsHeight * 0.55)) `
-                -WheelDelta -1.0
-            $actions = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $actionsPattern
+        $detailsSeekArguments = @{
+            Handle = $Handle; FramebufferWidth = $FramebufferWidth; FramebufferHeight = $FramebufferHeight
+            DetailsX = $DetailsX; DetailsY = $DetailsY; DetailsWidth = $DetailsWidth; DetailsHeight = $DetailsHeight
+            StdoutPath = $StdoutPath
         }
-        if ($null -eq $actions) {
-            throw "Object Details > Actions for '$Name' did not become visible after bounded, consumed scrolling."
-        }
+        $actionsEvidence = Find-HenkaPackagedDetailsControl @detailsSeekArguments -Pattern $actionsPattern -StartingOffset $selectionOffset -Description "Actions for '$Name'" -Rewind:$rewindDetails
+        $actions = $actionsEvidence.Match
+        $visibilityOffset = $actionsEvidence.Offset
         if ($actions.Groups['expanded'].Value -ne '1') {
             $actionsX = [double]$actions.Groups['x'].Value
             $actionsY = [double]$actions.Groups['y'].Value
@@ -1455,6 +1507,7 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
                 -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
                 -X $actionsX -Y $actionsY -Width $actionsWidth -Height 28.0
             $expandOffset = Get-FileLengthSafe -Path $StdoutPath
+            $visibilityOffset = $expandOffset
             Send-HenkaBackgroundFramebufferClick `
                 -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
                 -FramebufferX ($actionsX + $actionsWidth * 0.5) -FramebufferY ($actionsY + 14.0)
@@ -1468,18 +1521,8 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
 
         $visibilityPattern = '^HENKA_AUTOMATION_DIAGNOSTIC object_visibility_control entity=' +
             $entity + ' name=' + $escapedName + ' label=Hide Object visible=1 x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+)\.'
-        $visibility = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $visibilityPattern
-        for ($attempt = 0; $attempt -lt 8 -and $null -eq $visibility; ++$attempt) {
-            Send-HenkaBackgroundFramebufferScroll `
-                -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
-                -FramebufferX ($DetailsX + [Math]::Max(12.0, $DetailsWidth - 18.0)) `
-                -FramebufferY ($DetailsY + [Math]::Max(30.0, $DetailsHeight * 0.55)) `
-                -WheelDelta -1.0
-            $visibility = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $visibilityPattern
-        }
-        if ($null -eq $visibility) {
-            throw "The visible Hide Object control for '$Name' did not appear after bounded scrolling."
-        }
+        $visibilityEvidence = Find-HenkaPackagedDetailsControl @detailsSeekArguments -Pattern $visibilityPattern -StartingOffset $visibilityOffset -Description "Hide Object for '$Name'"
+        $visibility = $visibilityEvidence.Match
         $visibilityX = [double]$visibility.Groups['x'].Value
         $visibilityY = [double]$visibility.Groups['y'].Value
         $visibilityWidth = [double]$visibility.Groups['width'].Value

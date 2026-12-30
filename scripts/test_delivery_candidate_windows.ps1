@@ -32,6 +32,27 @@ function New-SyntheticPackage([string]$Name) {
     [IO.File]::WriteAllLines((Join-Path $path 'PACKAGE_INFO.txt'),[string[]]$lines,$encoding)
     return $path
 }
+# Delete only the synthetic directory link itself. Windows PowerShell 5.1
+# Remove-Item can throw a NullReferenceException on a junction (even after
+# the rejection proved the inventory gate). Use the existing package and
+# generated-lifecycle fixture convention: non-recursive .NET deletion on
+# Windows and non-recursive provider deletion for a Unix symlink.
+function Remove-OwnedFixtureDirectoryLink([string]$Path) {
+    try { $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { return }
+    if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Refusing to delete a fixture link path that is no longer a reparse point.'
+    }
+    if ([IO.Path]::DirectorySeparatorChar -eq [char]92) {
+        [IO.Directory]::Delete($Path, $false)
+    } else {
+        Remove-Item -LiteralPath $Path -Force
+    }
+    try { $null = Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { return }
+    throw 'The synthetic directory link was not retired.'
+}
+$link = $null
 function Assert-Rejected([string]$Label,[string]$Expected,[scriptblock]$Action) {
     $failed = $false
     try { & $Action | Out-Null }
@@ -77,15 +98,19 @@ try {
     Remove-Item -LiteralPath $dll
     $linkTarget = Join-Path $root 'owned-link-target'
     $null = New-Item -ItemType Directory -Path $linkTarget
-    Write-FixtureText (Join-Path $linkTarget 'sentinel.txt') 'owned fixture target'
+    $sentinel = Join-Path $linkTarget 'sentinel.txt'
+    Write-FixtureText $sentinel 'owned fixture target'
+    $sentinelHash = Get-HenkaDeliveryHash $sentinel
     $link = Join-Path $sandbox 'link'
-    $linkType = if ($env:OS -eq 'Windows_NT') { 'Junction' } else { 'SymbolicLink' }
+    $linkType = if ([IO.Path]::DirectorySeparatorChar -eq [char]92) { 'Junction' } else { 'SymbolicLink' }
     $null = New-Item -ItemType $linkType -Path $link -Target $linkTarget
     Assert-Rejected 'reparse point before descendant walk' 'Delivery package contains a reparse point' { Get-HenkaDeliveryPackageInventory $sandbox }
-    Remove-Item -LiteralPath $link -Force
-    if (-not (Test-Path -LiteralPath (Join-Path $linkTarget 'sentinel.txt') -PathType Leaf)) {
-        throw 'Removing the synthetic link unexpectedly removed its target.'
+    Remove-OwnedFixtureDirectoryLink $link
+    if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf) -or
+        (Get-HenkaDeliveryHash $sentinel) -cne $sentinelHash) {
+        throw 'Removing the synthetic link unexpectedly changed its target.'
     }
+    Write-Host '[pass] Reparse fixture cleanup removed only the link; target hash unchanged.'
     $marker = Join-Path $sandbox 'PACKAGE_INFO.txt'
     $before = [IO.File]::ReadAllText($marker)
     Write-FixtureText $marker ($before.Replace('Build configuration: Release','Build configuration: Debug'))
@@ -141,5 +166,9 @@ try {
     Assert-Rejected 'ZIP bytes changed after candidate receipt' 'Delivery archive hash or length mismatch' { Assert-HenkaDeliveryCandidate -Directory $output -Commit $commit -Tree $tree -SourceIdentity $identity -RunId '42' -RunAttempt '1' }
     Write-Host '[pass] Delivery archive contract and negative controls.'
 } finally {
+    # If the fixture failed between junction creation and ordinary cleanup,
+    # never send a tree containing that directory link to recursive removal.
+    # A failed link deletion deliberately leaves the owned fixture for review.
+    if ($null -ne $link) { Remove-OwnedFixtureDirectoryLink $link }
     Remove-Item -LiteralPath $root -Recurse -Force
 }
