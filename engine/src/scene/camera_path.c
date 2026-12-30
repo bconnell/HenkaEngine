@@ -65,14 +65,25 @@ static float blend(float a, float b, double u)
 }
 
 static const double camera_path_turn=6.283185307179586476925286766559;
-static double angular_delta(float a,float b)
+/* A rounded period multiplied by many revolutions loses the orientation.
+ * Let the math library reduce large arguments as it does for the view axes. */
+static double principal_angle(float angle)
 {
-    return remainder(remainder((double)b,camera_path_turn)-
-        remainder((double)a,camera_path_turn),camera_path_turn);
+    const double value = (double)angle;
+    if (fabs(value) <= 0.5 * camera_path_turn)
+        return value;
+    return atan2(sin(value), cos(value));
 }
-static float arc(float a,float b,double u)
+
+static double angular_delta(double start, float end)
 {
-    return (float)(remainder((double)a,camera_path_turn)+u*angular_delta(a,b));
+    return remainder(principal_angle(end) - start, camera_path_turn);
+}
+
+static float arc(float a, float b, double u)
+{
+    const double start = principal_angle(a);
+    return (float)(start + u * angular_delta(start, b));
 }
 
 /* Caller admits strictly interior elapsed and at least two keys. Exact
@@ -144,9 +155,9 @@ henka_result henka_camera_path_sample_motion(const henka_camera_path* path,
         motion.x=(((double)b->position.x-a->position.x)*factor)/duration;
         motion.y=(((double)b->position.y-a->position.y)*factor)/duration;
         motion.z=(((double)b->position.z-a->position.z)*factor)/duration;
-        motion.yaw_radians_per_second=angular_delta(a->yaw_radians,b->yaw_radians)*factor/duration;
+        motion.yaw_radians_per_second=angular_delta(principal_angle(a->yaw_radians), b->yaw_radians)*factor/duration;
         motion.pitch_radians_per_second=((double)b->pitch_radians-a->pitch_radians)*factor/duration;
-        motion.roll_radians_per_second=angular_delta(a->roll_radians,b->roll_radians)*factor/duration;
+        motion.roll_radians_per_second=angular_delta(principal_angle(a->roll_radians), b->roll_radians)*factor/duration;
         if(!isfinite(motion.x)||!isfinite(motion.y)||!isfinite(motion.z)||
             !isfinite(motion.yaw_radians_per_second)||!isfinite(motion.pitch_radians_per_second)||
             !isfinite(motion.roll_radians_per_second))return HENKA_ERROR_NUMERIC_RANGE;
