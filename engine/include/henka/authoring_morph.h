@@ -44,6 +44,13 @@ size_t henka_authoring_morph_set_get_target_count(
  * and deltas are copied. Target order is canonical by stable ID. */
 henka_result henka_authoring_morph_set_add_target(
     henka_authoring_morph_set* set, const henka_authoring_morph_target* target);
+/* Capture positions from a sculpt on this rest mesh's logical topology.
+ * Weight zero is rest and one reproduces the edited positions exactly.
+ * Appearance and UVs always come from rest. Reject unchanged shapes,
+ * changed connectivity and lossy offsets without changing the set. */
+henka_result henka_authoring_morph_set_capture(
+    henka_authoring_morph_set* set,henka_authoring_morph_id id,
+    const char* name,const henka_authoring_mesh* edited);
 /* Borrowed immutable data, valid until set mutation or destruction. */
 henka_result henka_authoring_morph_set_get_target_at(
     const henka_authoring_morph_set* set, size_t index,

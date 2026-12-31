@@ -328,3 +328,91 @@ done:
     else *out=candidate;
     return result;
 }
+
+static bool same_connectivity(const henka_authoring_mesh* rest,const henka_authoring_mesh* edited)
+{
+    const henka_authoring_mesh_counts a=henka_authoring_mesh_get_counts(rest);
+    const henka_authoring_mesh_counts b=henka_authoring_mesh_get_counts(edited);
+    if (a.vertices!=b.vertices || a.edges!=b.edges || a.faces!=b.faces) return false;
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(rest);
+    for (size_t i=0U;i<desc.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(rest,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_edge* x=henka_authoring_mesh_get_edge(rest,id);
+        const henka_authoring_edge* y=henka_authoring_mesh_get_edge(edited,id);
+        if (!y || x->vertices[0]!=y->vertices[0] || x->vertices[1]!=y->vertices[1]) return false;
+    }
+    for (size_t i=0U;i<desc.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(rest,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* x=henka_authoring_mesh_get_face(rest,id);
+        const henka_authoring_face* y=henka_authoring_mesh_get_face(edited,id);
+        if (!y || x->corner_count!=y->corner_count) return false;
+        for (size_t j=0U;j<x->corner_count;++j)
+            if (x->vertices[j]!=y->vertices[j] || x->edges[j]!=y->edges[j]) return false;
+    }
+    return true;
+}
+
+static bool exact_offset(float base,float edited,float* out)
+{
+    const double delta=(double)edited-base;
+    if (fabs(delta)>FLT_MAX) return false;
+    *out=(float)delta;
+    const double replay=(double)base+*out;
+    return fabs(replay)<=FLT_MAX && (float)replay==edited;
+}
+
+henka_result henka_authoring_morph_set_capture(
+    henka_authoring_morph_set* set,henka_authoring_morph_id id,
+    const char* name,const henka_authoring_mesh* edited)
+{
+    if (!set || !edited || !id || !usable_name(name)) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result result=geometry_validate(edited);
+    if (result!=HENKA_SUCCESS) return result;
+    if (!same_connectivity(set->rest,edited)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t slots=henka_authoring_mesh_get_desc(set->rest).max_vertices;
+    size_t count=0U;
+    henka_authoring_morph_delta* deltas=NULL;
+    /* Size the temporary buffer by the stroke footprint, not the entire mesh. */
+    for (size_t pass=0U;pass<2U;++pass)
+    {
+        size_t used=0U;
+        for (size_t i=0U;i<slots;++i)
+        {
+            henka_authoring_vertex_id vertex;
+            if (henka_authoring_mesh_get_vertex_id_at(set->rest,i,&vertex)!=HENKA_SUCCESS) continue;
+            const henka_authoring_vertex* edited_vertex=henka_authoring_mesh_get_vertex(edited,vertex);
+            if (!edited_vertex)
+            {
+                henka_free(deltas);
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            }
+            const henka_vec3 a=henka_authoring_mesh_get_vertex(set->rest,vertex)->position;
+            const henka_vec3 b=edited_vertex->position;
+            if (a.x==b.x && a.y==b.y && a.z==b.z) continue;
+            if (pass==0U) { ++count;continue; }
+            henka_vec3 delta;
+            if (!exact_offset(a.x,b.x,&delta.x) || !exact_offset(a.y,b.y,&delta.y) ||
+                !exact_offset(a.z,b.z,&delta.z))
+            {
+                henka_free(deltas);
+                return HENKA_ERROR_NUMERIC_RANGE;
+            }
+            deltas[used++]=(henka_authoring_morph_delta){vertex,delta};
+        }
+        if (pass==0U)
+        {
+            if (!count) return HENKA_ERROR_INVALID_ARGUMENT;
+            if (count>SIZE_MAX/sizeof(*deltas)) return HENKA_ERROR_NUMERIC_RANGE;
+            deltas=henka_malloc(count*sizeof(*deltas));
+            if (!deltas) return HENKA_ERROR_OUT_OF_MEMORY;
+        }
+    }
+    const henka_authoring_morph_target target={id,name,0.0f,1.0f,deltas,count};
+    result=henka_authoring_morph_set_add_target(set,&target);
+    henka_free(deltas);
+    return result;
+}

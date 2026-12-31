@@ -1,3 +1,4 @@
+#include <henka/authoring_sculpt.h>
 #include <henka/authoring_morph.h>
 #include <henka/memory.h>
 #include <float.h>
@@ -198,9 +199,48 @@ static int test_preset_roundtrip(void)
     return 0;
 }
 
+static int test_sculpt_capture(void)
+{
+    henka_authoring_mesh_desc desc={8U,12U,4U,4U};
+    henka_authoring_mesh *mesh=NULL,*result=NULL;
+    henka_authoring_morph_set* set=NULL;
+    henka_authoring_vertex_id ids[4];
+    henka_authoring_face_id face;
+    SUCCESS(henka_authoring_mesh_create(&desc,&mesh));
+    const henka_vec3 corners[]={{0,0,0},{1,0,0},{1,1,0},{0,1,0}};
+    for (size_t i=0U;i<4U;++i)
+        SUCCESS(henka_authoring_mesh_add_vertex(mesh,corners[i],(henka_vec2){0,0},0U,&ids[i]));
+    SUCCESS(henka_authoring_mesh_add_face(mesh,ids,4U,0U,true,&face));
+    SUCCESS(henka_authoring_morph_set_create(mesh,&set));
+    REQUIRE(henka_authoring_morph_set_capture(set,1U,"Lift",mesh)==HENKA_ERROR_INVALID_ARGUMENT);
+    henka_authoring_sculpt_report report;
+    henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_GRAB,{0,0,0},0.5f,
+        1.0f,{0,0,0.25f},false};
+    SUCCESS(henka_authoring_mesh_sculpt_stroke(mesh,&dab,1U,&report));
+    SUCCESS(henka_authoring_morph_set_capture(set,1U,"Lift",mesh));
+    henka_authoring_morph_target target;
+    SUCCESS(henka_authoring_morph_set_get_target_at(set,0U,&target));
+    REQUIRE(target.delta_count==1U && target.deltas[0].vertex_id==ids[0]);
+    const henka_authoring_morph_selection weight={1U,1.0f};
+    SUCCESS(henka_authoring_morph_set_evaluate(set,&weight,1U,&result));
+    REQUIRE(henka_authoring_mesh_get_vertex(result,ids[0])->position.z==0.25f);
+    REQUIRE(henka_authoring_mesh_get_face(result,face)->corner_count==4U);
+    SUCCESS(henka_authoring_mesh_set_vertex_position(mesh,ids[1],(henka_vec3){1e-9f,0,0}));
+    REQUIRE(henka_authoring_morph_set_capture(set,2U,"Lossy",mesh)==HENKA_ERROR_NUMERIC_RANGE);
+    SUCCESS(henka_authoring_mesh_remove_face(mesh,face));
+    SUCCESS(henka_authoring_mesh_set_vertex_position(mesh,ids[1],corners[1]));
+    SUCCESS(henka_authoring_mesh_add_face(mesh,ids,4U,0U,true,&face));
+    REQUIRE(henka_authoring_morph_set_capture(set,2U,"Replaced",mesh)==HENKA_ERROR_INVALID_ARGUMENT);
+    REQUIRE(henka_authoring_morph_set_get_target_count(set)==1U);
+    henka_authoring_morph_set_destroy(set);
+    henka_authoring_mesh_destroy(mesh);
+    henka_authoring_mesh_destroy(result);
+    return 0;
+}
 int main(void)
 {
     const size_t before=henka_memory_get_allocation_count();
+    REQUIRE(test_sculpt_capture()==0);
     REQUIRE(test_reconstruction()==0);
     REQUIRE(test_rejections()==0);
     REQUIRE(test_preset_roundtrip()==0);
