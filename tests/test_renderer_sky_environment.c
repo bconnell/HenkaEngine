@@ -443,6 +443,28 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
     {
         goto cleanup;
     }
+    /* A shallow upward ray still enters the authored world-space layer.
+     * At 2 degrees, a 100 m base lies beyond the old 8*100 m
+     * observer-relative cutoff, which incorrectly yielded clear sky. */
+    failure = "grazing cloud slab intersects above the horizon";
+    {
+        unsigned char grazing_clear[4] = {0};
+        unsigned char grazing_covered[4] = {0};
+        camera.pitch_radians = 0.034906585f;
+        environment.clouds.coverage = 0.0f;
+        if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+            henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, grazing_clear, &ibl_ready) || ibl_ready)
+            goto cleanup;
+        environment.clouds.coverage = 1.0f;
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, grazing_covered, &ibl_ready) || ibl_ready ||
+            (abs((int)grazing_clear[0] - (int)grazing_covered[0]) +
+             abs((int)grazing_clear[1] - (int)grazing_covered[1]) +
+             abs((int)grazing_clear[2] - (int)grazing_covered[2])) <= 10)
+            goto cleanup;
+        camera.pitch_radians = 1.2f;
+    }
     failure = "camera above cloud layer";
     camera.position.y = 1000.0f;
     if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||

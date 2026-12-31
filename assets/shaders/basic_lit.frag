@@ -775,7 +775,7 @@ bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span
     }
     float a = (shape.z - origin.y) / ray.y;
     float b = (shape.z + shape.w - origin.y) / ray.y;
-    span = vec2(max(min(a,b), 0.0), min(max(a,b), limit));
+    span = vec2(max(min(a,b), 0.0), max(a,b));
     return span.y > span.x;
 }
 float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)
