@@ -513,7 +513,10 @@ void henka_camera_set_aspect_ratio(henka_camera* camera, float aspect_ratio)
 {
     if (camera != NULL && isfinite(aspect_ratio) && aspect_ratio > 0.0f)
     {
-        camera->aspect_ratio = aspect_ratio;
+        henka_camera candidate = *camera;
+        candidate.aspect_ratio = aspect_ratio;
+        if (henka_camera_projection_is_valid(&candidate))
+            camera->aspect_ratio = aspect_ratio;
     }
 }
 
@@ -554,6 +557,10 @@ henka_result henka_camera_zoom_orthographic(
         next_height = maximum_height;
     }
 
+    henka_camera candidate = *camera;
+    candidate.orthographic_height = next_height;
+    if (!henka_camera_projection_is_valid(&candidate))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     camera->orthographic_height = next_height;
     return HENKA_SUCCESS;
 }
@@ -1196,7 +1203,10 @@ henka_result henka_camera_prepare_projection(const henka_camera* camera, int fra
         return HENKA_ERROR_INVALID_ARGUMENT;
     const henka_mat4 view = henka_camera_get_view_matrix(camera);
     const henka_mat4 projection = henka_camera_get_projection_matrix(camera);
-    out->view_projection = henka_mat4_multiply(projection, view);
+    const henka_mat4 combined = henka_mat4_multiply(projection, view);
+    for (int i = 0; i < 16; ++i)
+        if (!isfinite(combined.m[i])) return HENKA_ERROR_INVALID_ARGUMENT;
+    out->view_projection = combined;
     out->framebuffer_width = framebuffer_width;
     out->framebuffer_height = framebuffer_height;
     return HENKA_SUCCESS;

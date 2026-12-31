@@ -106,6 +106,12 @@ void henka_test_math(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(combined.m[13], 1.0 / 3.0, 0.00001);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(combined.m[14], -3.0f, 0.00001);
 
+    /* Finite opposite endpoints can have a displacement outside float range. */
+    look_at = henka_mat4_look_at((henka_vec3){FLT_MAX,0,0}, (henka_vec3){-FLT_MAX,0,0},
+        (henka_vec3){0,1,0});
+    HENKA_TEST_ASSERT(look_at.m[2] == 1.0f && look_at.m[14] == -FLT_MAX);
+    HENKA_TEST_ASSERT(look_at.m[5] == 1.0f && look_at.m[8] == -1.0f);
+
     look_at = henka_mat4_look_at((henka_vec3){0.0f, 0.0f, 5.0f}, (henka_vec3){0.0f, 0.0f, 0.0f}, (henka_vec3){0.0f, 1.0f, 0.0f});
     HENKA_TEST_ASSERT_FLOAT_CLOSE(look_at.m[14], -5.0f, 0.0001);
 

@@ -424,7 +424,15 @@ henka_mat4 henka_mat4_look_at(henka_vec3 eye, henka_vec3 target, henka_vec3 up)
     henka_vec3 recalculated_up;
     henka_mat4 result;
 
-    forward = henka_vec3_normalize(henka_vec3_subtract(target, eye));
+    /* Scale all components together only when the displacement cannot
+     * be represented directly. Retain the ordinary rendering path. */
+    const double dx = (double)target.x - eye.x;
+    const double dy = (double)target.y - eye.y;
+    const double dz = (double)target.z - eye.z;
+    const double scale = fabs(dx) > FLT_MAX || fabs(dy) > FLT_MAX || fabs(dz) > FLT_MAX
+        ? 0.5 : 1.0;
+    forward = henka_vec3_normalize((henka_vec3){
+        (float)(dx * scale), (float)(dy * scale), (float)(dz * scale)});
     right = henka_vec3_normalize(henka_vec3_cross(forward, up));
     recalculated_up = henka_vec3_cross(right, forward);
 
