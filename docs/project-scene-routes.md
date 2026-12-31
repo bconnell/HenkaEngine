@@ -309,6 +309,48 @@ speed. The author must supply units, calibration and a matching gauge
 face. This declaration shares the periodic articulation identity
 namespace, so one joint cannot simultaneously claim both modes.
 
+### Optional route-bound vehicle condensation presentation
+
+A route with cinematic travel and an explicitly authored visual rig can opt
+into the bounded native exhaust model using
+`runtime_route.<route-token>.exhaust_profile=<project-relative-settings-path>`.
+This also requires enabled ProjectState. The route's admitted entry plus
+travel duration must match the version-1 profile exactly. A missing, duplicate,
+unknown, unconfined or inconsistent field fails admission. This is a
+manifest/profile workflow, not an editor vehicle setup tool.
+
+The profile schema is explicit: `version` (1), `duration`, `max_step`,
+`tick_count`, `initial_wall_c`, `state` (entity, behavior, host-owned key),
+`grade_count`, `gear_count`, `emission_ticks`, `lifetime_ticks`,
+`kernel_resolution`, `optics`, `vehicle`, `outlet_area`, `air`, `parked_air`,
+`ignition` (`on` or `off`), `wind`, `plume`, `outlet` and `axis`. Each
+zero-based `grade.<n>` or `gear.<n>` entry stores a one-based tick and a
+sample value. Grade starts at tick 1 and ends at the exact declared tick
+count (radians, linear interpolation); gear starts at tick 1 (positive ratio,
+stepwise). The outlet is a rig-local point in meters, the local axis must
+be unit length, and wind is a world-space velocity in meters per second.
+The corresponding C descriptors in `route_exhaust_profile.h`,
+`vehicle_exhaust.h`, `plume_stream.h` and `plume_render.h` define tuple order
+and units. Do not infer manufacturer data or silently substitute calibration.
+
+The native fixed-tick route clock drives explicit gear, grade and ignition
+with sampled rig motion, temperature, ambient pressure/humidity and air
+mixing. The particle renderer uses world-space parcels with optical
+coefficients, depth sorting and the [single-scattering material](realism.md#explicit-particle-single-scattering),
+not a fixed smoke overlay. Thermal state uses a reserved host-owned binary64
+key in the project checkpoint; other project grants, clocks and door records
+cannot claim that identity. Routes using the same vehicle identity must
+agree on its thermal and vehicle calibration. Parked cooling uses elapsed
+monotonic session time, not assumed wall-clock time between launches.
+
+This is a bounded condensation and heat model, not a general CFD solver,
+a player-driven vehicle controller, an emissions-compliance model, or an
+exhaust sound system. Physical sample and save validation does not guarantee
+that a particle plume is visible to a particular camera or convincingly
+illuminated. The native `henka_route_exhaust_contract_tests` target covers
+the fixed-tick and checkpoint contracts; production appearance requires
+actual rendered inspection from a suitable view.
+
 ## Transition transaction
 
 The standalone player stages a fresh destination through the existing
@@ -352,7 +394,9 @@ HenkaSandbox3D --play-project <project-directory> --progress my-game chapter
 ```
 
 Explicit Escape outside dialogue and camera travel after a successful frame saves the active
-scene and independent visited-scene typed State in one atomic HCP2 slot.
+scene and independent visited-scene typed State in one atomic HCP2 slot. If standalone
+mouse capture is active, the first Escape releases capture without exiting;
+a fresh Escape then follows the existing save/exit path.
 Transitions never automatically write the slot. On restart the active
 canonical scene is loaded before OnStart, with its own State, and every
 stored scene must still match the declared runtime table. A later return

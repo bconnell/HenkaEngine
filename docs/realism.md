@@ -176,6 +176,8 @@ The current presentation path provides:
 
 Screen-space indirect diffuse, ambient occlusion, and SSR remain in the linear HDR target until the final exposure, tone-map, and presentation transform.
 
+Bloom extraction keeps the nonnegative linear HDR color ratios of an above-threshold highlight. The native colored-emitter regression compares the same neutral surface against a zero-emission control; red halo radiance must not subtract green or blue from surrounding pixels. This does not establish multi-scale glare or automatic exposure.
+
 Reflection falls back to environment, probe, or analytical lighting when a valid roughness attachment is unavailable.
 
 ### Fullscreen presentation geometry

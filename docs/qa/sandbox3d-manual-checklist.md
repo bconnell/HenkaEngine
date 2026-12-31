@@ -342,6 +342,38 @@ Use `--primitive-gallery` when the engineering samples are specifically under te
 - The scene should remain visible and readable.
 - The camera view should remain stable across the resize.
 
+## Standalone saved-project controls (physical desktop/laptop)
+
+Use an exact packaged native build and a disposable, owned project/save slot.
+Record the build revision, input device (mouse or touchpad), OS display scale,
+and whether the project uses a first-person controller or the historical free
+camera. This section is distinct from the editor Scene View checklist above.
+
+- Move using WASD and look using arrows only, including opposing and
+  diagonal directions. Confirm no held mouse button is required. The
+  keyboard look rate is time-scaled; diagonal input must not rotate faster.
+- Hold the right mouse button for the existing momentary look behavior.
+  Release it, then use the configured keyboard capture action (Tab by
+  default). Confirm mouse/touchpad look without holding a button.
+- Press Escape once while captured, confirm capture releases without
+  ending Play, then press Escape again and check the expected progress save.
+- While captured, enter a project's dialogue, admitted travel or supported
+  recreational interaction. Confirm capture releases; the mode owns its
+  inputs, and returning to ordinary Play does not automatically recapture.
+  A denied route attempt must not release ordinary Play capture.
+- Verify controller collision and interaction still behave after both
+  keyboard and pointer look; reopen the same disposable save as applicable.
+- Switch away from and back to the window while moving/looking, then check
+  for stuck input, unexpected pointer capture or an unintended exit. Record
+  any failure; this is a physical QA check, not a promise of a supported
+  focus transition.
+- Separately enter editor Play with a valid project controller, hide Tools,
+  use directional look and WASD, then reopen Tools and Stop. Confirm Tools
+  own input and Stop restores the editor camera and authored transforms.
+
+Record Pass, Needs Review, Fail or Not Applicable for each check, and distinguish
+actual device behavior from automated input injection.
+
 ## What to record
 
 Mark each item as `Pass`, `Needs Review`, or `Fail`.
@@ -427,8 +459,11 @@ Do not commit screenshots unless that is an intentional, reviewed part of the re
 - Production panels can detach into separate OS-level windows with close-to-redock recovery, matching controls, saved placement, and bounded title-bar drag-back recognition when a focused detached window enters the main-window envelope. Detachable Scene View remains open and requires separate manual validation if implemented later.
 - Local action and viewport interaction tests now prove more basic selection and transform outcomes, but manual QA is still required for visual feel and drag comfort.
 - Manual visual inspection is still the best way to confirm scene readability and interaction feel.
-- The packaged Windows folder is meant for local manual testing, not as a full installer or release pipeline.
-- The current persistence layer is local-only and stores simple key/value settings, not encrypted save data.
+- A verified Windows package is suitable for local manual testing and exact
+  candidate delivery; this does not constitute a public release or installer.
+- The editor preferences exercised here store local key/value settings, not
+  encrypted data. Saved-project progress has separate [player checkpoint](../project-player-progress.md)
+  and [multi-scene route](../project-scene-routes.md) contracts.
 
 ## Manual results template
 
