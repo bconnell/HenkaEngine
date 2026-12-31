@@ -186,13 +186,29 @@ henka_result henka_camera2d_validate_profile(const henka_camera2d_profile* p)
     return HENKA_SUCCESS;
 }
 
-static bool profile_snap_axis(double center,double scale,double pixels,double lo,double hi,double half,double* out)
+static bool profile_snap_axis(double center,double scale,double pixels,double lo,double hi,double half,
+    double authored_scale,double* out)
 {
     /* For a viewport larger than the authored interval, its midpoint is
      * the sole legal center (same policy as camera2d_clamp). */
     double low=lo+half,high=hi-half;
-    if (low>high) low=high=(lo+hi)*0.5;
     const double phase=pixels*0.5;
+    if (low>=high)
+    {
+        /* Test the only legal center against the authored grid first.
+         * A rounded orthographic height can shift an exact grid point
+         * across ceil/floor even when the projected pixel is unchanged. */
+        const double midpoint=(lo+hi)*0.5;
+        const double projected=midpoint*scale-phase;
+        const double authored=midpoint*authored_scale-phase;
+        const double index=projected==round(projected) ? projected : round(authored);
+        const float rounded=(float)midpoint;
+        if ((projected!=index && authored!=index) ||
+            fabs((double)rounded-midpoint)>0.000001 ||
+            fabs((double)rounded*scale-(index+phase))>0.01) return false;
+        *out=rounded;
+        return true;
+    }
     const double first=ceil(low*scale-phase),last=floor(high*scale-phase);
     if (first>last) return false;
     const double index=clamp_value(round(center*scale-phase),first,last);
@@ -245,11 +261,12 @@ henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_cam
         else
         {
             const double scale=scale_of(&view,viewport);
+            const double authored_scale=(double)p->pixels_per_unit*p->integer_zoom;
             double x,y;
             if (!profile_snap_axis(next.position.x,scale,viewport.width,p->bounds.minimum.x,p->bounds.maximum.x,
-                    viewport.width/(2.0*scale),&x) ||
+                    viewport.width/(2.0*scale),authored_scale,&x) ||
                 !profile_snap_axis(next.position.y,scale,viewport.height,p->bounds.minimum.y,p->bounds.maximum.y,
-                    viewport.height/(2.0*scale),&y) || !set_center(&view,x,y))
+                    viewport.height/(2.0*scale),authored_scale,&y) || !set_center(&view,x,y))
                 return HENKA_ERROR_NUMERIC_RANGE;
         }
         if (r!=HENKA_SUCCESS) return r;
