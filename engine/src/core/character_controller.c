@@ -833,7 +833,7 @@ henka_result henka_character_controller_sync_after_step(
     {
         return HENKA_ERROR_NUMERIC_RANGE;
     }
-    henka_physics_body_state support;
+    henka_physics_body_state support = {0};
     controller->support_sample_valid = grounded &&
         ground_body != HENKA_INVALID_PHYSICS_BODY_ID &&
         henka_physics_body_get_state(controller->world, ground_body, &support) == HENKA_SUCCESS &&
