@@ -1,4 +1,9 @@
-# Native 3D character production (staged)
+# Native 3D character production
+
+> **Status:** Native morph, skeleton, skinning and animation foundations are
+> available within their documented scope. Complete character creation, general
+> rig/animation persistence, product workflow and visual-quality acceptance
+> remain open.
 
 ## Safe character generation acceptance
 
@@ -57,11 +62,32 @@ one must exactly reproduce the sculpted positions using binary32 offsets.
 It rejects unchanged shapes, topology edits and unrepresentable offsets.
 UVs and appearance come from the rest mesh.
 
-Focused tests cover sparse replay, invalid presets, live quad preview,
-save, reload, overwrite refusal, apply, undo and redo. Preset loading and
-weight adjustment are available through the native API. Editor controls
-for importing and blending presets, clothing fitting, rig migration and
-character creator integration remain open.
+To reuse a saved preset, select an editable mesh with the matching committed
+rest positions, stable logical identities and ordered connectivity. Enter
+Vertex selection mode, expand **Sculpt Brush**, enter the saved **Morph name**
+(without the extension), then choose **Preview Saved Morph**. Finish or cancel
+any other preview first. The preview evaluates the saved selections on the
+current mesh and preserves its appearance and UVs. **Apply Brush** commits the
+shape through the ordinary authoring history; **Cancel Brush** preserves the
+original. A mismatch or invalid file leaves the current source unchanged.
+
+Focused tests cover sparse replay, invalid presets, live quad preview, save,
+reload, overwrite refusal, apply, undo and redo. Programmatic weight adjustment
+is available through the native API. General preset-library blending in the
+editor, clothing fitting, rig migration and complete character creator
+integration remain open.
+
+## Integrated regression baseline
+
+The December 31, 2026 [Windows CI baseline](https://github.com/bconnell/HenkaEngine/actions/runs/52994512602),
+merged at `6c004ecab7df09302c07d17c21f385e097428e2d`, passed the registered
+native authoring-morph, skeleton, skin-binding, skeletal-animation,
+skeletal-player and Sandbox object-authoring tests. This establishes the
+exercised runtime and scene-connected authoring contracts, not complete
+human visual acceptance, arbitrary rig/asset round-trip or packaged character
+creation. Subsequent implementation milestones retain the limitations of their
+original isolated evidence; later integrated tests supersede historical
+statements that the registered tests had not yet been executed.
 
 ## Skeletal rest hierarchy
 
@@ -93,13 +119,13 @@ The native version 1 clip file embeds its complete rest skeleton through the ske
 
 Object Details now has a Rig & Skin disclosure for the existing selected native authoring object. The form exposes bounded numeric joint names, earlier parent indices or root, positive length, local XYZ and unit quaternion XYZW. Bone navigation loads the selected joint; append, replace and remove-last publish only validated drafts. Auto Bind exposes a positive influence count or all bones; four is the editable starting value, not an engine limit. Bound hierarchies are locked; unbind requires a second explicit discard confirmation. Invalid geometry revisions keep stale weights but refuse painting and posing. Selected-vertex weight inspection displays the actual normalized influences and the radial brush controls target the selected joint. Joint preview edits operate on the last visible pose or rest pose, preserve other joints, reset a joint to rest, and cancel back to the committed rest render. Generic Apply controls exclude skin previews. Form ownership is scoped to the selected object and revision and reset on unregister and selection change.
 
-This is numeric native authoring with actual CPU-deformed mesh preview, not viewport bone gizmos or freehand/heatmap weight painting. Rig and binding data remain session-owned, with no asset manifest persistence or rig/weight undo stack yet. The scene-connected regression covers authored weight changes, posed vertex movement, painting lock during pose preview and source restoration. Native build and screenshot acceptance remain pending.
+This is numeric native authoring with actual CPU-deformed mesh preview, not viewport bone gizmos or freehand/heatmap weight painting. Rig and binding data remain session-owned, with no asset manifest persistence or rig/weight undo stack yet. The scene-connected regression covers authored weight changes, posed vertex movement, painting lock during pose preview and source restoration. Registered native regression execution is covered by the baseline above; screenshot and full interaction acceptance remain open.
 
 ## Deterministic skeletal player and crossfades
 
 The headless skeletal player is a copyable cursor borrowing immutable, caller-owned clips. It starts, seeks, pauses, resumes, advances and crossfades between clips with exactly compatible ordered rest rigs. Clamp playback pauses at its last endpoint, while loop and ping-pong use bounded canonical phase arithmetic; even UINT64_MAX elapsed ticks cannot overflow the phase or fade clocks. A positive-duration transition advances both clocks and blends local poses, then adopts the incoming clip when the fade completes. Paused fades do not advance; nested transitions and seeking during a fade are rejected. The caller must keep both clips alive and unchanged while referenced. The cursor itself owns no heap storage; sampling reuses a correctly sized initialized output, and crossfades directly combine two sparse track streams without allocating intermediate poses.
 
-The native object authoring bridge samples clips or players only for a current skin binding with the exact rest rig. Advancing a player evaluates a copy of its cursor and publishes the visible skin preview first; if evaluation or render publication fails, the previous cursor and last valid visible geometry remain. Native regressions include analytic sampling and crossfades, wrong-rig rejection, extreme clock values, visible animated vertex movement, scene revision exhaustion and cancellation back to rest. Native build and execution remain pending. This is a preview bridge, not a Scene Document animation component, automatic editor timeline, Play integration, or animation state graph.
+The native object authoring bridge samples clips or players only for a current skin binding with the exact rest rig. Advancing a player evaluates a copy of its cursor and publishes the visible skin preview first; if evaluation or render publication fails, the previous cursor and last valid visible geometry remain. Native regressions include analytic sampling and crossfades, wrong-rig rejection, extreme clock values, visible animated vertex movement, scene revision exhaustion and cancellation back to rest. Registered native skeletal-player and object-authoring regression execution is covered by the baseline above. This is a preview bridge, not a Scene Document animation component, automatic editor timeline, Play integration, or animation state graph.
 
 ## Native animation timeline and clip draft ownership
 
@@ -121,7 +147,7 @@ Regression source exercises sparse logical IDs, exact custom-weight roundtrip, a
 
 Rig & Skin now exposes an explicit named HSKN file under the confined engine user-data characters directory. Save / Replace Rest Binding stores the immutable rest mesh, rig and painted weights rather than baking the current display pose. A stale binding can be saved explicitly as its last bound rest snapshot. Import creates a separate native scene entity and authoring bridge from the embedded source, retains the restored rig/weights, registers the object and binds the normal static authoring collider when physics is available. Failure removes only the newly created entity and its owned state. Selection does not change midway through Details traversal; select the imported character in the hierarchy. Play-locked imports are refused. Existing geometry, selection, history, clip and character objects are not overwritten.
 
-This is independent scene character import/export, not a multi-clip character package, Asset Browser, Scene Document or native asset-manifest integration. Runtime material asset references must remain resolvable. Native test source exercises saving during a pose preview, rest-source restoration, separate object ownership and independent visible deformation. Native execution and graphical acceptance remain pending.
+This is independent scene character import/export, not a multi-clip character package, Asset Browser, Scene Document or native asset-manifest integration. Runtime material asset references must remain resolvable. Native test source exercises saving during a pose preview, rest-source restoration, separate object ownership and independent visible deformation. Registered native regression execution is covered by the baseline above; broader graphical acceptance remains open.
 
 ### Viewport rig selection
 
@@ -167,7 +193,7 @@ and pin draft mutations. Resume uses the same cursor, not a restart. Explicit
 cancel restores rest. The slot list, target slot, fade duration and transition
 progress are exposed in the native panel. This is a bounded session library
 with individual clip files, not a persisted transition graph or full character
-package. Native build, runtime and graphical acceptance remain pending.
+package. The registered native clip/player tests are covered by the baseline above; broader runtime integration and graphical acceptance remain open.
 
 ### Bounded inverse kinematics
 

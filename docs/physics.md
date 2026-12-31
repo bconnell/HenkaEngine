@@ -215,6 +215,20 @@ Continuous mode and both body sweep queries also cover existing static triangle 
 
 The existing 3D character controller participates automatically when its caller opts the shared world into CCD; it still uses prepare, one world fixed step, and sync, with no extra scene transform writer. Regression sources exercise the actual linked controller against a thin AABB and static mesh, high-speed tangential travel, and exact scene synchronization. An elastic two-wall test intentionally exhausts the impact budget, compares the full existing rollback snapshot, then retries with a feasible velocity. Query tests cover rounded-corner near misses, reciprocal filtering and invalid input failure without changing output. These runtime regressions are covered by the native aggregate test suite. Dedicated packaged CCD interaction proof remains outstanding.
 
+## Integrated regression baseline and implementation milestones
+
+The December 31, 2026 [Windows CI baseline](https://github.com/bconnell/HenkaEngine/actions/runs/52994512602),
+merged at `6c004ecab7df09302c07d17c21f385e097428e2d`, passed the registered
+`henka_tests` aggregate (including the runtime constraint, heightfield CCD,
+oriented-box, compound, contact manifold, warm-start, simultaneous-impact,
+character step/snap and kinematic-platform cases), dedicated physics/controller
+and Game Authoring suites. The headings and descriptions below preserve the
+implementation milestones and their original scoped acceptance boundaries.
+Historical references to pending native execution do not mean that registered
+integrated tests are still unrun. General angular rolling/resting convergence,
+full graphical authoring/persistence for compound bodies and joints, packaged
+production scenarios, and measured physical-device performance remain open.
+
 ## Staged runtime constraints
 
 The runtime world owns up to 64 stable-ID distance, damped spring, fixed, hinge and slider joints. Local anchors participate in point velocity and effective mass through angular Jacobians. Fixed and slider joints preserve the captured relative orientation; a hinge aligns its two local axes but leaves twist free; a slider constrains transverse anchor motion and optionally limits signed travel. Springs use a single implicit damped update, while hard rows use 16 bounded sequential velocity iterations before motion. Bias correction is bounded, rather than teleporting linked bodies or projecting them through colliders. Angular rows use sphere inertia and capsule axial inertia, and respect the existing upright capsule and unrotated AABB geometry limits. This is a velocity-level runtime solver, not a fully coupled iterative contact-and-joint solver; contact impulses may introduce joint error corrected on subsequent ticks. No authored persistence, breakable joints, motors or joint editing UI is claimed. Runtime joint configuration survives reset; deleting an endpoint removes only incident joints. Native acceptance pending.

@@ -197,14 +197,18 @@ jobs:
 
       - name: Run tests
         shell: powershell
-        # Actual complete Windows runs exceed fifteen minutes with the expanded
-        # native editor/scene suite. Keep a bounded 25-minute command and avoid
-        # rebuilding the already-proven candidate in this test step.
-        timeout-minutes: 27
+        # The full Debug inventory took 1168 seconds in the preceding green
+        # run. Two later runners reached tests 201 and 203 at the 1500-second
+        # suite deadline, with progress approximately 34% slower across the
+        # unchanged early tests. The measured projection is about 1566 seconds.
+        # Allow bounded 1680 seconds for the complete suite, with 120 seconds
+        # for its surrounding step. Keep CTest's 300-second per-test limit,
+        # exact prepared-inventory check and the overall job deadline unchanged.
+        timeout-minutes: 30
         run: |
           $env:HENKA_STORE_FRAMES = Join-Path $env:RUNNER_TEMP "henka-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $env:HENKA_STORE_FRAMES -ErrorAction Stop | Out-Null
-          .\scripts\test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500
+          .\scripts\test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1680
           foreach ($view in 'shop','aisle','checkout','forecourt','aisle-edit') {
             if (!(Test-Path -LiteralPath (Join-Path $env:HENKA_STORE_FRAMES "$view.png") -PathType Leaf)) {
               throw "Missing native store frame $view"

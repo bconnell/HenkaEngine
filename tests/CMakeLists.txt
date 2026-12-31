@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/../examples/sandbox3d/route_exhaust_sources.cmake")
+
 # Release test binaries must keep their assertions active. The engine and
 # application targets retain the normal NDEBUG optimization contract, but a
 # test binary that compiles out its checks can hide both regressions and
@@ -178,6 +180,13 @@ add_executable(henka_sandbox3d_route_travel_tests test_sandbox3d_route_travel.c
 target_link_libraries(henka_sandbox3d_route_travel_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_sandbox3d_route_travel_tests)
 add_test(NAME henka_sandbox3d_route_travel_tests COMMAND henka_sandbox3d_route_travel_tests)
+add_executable(henka_route_exhaust_contract_tests
+    test_route_exhaust_contract.c
+    ../examples/sandbox3d/project_route_travel.c
+    ${HENKA_ROUTE_EXHAUST_MODEL_SOURCES})
+target_link_libraries(henka_route_exhaust_contract_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_route_exhaust_contract_tests)
+add_test(NAME henka_route_exhaust_contract_tests COMMAND henka_route_exhaust_contract_tests)
 if(HENKA_BUILD_CLIENT)
     add_executable(henka_camera_path_render_tests test_camera_path_render.c)
     target_link_libraries(henka_camera_path_render_tests PRIVATE henka)
@@ -632,6 +641,8 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/project_routes.c
     ../examples/sandbox3d/project_screen_runtime.c
     ../examples/sandbox3d/project_route_travel.c
+    ${HENKA_ROUTE_EXHAUST_MODEL_SOURCES}
+    ${HENKA_ROUTE_EXHAUST_RENDER_SOURCES}
     ../examples/sandbox3d/project_save_transaction.c
     ../examples/sandbox3d/audio_runtime.c
     ../examples/sandbox3d/editor_font_bootstrap.c
@@ -820,6 +831,7 @@ if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
         ../examples/sandbox3d/project_scene_catalog.c
         ../examples/sandbox3d/project_routes.c
         ../examples/sandbox3d/project_route_travel.c
+        ${HENKA_ROUTE_EXHAUST_MODEL_SOURCES}
         test_sandbox3d_project_routes.c)
     target_link_libraries(henka_sandbox3d_project_routes_tests PRIVATE henka)
     if(TARGET SDL3::SDL3)

@@ -6,6 +6,7 @@
 #include "script_state_internal.h"
 
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +42,24 @@ static bool henka_script_state_identity_is_valid(
     return identity.entity_id != 0U && identity.behavior_id != 0U;
 }
 
+/* The on-disk representation holds the numeric binary64 bits in two
+ * little-endian words, not native double alignment or byte order. */
+_Static_assert(sizeof(double)==sizeof(uint64_t) && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024 && FLT_RADIX==2,
+    "Host float64 State requires IEEE binary64.");
+
+static double state_float64_decode(const uint32_t words[2])
+{
+    const uint64_t bits=(uint64_t)words[0]|((uint64_t)words[1]<<32U);
+    double value;
+    memcpy(&value,&bits,sizeof(value));
+    return value;
+}
+
+static bool state_type_is_host(henka_script_state_value_type type)
+{
+    return type==HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS || type==HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64;
+}
+
 static bool henka_script_state_value_is_valid(
     henka_script_state_value value)
 {
@@ -51,6 +70,8 @@ static bool henka_script_state_value_is_valid(
         case HENKA_SCRIPT_STATE_VALUE_I32:
         case HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS:
             return true;
+        case HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64:
+            return isfinite(state_float64_decode(value.as.float64_words)) != 0;
         case HENKA_SCRIPT_STATE_VALUE_FLOAT32:
             return isfinite(value.as.f32) != 0;
         case HENKA_SCRIPT_STATE_VALUE_VEC3:
@@ -188,7 +209,7 @@ henka_result henka_script_state_store_set(
     else
     {
         const henka_script_state_value old=store->entries[index].value;
-        if((old.type==HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS)!=(value.type==HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS))
+        if(old.type!=value.type && (state_type_is_host(old.type)||state_type_is_host(value.type)))
             return HENKA_ERROR_INVALID_STATE;
         if(old.type==HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS &&
             (value.as.time_ns_words[1]<old.as.time_ns_words[1] ||
@@ -381,6 +402,45 @@ size_t henka_script_state_store_get_host_time_count(const henka_script_state_sto
     return count;
 }
 
+henka_result henka_script_state_store_set_host_float64(henka_script_state_store* store,
+    henka_script_state_identity identity,uint32_t key,double value)
+{
+    if(!isfinite(value))return HENKA_ERROR_INVALID_ARGUMENT;
+    uint64_t bits=0U;
+    memcpy(&bits,&value,sizeof(bits));
+    return henka_script_state_store_set(store,identity,key,(henka_script_state_value){HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64,
+        {.float64_words={(uint32_t)bits,(uint32_t)(bits>>32U)}}});
+}
+
+henka_result henka_script_state_store_get_host_float64(const henka_script_state_store* store,
+    henka_script_state_identity identity,uint32_t key,double* out,bool* present)
+{
+    if(!out||!present)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=0.0;*present=false;
+    henka_script_state_value value={0};
+    const henka_result result=henka_script_state_store_get(store,identity,key,&value,present);
+    if(result!=HENKA_SUCCESS)return result;
+    if(*present && value.type!=HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64)
+    {*present=false;return HENKA_ERROR_INVALID_STATE;}
+    if(*present)*out=state_float64_decode(value.as.float64_words);
+    return HENKA_SUCCESS;
+}
+
+size_t henka_script_state_store_get_host_float64_count(const henka_script_state_store* store)
+{
+    size_t count=0U;
+    if(store)
+        for(size_t i=0U;i<store->count;++i)
+            if(store->entries[i].value.type==HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64)++count;
+    return count;
+}
+
+static bool state_store_has_host_values(const henka_script_state_store* store)
+{
+    return henka_script_state_store_get_host_time_count(store)!=0U ||
+        henka_script_state_store_get_host_float64_count(store)!=0U;
+}
+
 static void henka_script_state_encode_entry(
     unsigned char* destination,
     const henka_script_state_entry* entry)
@@ -401,6 +461,10 @@ static void henka_script_state_encode_entry(
         case HENKA_SCRIPT_STATE_VALUE_FLOAT32:
             henka_script_state_write_float(destination + 24U, entry->value.as.f32);
             break;
+        case HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64:
+            henka_script_state_write_u32(destination+24U,entry->value.as.float64_words[0]);
+            henka_script_state_write_u32(destination+28U,entry->value.as.float64_words[1]);
+            break;
         case HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS:
             henka_script_state_write_u32(destination+24U,entry->value.as.time_ns_words[0]);
             henka_script_state_write_u32(destination+28U,entry->value.as.time_ns_words[1]);
@@ -416,7 +480,7 @@ static void henka_script_state_encode_entry(
 }
 
 static bool henka_script_state_decode_entry(
-    const unsigned char* source,bool host_time,
+    const unsigned char* source,henka_script_state_value_type max_type,
     henka_script_state_entry* out_entry)
 {
     const uint32_t type = henka_script_state_read_u32(source + 20U);
@@ -428,7 +492,7 @@ static bool henka_script_state_decode_entry(
             henka_script_state_read_u64(source + 8U)}) ||
         henka_script_state_read_u32(source + 16U) == 0U ||
         type <= HENKA_SCRIPT_STATE_VALUE_NONE ||
-        type > (uint32_t)(host_time?HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS:HENKA_SCRIPT_STATE_VALUE_VEC3))
+        type > (uint32_t)max_type)
     {
         return false;
     }
@@ -452,6 +516,11 @@ static bool henka_script_state_decode_entry(
             break;
         case HENKA_SCRIPT_STATE_VALUE_FLOAT32:
             out_entry->value.as.f32 = henka_script_state_read_float(source + 24U);
+            break;
+        case HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64:
+            if(henka_script_state_read_u32(source+32U)!=0U)return false;
+            out_entry->value.as.float64_words[0]=scalar;
+            out_entry->value.as.float64_words[1]=henka_script_state_read_u32(source+28U);
             break;
         case HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS:
             if(henka_script_state_read_u32(source+32U)!=0U)return false;
@@ -497,7 +566,7 @@ static henka_result henka_script_state_write_stream(FILE* file, const void* cont
 
 /* HKS1 payload authority, shared by editor sidecars and restart checkpoints. */
 static henka_result henka_script_state_encode(
-    const henka_script_state_store* store,unsigned char* buffer,size_t capacity,size_t* out_size,bool allow_host_time)
+    const henka_script_state_store* store,unsigned char* buffer,size_t capacity,size_t* out_size,bool allow_host_values)
 {
     size_t size;
     if (!store || store->count>HENKA_SCRIPT_STATE_MAX_VALUES ||
@@ -505,8 +574,11 @@ static henka_result henka_script_state_encode(
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_script_state_write_u32(buffer,HENKA_SCRIPT_STATE_MAGIC);
     const bool host_time=henka_script_state_store_get_host_time_count(store)!=0U;
-    if(host_time && !allow_host_time)return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_script_state_write_u32(buffer+4U,host_time?HENKA_SCRIPT_STATE_HOST_TIME_FORMAT_VERSION:HENKA_SCRIPT_STATE_FORMAT_VERSION);
+    const bool host_float64=henka_script_state_store_get_host_float64_count(store)!=0U;
+    if((host_time||host_float64)&&!allow_host_values)return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint32_t version=host_float64?HENKA_SCRIPT_STATE_HOST_FLOAT64_FORMAT_VERSION:
+        host_time?HENKA_SCRIPT_STATE_HOST_TIME_FORMAT_VERSION:HENKA_SCRIPT_STATE_FORMAT_VERSION;
+    henka_script_state_write_u32(buffer+4U,version);
     henka_script_state_write_u32(buffer+8U,(uint32_t)store->count);
     henka_script_state_write_u32(buffer+12U,0U);
     for (size_t index=0U;index<store->count;++index)
@@ -522,14 +594,17 @@ static henka_result henka_script_state_encode(
 }
 
 static henka_result henka_script_state_decode(
-    henka_script_state_store* store,const unsigned char* buffer,size_t size,bool allow_host_time)
+    henka_script_state_store* store,const unsigned char* buffer,size_t size,bool allow_host_values)
 {
     size_t expected;
     if(size<HENKA_SCRIPT_STATE_HEADER_BYTES)return HENKA_ERROR_INVALID_ARGUMENT;
     const uint32_t version=henka_script_state_read_u32(buffer+4U);
     const bool host_time=version==HENKA_SCRIPT_STATE_HOST_TIME_FORMAT_VERSION;
+    const bool host_float64=version==HENKA_SCRIPT_STATE_HOST_FLOAT64_FORMAT_VERSION;
+    const henka_script_state_value_type max_type=host_float64?HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64:
+        host_time?HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS:HENKA_SCRIPT_STATE_VALUE_VEC3;
     if(henka_script_state_read_u32(buffer)!=HENKA_SCRIPT_STATE_MAGIC ||
-        (version!=HENKA_SCRIPT_STATE_FORMAT_VERSION && (!host_time || !allow_host_time)) ||
+        (version!=HENKA_SCRIPT_STATE_FORMAT_VERSION && ((!host_time&&!host_float64)||!allow_host_values)) ||
         henka_script_state_read_u32(buffer+12U)!=0U)
         return HENKA_ERROR_INVALID_ARGUMENT;
     const uint32_t count=henka_script_state_read_u32(buffer+8U);
@@ -542,14 +617,16 @@ static henka_result henka_script_state_decode(
     for (size_t index=0U;index<(size_t)count;++index)
     {
         henka_script_state_entry entry;
-        if (!henka_script_state_decode_entry(buffer+position,host_time,&entry) ||
+        if (!henka_script_state_decode_entry(buffer+position,max_type,&entry) ||
             henka_script_state_find_index(candidate,entry.identity,entry.key)!=SIZE_MAX)
         { result=HENKA_ERROR_INVALID_ARGUMENT; break; }
         result=henka_script_state_store_set(candidate,entry.identity,entry.key,entry.value);
         if (result!=HENKA_SUCCESS) break;
         position+=HENKA_SCRIPT_STATE_RECORD_BYTES;
     }
-    if(result==HENKA_SUCCESS && host_time!=(henka_script_state_store_get_host_time_count(candidate)!=0U))
+    if(result==HENKA_SUCCESS &&
+        (host_float64!=(henka_script_state_store_get_host_float64_count(candidate)!=0U) ||
+         (!host_float64 && host_time!=(henka_script_state_store_get_host_time_count(candidate)!=0U))))
         result=HENKA_ERROR_INVALID_ARGUMENT;
     if (result==HENKA_SUCCESS && store) *store=*candidate;
     henka_script_state_store_destroy(candidate);
@@ -963,7 +1040,7 @@ static henka_result henka_progress_insert_owned(henka_script_progress* progress,
 henka_result henka_script_progress_put_scene(henka_script_progress* progress,const char* scene,
     const henka_script_state_store* store)
 {
-    if (!progress || !store || henka_script_state_store_get_host_time_count(store)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!progress || !store || state_store_has_host_values(store)) return HENKA_ERROR_INVALID_ARGUMENT;
     size_t length=0U;
     henka_result result=henka_progress_validate_scene(scene,&length);
     char stable_scene[HENKA_CHECKPOINT_SCENE_PATH_BYTES+1U];
@@ -978,7 +1055,7 @@ henka_result henka_script_progress_put_scene(henka_script_progress* progress,con
 henka_result henka_script_progress_replace_existing_scene(henka_script_progress* progress,
     const char* scene,const henka_script_state_store* store)
 {
-    if (!progress || !scene || !store || henka_script_state_store_get_host_time_count(store)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!progress || !scene || !store || state_store_has_host_values(store)) return HENKA_ERROR_INVALID_ARGUMENT;
     /* Only an exact already-validated key is accepted. Do not normalize or
      * allocate during the post-retirement commit. */
     for (size_t i=0U;i<progress->count;++i)
@@ -1083,11 +1160,11 @@ static henka_result henka_progress_write_body(henka_progress_stream* stream,cons
 /* A single canonical HKS payload decoder for named scene and explicit
  * project domains. No scene key can be reinterpreted as project State. */
 static henka_result henka_progress_decode_store(const unsigned char* payload,size_t length,
-    bool allow_host_time,henka_script_state_store** out)
+    bool allow_host_values,henka_script_state_store** out)
 {
     henka_script_state_store* store=NULL;
     henka_result result=henka_script_state_store_create(&store);
-    if (result==HENKA_SUCCESS) result=henka_script_state_decode(store,payload,length,allow_host_time);
+    if (result==HENKA_SUCCESS) result=henka_script_state_decode(store,payload,length,allow_host_values);
     for (size_t j=1U;result==HENKA_SUCCESS && j<store->count;++j)
         if (henka_progress_state_entry_compare(&store->entries[j-1U],&store->entries[j])>=0)
             result=HENKA_ERROR_INVALID_ARGUMENT;
@@ -1243,11 +1320,11 @@ typedef struct henka_progress_write_context
 } henka_progress_write_context;
 
 static henka_result henka_progress_encode_store(const henka_script_state_store* store,
-    unsigned char* payload,size_t capacity,size_t* length,bool allow_host_time)
+    unsigned char* payload,size_t capacity,size_t* length,bool allow_host_values)
 {
     henka_script_state_store ordered=*store;
     qsort(ordered.entries,ordered.count,sizeof(ordered.entries[0]),henka_progress_state_entry_compare);
-    return henka_script_state_encode(&ordered,payload,capacity,length,allow_host_time);
+    return henka_script_state_encode(&ordered,payload,capacity,length,allow_host_values);
 }
 
 static henka_result henka_progress_write(FILE* file,const void* raw)

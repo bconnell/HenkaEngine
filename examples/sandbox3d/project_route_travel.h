@@ -65,6 +65,10 @@ typedef struct sandbox3d_route_travel
  * validation occurs after all fields have been collected, so manifest field
  * order is immaterial. Unrelated existing route fields return handled=false.
  * Malformed aliases within our namespaces are handled and rejected. */
+/* Shared strict C-locale decimal tuple parser for authored route data.
+ * Exactly count fields separated by commas; no whitespace, nonfinites,
+ * underflow-to-zero or trailing data. No changes to out on rejection. */
+henka_result sandbox3d_route_parse_decimal_list(const char* text,double* out,size_t count);
 henka_result sandbox3d_route_travel_field(sandbox3d_route_travel* declaration,
     const char* field,const char* value,bool* handled);
 void sandbox3d_route_travel_dispose(sandbox3d_route_travel* declaration);
@@ -81,6 +85,9 @@ henka_result sandbox3d_route_travel_compile(const sandbox3d_route_travel* declar
  * zero at the declared time; later authored times shift without a snap.
  * Without entry_seconds an exact matching start pose is mandatory. Failure
  * preserves the camera/declaration/output; no authority or scene is changed. */
+/* Exact final time of an already validated declared entry path, including
+ * the explicit entry interval if present. */
+henka_result sandbox3d_route_travel_entry_duration(const sandbox3d_route_travel*,double*);
 henka_result sandbox3d_route_travel_compile_entry(const sandbox3d_route_travel* declaration,
     const henka_camera* live_camera,henka_camera_path** out_path);
 

@@ -505,6 +505,7 @@ struct henka_shader
 {
     struct henka_renderer* renderer;
     bool asset_manager_owned;
+    bool supports_particle_scattering;
     void* backend_data;
 };
 

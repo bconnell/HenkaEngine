@@ -600,6 +600,15 @@ Adoption validates:
 
 The asset manager owns the adopted definition and its identity. Generated runtime definitions have no source-file reload path.
 
+Native `.material` version 3 also supports enabled four-layer definitions with
+validated values and reloadable project-root texture dependencies. Version 2
+remains the non-terrain writer. Source-backed layer definitions can be saved,
+loaded, and transactionally refreshed through the same asset-manager identity;
+generated runtime-only texture handles cannot be serialized as durable source
+references. This persists layer definitions, not region geometry or painted
+weights. See [native material definitions](model-loading.md#manager-owned-material-assets)
+for the format and ownership boundary.
+
 ## Sandbox authoring workflow
 
 The Sandbox reference scene seeds four deterministic regions under the persistent `terrain-sandbox-v2` storage root.

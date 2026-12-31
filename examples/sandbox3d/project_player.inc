@@ -9,6 +9,7 @@
 #include "project_routes.h"
 #include "project_screen_runtime.h"
 #include "project_residence_clock.h"
+#include "project_exhaust_player.h"
 
 /* Application-owned automation observes the actual current controller/camera,
  * never a synthetic input or a separate gameplay authority. Only changed
@@ -75,6 +76,7 @@ typedef struct sandbox3d_project_player
     sandbox3d_automation_frame_capture* frame_capture;
     sandbox3d_project_dialogue_summary_runtime summary;
     sandbox3d_project_residence_clock residence;
+    sandbox3d_project_exhaust_player exhaust;
     const sandbox3d_runtime_route* travel_route;
     henka_camera_path* travel_path;
     henka_camera_path_player* travel_player;
@@ -640,6 +642,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
     player->project_state=candidate.project_state;
     player->dialogue=candidate.dialogue;candidate=(sandbox3d_project_route_candidate){0};
     player->route_scene=destination;
+    sandbox3d_project_exhaust_pause(&player->exhaust); /* loading is not active parked time */
     sandbox3d_project_hud_release(&player->state_hud);
     if (destination->hud_count)
     {
@@ -732,6 +735,7 @@ static bool sandbox3d_project_player_rig_revision_capacity(const henka_scene* sc
  * and propagate the failure. */
 static henka_result sandbox3d_project_player_release_travel(sandbox3d_project_player* player)
 {
+    const henka_result exhaust_result=sandbox3d_project_exhaust_release(&player->exhaust,player->project_state);
     henka_result result=sandbox3d_route_visual_rig_validate(player->travel_rig);
     const sandbox3d_route_travel* travel=player->travel_route?&player->travel_route->travel:NULL;
     const bool articulated=travel && travel->rig_articulation_count;
@@ -758,7 +762,7 @@ static henka_result sandbox3d_project_player_release_travel(sandbox3d_project_pl
     henka_camera_path_destroy(player->travel_path);
     player->travel_player=NULL;player->travel_path=NULL;player->travel_route=NULL;
     player->travel_sample=0U;player->travel_final_submitted=false;
-    return result;
+    return result==HENKA_SUCCESS?exhaust_result:result;
 }
 
 static henka_result sandbox3d_project_player_begin_travel(henka_engine* engine,
@@ -806,6 +810,17 @@ static henka_result sandbox3d_project_player_begin_travel(henka_engine* engine,
             result=henka_camera_path_player_begin_filtered(player->travel_path,scene,
                 sandbox3d_route_visual_rig_filter_camera,player->travel_rig,&player->travel_player);
         else result=henka_camera_path_player_begin(player->travel_path,scene,&player->travel_player);
+    }
+    if(result==HENKA_SUCCESS && route->exhaust)
+    {
+        henka_camera_path_player_state state;
+        double elapsed=0,duration=0;
+        result=henka_camera_path_player_get(player->travel_player,&state,&elapsed,&duration);
+        if(result==HENKA_SUCCESS)
+            result=sandbox3d_project_exhaust_begin(&player->exhaust,engine,scene,route->exhaust,
+                player->travel_rig,player->project_state,duration);
+        /* The opted-in controller's GPU/storage setup is not driving time. */
+        if(result==HENKA_SUCCESS)result=henka_time_monotonic_now_ns(&player->travel_sample);
     }
     if(result!=HENKA_SUCCESS)
     {
@@ -907,6 +922,8 @@ static henka_result sandbox3d_project_player_travel_frame(henka_engine* engine,
     if(result==HENKA_SUCCESS)result=henka_camera_path_player_get(player->travel_player,&state,&path_elapsed,&duration);
     if(result==HENKA_SUCCESS)result=henka_scene_get_camera(scene,&camera);
     if(result==HENKA_SUCCESS && !adjusted && !articulated)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,path_elapsed);
+    if(result==HENKA_SUCCESS)result=sandbox3d_project_exhaust_advance(&player->exhaust,path_elapsed,&camera,
+        sandbox3d_automation_input_is_owned());
     if(result!=HENKA_SUCCESS)return result;
     if(width>0 && height>0)
     {
@@ -988,6 +1005,11 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             player->result=HENKA_ERROR_INVALID_STATE;henka_engine_request_exit(engine);return;
         }
         player->result=sandbox3d_project_residence_now(&player->residence,player->route_scene,player->project_state,NULL);
+        if(player->result!=HENKA_SUCCESS){henka_engine_request_exit(engine);return;}
+    }
+    if(!player->check)
+    {
+        player->result=sandbox3d_project_exhaust_parked_now(&player->exhaust,player->project_state);
         if(player->result!=HENKA_SUCCESS){henka_engine_request_exit(engine);return;}
     }
     if (player->route_render_pending)
@@ -1427,6 +1449,9 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         }
         if(result==HENKA_SUCCESS)result=sandbox3d_project_routes_validate_clock_state(routes,player.project_state);
         if(result==HENKA_SUCCESS)result=sandbox3d_project_routes_validate_door_state(routes,player.project_state);
+        if(result==HENKA_SUCCESS)result=sandbox3d_project_routes_validate_exhaust_state(routes,player.project_state);
+        if(result==HENKA_SUCCESS)result=sandbox3d_project_exhaust_initialize(&player.exhaust,engine,
+            routes,player.project_state,check);
         if(result==HENKA_SUCCESS && !check)result=sandbox3d_project_residence_prepare(player.route_scene,player.project_state);
         if (result==HENKA_SUCCESS) result=henka_script_progress_put_project_state(snapshots,player.project_state);
     }
@@ -1525,6 +1550,7 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         }
         sandbox3d_game_authoring_destroy(player.coordinator);
     }
+    sandbox3d_project_exhaust_destroy_retired(&player.exhaust);
     sandbox3d_screen_retire(&player.screens);
     if (player.audio) sandbox3d_audio_runtime_destroy(player.audio);
     if (player.edit) henka_scene_destroy(player.edit);

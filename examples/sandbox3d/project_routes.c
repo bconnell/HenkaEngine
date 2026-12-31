@@ -699,6 +699,13 @@ static henka_result route_field(sandbox3d_runtime_route* route,const char* field
     bool handled=false;
     const henka_result travel_result=sandbox3d_route_travel_field(&route->travel,field,value,&handled);
     if (handled || travel_result!=HENKA_SUCCESS) return travel_result;
+    if(!strcmp(field,"exhaust_profile"))
+    {
+        const size_t n=strlen(value);
+        if(!n||n>=sizeof(route->exhaust_profile_path))return HENKA_ERROR_INVALID_ARGUMENT;
+        memcpy(route->exhaust_profile_path,value,n+1U);
+        return HENKA_SUCCESS;
+    }
     if (!strcmp(field,"source") || !strcmp(field,"destination"))
     {
         if (!token_valid(value)) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -966,6 +973,8 @@ static henka_result validate_hud_fields(sandbox3d_project_routes* routes,bool en
 static henka_result validate_project_state_grants(sandbox3d_project_routes* routes,bool enabled)
 {
     bool any=false;
+    for(size_t i=0U;i<routes->route_count;++i)
+        any=any||routes->routes[i].exhaust_profile_path[0]!='\0';
     for (size_t i=0U;i<routes->scene_count;++i)
     {
         const sandbox3d_runtime_scene* scene=&routes->scenes[i];
@@ -1645,7 +1654,7 @@ static henka_result validate_route_cutoffs(const sandbox3d_project_routes* route
     return HENKA_SUCCESS;
 }
 
-static henka_result validate_routes(sandbox3d_project_routes* routes)
+static henka_result validate_routes(sandbox3d_project_routes* routes,const char* root)
 {
     for (size_t i=0U;i<routes->route_count;++i)
     {
@@ -1667,6 +1676,15 @@ static henka_result validate_routes(sandbox3d_project_routes* routes)
         result=sandbox3d_route_travel_compile(&route->travel,&path);
         henka_camera_path_destroy(path);
         if(result!=HENKA_SUCCESS)return result;
+        if(route->exhaust_profile_path[0])
+        {
+            double duration=0;
+            if(!routes->project_state_enabled||!route->travel.rig_root)return HENKA_ERROR_INVALID_ARGUMENT;
+            result=sandbox3d_route_travel_entry_duration(&route->travel,&duration);
+            if(result==HENKA_SUCCESS)
+                result=route_exhaust_profile_load(root,route->exhaust_profile_path,duration,&route->exhaust);
+            if(result!=HENKA_SUCCESS)return result;
+        }
         for (size_t j=0U;j<i;++j)
             if (routes->routes[j].source==route->source && routes->routes[j].exit_id==route->exit_id)
                 return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1688,6 +1706,83 @@ static henka_result validate_routes(sandbox3d_project_routes* routes)
     }
     for (size_t i=0U;i<routes->scene_count;++i) if (!reached[i]) return HENKA_ERROR_INVALID_ARGUMENT;
     return HENKA_SUCCESS;
+}
+
+static bool same_exhaust_identity(const thermal_binding* a,const thermal_binding* b)
+{
+    return a->identity.entity_id==b->identity.entity_id&&a->identity.behavior_id==b->identity.behavior_id&&a->key==b->key;
+}
+static bool same_exhaust_vehicle(const route_exhaust_profile* a,const route_exhaust_profile* b)
+{
+    const vehicle_exhaust_desc* x=&a->config.vehicle,*y=&b->config.vehicle;
+    return a->thermal.initial_wall_c==b->thermal.initial_wall_c&&
+        a->parked_air.temperature_c==b->parked_air.temperature_c&&
+        a->parked_air.pressure_pa==b->parked_air.pressure_pa&&
+        a->parked_air.relative_humidity==b->parked_air.relative_humidity&&
+        x->mass_kg==y->mass_kg&&x->rolling_resistance==y->rolling_resistance&&x->drag_area_m2==y->drag_area_m2&&
+        x->tire_radius_m==y->tire_radius_m&&x->final_drive==y->final_drive&&x->drivetrain_efficiency==y->drivetrain_efficiency&&
+        x->idle_rpm==y->idle_rpm&&x->max_rpm==y->max_rpm&&x->displacement_m3==y->displacement_m3&&
+        x->volumetric_efficiency==y->volumetric_efficiency&&x->idle_manifold_pa==y->idle_manifold_pa&&
+        x->max_brake_mean_effective_pressure_pa==y->max_brake_mean_effective_pressure_pa&&
+        x->air_fuel_ratio==y->air_fuel_ratio&&x->fuel_water_yield==y->fuel_water_yield&&
+        x->gas_idle_c==y->gas_idle_c&&x->gas_full_load_c==y->gas_full_load_c&&
+        x->wall_heat_capacity_j_k==y->wall_heat_capacity_j_k&&
+        x->wall_ambient_conductance_w_k==y->wall_ambient_conductance_w_k&&
+        x->gas_wall_effectiveness==y->gas_wall_effectiveness&&x->outlet_area_m2==y->outlet_area_m2;
+}
+static henka_result validate_exhaust_catalog(sandbox3d_project_routes* routes)
+{
+    size_t count=0;
+    for(size_t i=0;i<routes->route_count;++i)if(routes->routes[i].exhaust)++count;
+    if(!count)return HENKA_SUCCESS;
+    if(count>SIZE_MAX/sizeof(*routes->exhaust_vehicles))return HENKA_ERROR_LIMIT;
+    routes->exhaust_vehicles=henka_calloc(count,sizeof(*routes->exhaust_vehicles));
+    if(!routes->exhaust_vehicles)return HENKA_ERROR_OUT_OF_MEMORY;
+    for(size_t i=0;i<routes->route_count;++i)
+    {
+        const route_exhaust_profile* profile=routes->routes[i].exhaust;
+        if(!profile)continue;
+        const thermal_binding* b=&profile->thermal;
+        for(size_t j=0;j<routes->scene_count;++j)
+        {
+            const sandbox3d_runtime_scene* scene=&routes->scenes[j];
+            if(scene->clock_key==b->key&&scene->clock_identity.entity_id==b->identity.entity_id&&
+                scene->clock_identity.behavior_id==b->identity.behavior_id)return HENKA_ERROR_INVALID_ARGUMENT;
+            for(size_t k=0;k<scene->project_grant_count;++k)
+                if(same_project_key(&scene->project_grants[k],b->identity,b->key))return HENKA_ERROR_INVALID_ARGUMENT;
+            for(size_t k=0;k<scene->door_state_count;++k)
+                if(sandbox3d_door_state_key_matches(&scene->door_states[k],b->identity,b->key))return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        bool found=false;
+        for(size_t j=0;j<routes->exhaust_vehicle_count;++j)
+            if(same_exhaust_identity(&routes->exhaust_vehicles[j]->thermal,b))
+            {
+                if(!same_exhaust_vehicle(routes->exhaust_vehicles[j],profile))return HENKA_ERROR_INVALID_ARGUMENT;
+                found=true;break;
+            }
+        if(!found)routes->exhaust_vehicles[routes->exhaust_vehicle_count++]=profile;
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_routes_validate_exhaust_state(const sandbox3d_project_routes* routes,
+    const henka_script_state_store* store)
+{
+    if(!routes||!store)return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t matched=0;
+    for(size_t i=0;i<routes->exhaust_vehicle_count;++i)
+    {
+        const thermal_binding* binding=&routes->exhaust_vehicles[i]->thermal;
+        double value=0;bool present=false;
+        const henka_result result=henka_script_state_store_get_host_float64(store,binding->identity,binding->key,&value,&present);
+        if(result!=HENKA_SUCCESS)return result;
+        if(present)
+        {
+            if(!isfinite(value)||value< -50||value>700)return HENKA_ERROR_INVALID_STATE;
+            ++matched;
+        }
+    }
+    return matched==henka_script_state_store_get_host_float64_count(store)?HENKA_SUCCESS:HENKA_ERROR_INVALID_STATE;
 }
 
 henka_result sandbox3d_project_routes_load(const char* root,const henka_settings* manifest,
@@ -1746,7 +1841,8 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
             (!project_enabled || routes->scene_count!=1U))) result=HENKA_ERROR_INVALID_ARGUMENT;
         if (result==HENKA_SUCCESS) result=validate_project_state_grants(routes,project_enabled);
         if (result==HENKA_SUCCESS) result=validate_scene_paths(root,startup,manifest,routes);
-        if (result==HENKA_SUCCESS) result=validate_routes(routes);
+        if (result==HENKA_SUCCESS) result=validate_routes(routes,root);
+        if (result==HENKA_SUCCESS) result=validate_exhaust_catalog(routes);
         if (result==HENKA_SUCCESS) result=validate_automatic_dialogues(routes,root);
         if (result==HENKA_SUCCESS) result=validate_route_cutoffs(routes);
         for(size_t i=0U;result==HENKA_SUCCESS && i<routes->route_count;++i)
@@ -1820,8 +1916,10 @@ void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes)
     {
         henka_free(routes->routes[i].required_true_keys);
         henka_free(routes->routes[i].cutoffs);
+        route_exhaust_profile_destroy(routes->routes[i].exhaust);
         sandbox3d_route_travel_dispose(&routes->routes[i].travel);
     }
+    henka_free(routes->exhaust_vehicles);
     henka_free(routes->scenes);henka_free(routes->routes);henka_free(routes);
 }
 

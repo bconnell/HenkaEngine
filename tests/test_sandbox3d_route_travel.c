@@ -61,6 +61,13 @@ int main(void)
     const char* key0="0,0,1.25,4,-1.5707963267948966,0,0,linear";
     const char* key1="2,2,1.25,4,-1.5707963267948966,0,0,ease";
     const char* key2="4,2,1.25,0,-1.5707963267948966,0,0,linear";
+    double tuple[3]={4,5,6};
+    VERIFY(sandbox3d_route_parse_decimal_list("1.25,-2.5,3.125e1",tuple,3)==HENKA_SUCCESS &&
+        tuple[0]==1.25&&tuple[1]==-2.5&&tuple[2]==31.25);
+    const char* invalid_tuples[]={"1,2","1,2,3,4","1, 2,3","1,nan,3","1,0x1p2,3","1,2,1e-999","1,2,3x"};
+    for(size_t i=0;i<sizeof(invalid_tuples)/sizeof(invalid_tuples[0]);++i)
+        VERIFY(sandbox3d_route_parse_decimal_list(invalid_tuples[i],tuple,3)!=HENKA_SUCCESS&&
+            tuple[0]==1.25&&tuple[1]==-2.5&&tuple[2]==31.25);
     VERIFY(sandbox3d_route_travel_field(&legacy,"condition_bool","true",&handled)==HENKA_SUCCESS&&!handled);
     VERIFY(sandbox3d_route_travel_validate_condition(&legacy,false,NULL,0,requester,3,HENKA_SCRIPT_STATE_VALUE_BOOL)==HENKA_SUCCESS);
     VERIFY(sandbox3d_route_travel_compile(&legacy,&path)==HENKA_SUCCESS&&path==NULL);

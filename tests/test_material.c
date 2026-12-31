@@ -60,6 +60,26 @@ void henka_test_material(void)
     HENKA_TEST_ASSERT(tiny_description[sizeof(tiny_description) - 1U] == '\0');
 
     {
+        henka_material particles=henka_material_particle_scatter_default();
+        HENKA_TEST_ASSERT(particles.type==HENKA_MATERIAL_TYPE_PARTICLE_SCATTER);
+        HENKA_TEST_ASSERT(!strcmp(henka_material_type_get_label(particles.type),"Particle Scatter"));
+        HENKA_TEST_ASSERT(particles.alpha_mode==HENKA_MATERIAL_ALPHA_BLENDED &&
+            particles.use_lighting && particles.depth_test && !particles.cast_shadows &&
+            particles.receive_shadows && particles.double_sided);
+        HENKA_TEST_ASSERT(henka_material_validate_values(&particles)==HENKA_SUCCESS);
+        particles.cast_shadows=true;
+        HENKA_TEST_ASSERT(henka_material_validate_values(&particles)==HENKA_ERROR_INVALID_ARGUMENT);
+        particles.cast_shadows=false;particles.alpha_mode=HENKA_MATERIAL_ALPHA_OPAQUE;
+        HENKA_TEST_ASSERT(henka_material_validate_values(&particles)==HENKA_ERROR_INVALID_ARGUMENT);
+        particles.alpha_mode=HENKA_MATERIAL_ALPHA_BLENDED;particles.emissive_strength=1.0f;
+        HENKA_TEST_ASSERT(henka_material_validate_values(&particles)==HENKA_ERROR_INVALID_ARGUMENT);
+        particles.emissive_strength=0.0f;particles.transmission=.5f;
+        HENKA_TEST_ASSERT(henka_material_validate_values(&particles)==HENKA_ERROR_INVALID_ARGUMENT);
+        particles.transmission=0;particles.use_lighting=false;
+        HENKA_TEST_ASSERT(henka_material_validate_values(&particles)==HENKA_ERROR_INVALID_ARGUMENT);
+    }
+
+    {
         henka_material terrain = henka_material_terrain_default();
         terrain.shader = (henka_shader*)(uintptr_t)1U;
         HENKA_TEST_ASSERT(terrain.terrain_layers_enabled);

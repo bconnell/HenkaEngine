@@ -208,6 +208,7 @@ try
     foreach ($required_tool in @(
         "henka.observe",
         "henka.select_object",
+        "henka.focus_camera",
         "henka.authoring_set_selection_mode",
         "henka.authoring_select_face",
         "henka.authoring_extrude_faces",
@@ -449,6 +450,35 @@ try
     if (-not $invalid_select.Value.result.isError)
     {
         throw "Invalid persistent identity was accepted by the live MCP path."
+    }
+
+    # Run the focus regression in the standard native editor case. Market and
+    # large-scene cases retain their established camera/capture expectations.
+    if ($null -eq $marketRoot) {
+        $before_focus = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":18,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.observe`",`"arguments`":{},$meta}}"
+        Assert-McpSuccess $before_focus 18 "observe before focus"
+        $before_state = $before_focus.Value.result.structuredContent.state
+        $focus = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":19,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.focus_camera`",`"arguments`":{`"document_id`":$document_id},$meta}}"
+        Assert-McpSuccess $focus 19 "henka.focus_camera"
+        $focused = $focus.Value.result.structuredContent.state
+        if ([UInt64]$focused.document_id -ne $document_id -or $focused.publication -ne "next_frame") { throw "Focus did not report the persistent object identity and normal frame-publication boundary." }
+        $after_focus = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":20,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.observe`",`"arguments`":{},$meta}}"
+        Assert-McpSuccess $after_focus 20 "observe after focus"
+        $after_state = $after_focus.Value.result.structuredContent.state
+        if ([UInt64]$after_state.selected_runtime_entity -ne [UInt64]$before_state.selected_runtime_entity) { throw "Focus changed selection." }
+        foreach ($axis in @('x','y','z','yaw','pitch','roll')) {
+            if ([Math]::Abs([double]$focused.camera.$axis - [double]$after_state.camera.$axis) -gt 0.0001) { throw "Focus response did not match the authoritative camera pose: $axis" }
+        }
+        $before_object = @($before_state.objects) | Where-Object { [UInt64]$_.document_id -eq $document_id } | Select-Object -First 1
+        $after_object = @($after_state.objects) | Where-Object { [UInt64]$_.document_id -eq $document_id } | Select-Object -First 1
+        if ($null -eq $before_object -or $null -eq $after_object -or [UInt64]$before_object.authoring.geometry_revision -ne [UInt64]$after_object.authoring.geometry_revision) { throw "Camera focus changed authoring geometry." }
+        $bad_focus = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":21,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.focus_camera`",`"arguments`":{`"document_id`":999999},$meta}}"
+        if (-not $bad_focus.Value.result.isError) { throw "Invalid focus target was accepted." }
+        $reject_observe = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":22,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.observe`",`"arguments`":{},$meta}}"
+        Assert-McpSuccess $reject_observe 22 "observe after rejected focus"
+        foreach ($axis in @('x','y','z','yaw','pitch','roll')) {
+            if ([double]$reject_observe.Value.result.structuredContent.state.camera.$axis -ne [double]$after_state.camera.$axis) { throw "Rejected focus mutated the camera: $axis" }
+        }
     }
 
     $exit = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":17,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.exit`",`"arguments`":{},$meta}}"

@@ -73,10 +73,8 @@ See [advanced sky and weather](advanced-sky-weather.md).
 - Asset metadata and texture dependencies are manager-owned.
 - Missing textures and supported OBJ failures use visible, validated fallbacks; hard failures propagate when a safe fallback is not valid.
 - Material instances support validated scalar/vector, alpha-mode, and semantic-texture overrides, dependency inspection, revision refresh, and transactional reimport.
-- Public native `.material` APIs save, load, and transactionally reload validated non-terrain definitions with durable manager-owned texture dependencies; external projects exercise the same API and scene-binding path.
-- Project-state route guards may require additional explicit same-requester Boolean grants via `runtime_route.<route>.condition_all.<local-key>=true`. All must be present and true in addition to the primary typed condition; undeclared, duplicate/aliased, wrong-type or automatic-once keys are rejected. Both live and staged destination admission recheck the whole gate without changing project state, enabling required packing items without treating optional items as blockers.
-- Optional project-state route commitments use `runtime_route.<route>.cutoff.<target-local-key>=<required-local-key>`. The host records a hidden, immutable Boolean at successful route publication: true means the named clue was missing or false; false means it was present and true. Both keys identify explicit Boolean grants of the source route requester; the cutoff target must be read-only throughout the project, cannot alias other commitment targets, clue inputs, host clock/door/dialogue-once state, or HUD fields. A missing clue never denies the route itself. Separate routes may declare independent cutoff targets; rejected destinations and denied routes never publish these records. No declarations imply unchanged behavior. The engine does not assign story endings itself.
-- Caller-owned RGBA8 frame streams retain two single-level GPU allocations and publish complete frames through a stable texture handle. Exact byte admission, content revisions, and restored OpenGL unpack state preserve the previous frame on upload failure. A separate confined single-stream MJPEG AVI reader validates RIFF structure and frame count, retains a bounded reusable compressed-frame buffer and decodes one frame at a time through the existing image decoder. A deterministic video-only player supports pause, seek, repeat, and explicit integer-microsecond media time, using stable native texture updates only when the selected frame changes. OpenDML, embedded audio/multiple streams and other video codecs remain unsupported. Standalone routed project Play can bind a visible inline UV0 screen to an explicitly confined local video using `runtime_scene.<scene>.screen.<document-id>.video`, optional `.audio` (separate duration-matched local stream) and `.loop=true|false` (default true). The ordinary accessible F interaction toggles power; audio-backed displays follow the native mixer source-frame clock, silent displays follow elapsed Play time, and a power-off restores the original material. Power resets on scene departure/restart. No browser, remote media, autoplay, online account, general codec compatibility or audible-device synchronization is implied.
+- Public native `.material` APIs save, load, and transactionally reload validated manager-owned definitions. Version 2 covers non-terrain materials; version 3 preserves enabled four-layer terrain definitions and durable, reloadable per-layer texture descriptors. Terrain region weights remain separately owned. External projects exercise the same material API and scene-binding path.
+- Caller-owned RGBA8 frame streams retain two single-level GPU allocations and publish complete frames through a stable texture handle. Exact byte admission, content revisions, and restored OpenGL unpack state preserve the previous frame on upload failure. A separate confined single-stream MJPEG AVI reader validates RIFF structure and frame count, retains a bounded reusable compressed-frame buffer and decodes one frame at a time through the existing image decoder. A deterministic video-only player supports pause, seek, repeat, and explicit integer-microsecond media time, using stable native texture updates only when the selected frame changes. OpenDML, embedded audio/multiple streams and other video codecs remain unsupported.
 
 ### Not yet available
 
@@ -295,6 +293,14 @@ The Game Authoring path:
 7. rejects authoring changes and scene save/reload while Play is active.
 
 Play uses a bounded clone of the Edit baseline, so runtime state cannot leak back into authoring on Stop. Save Play State and Load Play State are explicit operations.
+
+### Routed project guards and in-world media
+
+- Project-state route guards may require additional explicit same-requester Boolean grants via `runtime_route.<route>.condition_all.<local-key>=true`. All must be present and true in addition to the primary typed condition; undeclared, duplicate/aliased, wrong-type or automatic-once keys are rejected. Both live and staged destination admission recheck the whole gate without changing project state, enabling required packing items without treating optional items as blockers.
+- Optional project-state route commitments use `runtime_route.<route>.cutoff.<target-local-key>=<required-local-key>`. The host records a hidden, immutable Boolean at successful route publication: true means the named clue was missing or false; false means it was present and true. Both keys identify explicit Boolean grants of the source route requester; the cutoff target must be read-only throughout the project, cannot alias other commitment targets, clue inputs, host clock/door/dialogue-once state, or HUD fields. A missing clue never denies the route itself. Separate routes may declare independent cutoff targets; rejected destinations and denied routes never publish these records. No declarations imply unchanged behavior. The engine does not assign story endings itself.
+- Standalone routed project Play can bind a visible inline UV0 screen to an explicitly confined local video using `runtime_scene.<scene>.screen.<document-id>.video`, optional `.audio` (separate duration-matched local stream) and `.loop=true|false` (default true). The ordinary accessible F interaction toggles power; audio-backed displays follow the native mixer source-frame clock, silent displays follow elapsed Play time, and a power-off restores the original material. Power resets on scene departure/restart. No browser, remote media, autoplay, online account, general codec compatibility or audible-device synchronization is implied.
+
+See [project scene routes](project-scene-routes.md) and [project-scoped progress](project-scoped-progress.md) for their runtime contracts.
 
 ### Scripting and behavior integration already available
 
@@ -1142,7 +1148,7 @@ Settings and save slots use:
 - flush/close-before-replace behavior;
 - failure retention of prior in-memory state.
 
-Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29/v30/v31/v32/v33/v34/v35 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v34 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
+Authoring sources use HAMS v8. The Sandbox Game Authoring V1 workflow uses the bounded, checksummed HSCN v28/v29/v30/v31/v32/v33/v34/v35 `.hscene` Scene Document for registered objects, supported components, hierarchy, environment, prefab provenance, bounded Lua/HenkaScript behavior attachments, and supported 2D authoring data. Readers accept v1-v35 and migrate missing fields in memory without rewriting the source file. HAG2, H2TM, H2PW, HWTK and HCLK are independent bounded assets or snapshots, not implicit Scene Document components. See the [persistence overview](persistence.md) for the format authorities.
 
 ### Not yet available
 
@@ -1203,6 +1209,13 @@ Application-local automation input ownership separates deterministic test pointe
 
 Screenshot captures record application state. Visual inspection remains required
 for editor feel, rendering, and modeling quality.
+
+The local [MCP QA harness](mcp-qa-harness.md) exposes nine bounded tools for
+observation, persistent selection, selected-object camera focus, component mode,
+face selection, extrusion, undo, redo and clean exit. The camera focus path
+passed a native Linux editor fixture; its Windows smoke acceptance is pending.
+Broader authoring, direct save/reload and framebuffer capture are not yet exposed
+through MCP.
 
 See [building.md](building.md), [package-provenance.md](package-provenance.md), [repository-integrity.md](repository-integrity.md), and [showcase-assets.md](showcase-assets.md).
 

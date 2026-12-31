@@ -46,6 +46,8 @@ typedef struct henka_shader_contract_desc
 
 henka_shader_contract_desc henka_shader_contract_desc_default(
     henka_shader_contract_type type);
+/* Material v2 explicitly compiles the shared particle-scattering variant.
+ * All default contracts remain v1. */
 henka_result henka_shader_contract_desc_validate(
     const henka_shader_contract_desc* desc);
 

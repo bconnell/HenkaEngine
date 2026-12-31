@@ -10,7 +10,7 @@ rendering, physics, Audio foundations, modeling and content authoring,
 asset/material workflows, persistence, external-project support, and existing
 2D runtime and camera-side 2.5D foundations.
 
-> **Project status:** Henka is an early-stage engine with integrated 3D and bounded 2D runtime foundations. Current work prioritizes completing the 2D product workflow, advanced sky and weather, native modeling, and remaining general game-authoring dependencies. First-class 2.5D will compose the mature shared systems. The repository's Sandbox is the engine sample and QA target. Games built with Henka live in separate repositories.
+> **Project status:** Henka is an early-stage engine with integrated 3D and bounded 2D runtime foundations. Current work prioritizes visual and physical fidelity, advanced sky and weather, native modeling, and complete 3D game-authoring workflows, while the remaining 2D product integration advances on the shared foundations. First-class 2.5D will compose the mature shared systems. The repository's Sandbox is the engine sample and QA target. Games built with Henka live in separate repositories.
 
 ## At a glance
 
@@ -314,7 +314,7 @@ contracts owned by the linked documentation above.
 
 ## Roadmap
 
-The current focus is a practical game-authoring workflow across dimensions. Complete the 2D editor/runtime/persistence/package boundary, advance sky and weather authoring, then complete native modeling and remaining content/gameplay dependencies. Keep existing 3D workflows and regression evidence intact. See the [completion matrix](docs/engine-completion-matrix.md) and [roadmap](docs/roadmap.md) for remaining acceptance requirements. Integrated first-class 2.5D remains a later closure goal.
+The current focus is a practical native game-authoring workflow with convincing visual and physical fidelity. Advance lighting, weather, materials, native modeling, animation, and the remaining content/gameplay dependencies, with applicable programmatic harness access and exact executable evidence. Continue closing the 2D editor/runtime/persistence/package boundary in parallel. Keep existing workflows and regression evidence intact. See the [completion matrix](docs/engine-completion-matrix.md) and [roadmap](docs/roadmap.md) for remaining acceptance requirements. Integrated first-class 2.5D remains a later closure goal.
 
 ## Support Henka Engine
 

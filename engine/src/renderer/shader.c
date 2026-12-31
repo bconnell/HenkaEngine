@@ -14,7 +14,7 @@ henka_result henka_shader_contract_desc_validate(
     if (desc == NULL ||
         desc->type < HENKA_SHADER_CONTRACT_MINIMAL_GEOMETRY ||
         desc->type > HENKA_SHADER_CONTRACT_UI ||
-        desc->version != 1U)
+        (desc->version != 1U && !(desc->type==HENKA_SHADER_CONTRACT_MATERIAL && desc->version==2U)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }

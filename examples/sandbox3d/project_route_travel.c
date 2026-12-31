@@ -106,6 +106,28 @@ static bool decimal(const char** cursor,route_numeric_locale loc,char separator,
     return true;
 }
 
+henka_result sandbox3d_route_parse_decimal_list(const char* text,double* out,size_t count)
+{
+    if(!text||!out||!count||count>SIZE_MAX/sizeof(double))return HENKA_ERROR_INVALID_ARGUMENT;
+    route_numeric_locale loc=create_numeric_locale();
+    if(!loc)return HENKA_ERROR_PLATFORM;
+    /* Validate the complete grammar before writing the caller's array.
+     * The second pass uses the same immutable text and private locale. */
+    const char* cursor=text;
+    double item=0.0;
+    bool valid=true;
+    for(size_t i=0;i<count;++i)
+        if(!decimal(&cursor,loc,i+1U==count?'\0':',',&item)){valid=false;break;}
+    if(valid)
+    {
+        cursor=text;
+        for(size_t i=0;i<count;++i)
+            if(!decimal(&cursor,loc,i+1U==count?'\0':',',&out[i])){valid=false;break;}
+    }
+    destroy_numeric_locale(loc);
+    return valid?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 static bool narrow_float(double value,float* out)
 {
     if (fabs(value)>(double)FLT_MAX) return false;
@@ -551,6 +573,22 @@ henka_result sandbox3d_route_travel_compile(const sandbox3d_route_travel* declar
     if(result==HENKA_SUCCESS)*out_path=path;
     else henka_camera_path_destroy(path);
     return result;
+}
+
+henka_result sandbox3d_route_travel_entry_duration(const sandbox3d_route_travel* declaration,double* out)
+{
+    if(!declaration||!out||!declaration->keys||declaration->key_count<2U)return HENKA_ERROR_INVALID_ARGUMENT;
+    bool found=false;double duration=0;
+    for(size_t i=0;i<declaration->key_count;++i)
+        if(declaration->keys[i].ordinal==declaration->key_count-1U)
+        {
+            if(found)return HENKA_ERROR_INVALID_ARGUMENT;
+            duration=declaration->keys[i].key.seconds;found=true;
+        }
+    if(!found||!isfinite(duration)||duration<=0)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(declaration->entry_declared)duration+=declaration->entry_seconds;
+    if(!isfinite(duration)||duration<=0)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=duration;return HENKA_SUCCESS;
 }
 
 henka_result sandbox3d_route_travel_compile_entry(const sandbox3d_route_travel* declaration,

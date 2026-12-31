@@ -500,6 +500,7 @@ henka_result sandbox3d_mcp_server_create(
     }
     *out_server = NULL;
     if (host == NULL || host->observe == NULL || host->select_object == NULL ||
+        host->focus_camera == NULL ||
         host->set_authoring_selection_mode == NULL || host->select_face == NULL ||
         host->extrude_selected_faces == NULL || host->undo_authoring == NULL ||
         host->redo_authoring == NULL || host->request_exit == NULL)
@@ -544,6 +545,7 @@ static void sandbox3d_mcp_write_discovery(
         "{\"protocol\":\"mcp\",\"spec_version\":\"2026-07-28\","
         "\"transport\":\"stdio\",\"stateless\":true,"
         "\"tools\":[\"henka.observe\",\"henka.select_object\","
+        "\"henka.focus_camera\","
         "\"henka.authoring_set_selection_mode\",\"henka.authoring_select_face\","
         "\"henka.authoring_extrude_faces\",\"henka.authoring_undo\","
         "\"henka.authoring_redo\",\"henka.exit\"]}";
@@ -567,6 +569,7 @@ static void sandbox3d_mcp_write_tools(
         "{\"tools\":["
         "{\"name\":\"henka.observe\",\"description\":\"Read authoritative live scene, persistent identity, revision, viewport, and selection state.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}},"
         "{\"name\":\"henka.select_object\",\"description\":\"Select one live editable scene object by persistent Scene Document ID through the canonical Action API.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"document_id\"],\"additionalProperties\":false}},"
+        "{\"name\":\"henka.focus_camera\",\"description\":\"Focus the existing editor camera on the currently selected persistent Scene Document object through the canonical editor action.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"document_id\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_set_selection_mode\",\"description\":\"Set the canonical authoring component-selection mode for one selected editable object.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"mode\":{\"type\":\"string\",\"enum\":[\"vertex\",\"edge\",\"face\"]}},\"required\":[\"document_id\",\"mode\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_select_face\",\"description\":\"Select one real source-authoritative face by persistent object identity and face identity.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"face_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"document_id\",\"face_id\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_extrude_faces\",\"description\":\"Extrude the currently selected real faces through the canonical transactional authoring operation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"distance\":{\"type\":\"number\",\"minimum\":-1000000,\"maximum\":1000000}},\"required\":[\"document_id\",\"distance\"],\"additionalProperties\":false}},"
@@ -712,7 +715,8 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
     }
     unsigned int present=0U,expected=0U;
     for(size_t i=0U;i<ARG_COUNT;++i) if (args[i].value.begin) present|=1U<<(unsigned int)i;
-    if (strcmp(tool_name,"henka.select_object")==0 || strcmp(tool_name,"henka.authoring_undo")==0 ||
+    if (strcmp(tool_name,"henka.select_object")==0 || strcmp(tool_name,"henka.focus_camera")==0 ||
+        strcmp(tool_name,"henka.authoring_undo")==0 ||
         strcmp(tool_name,"henka.authoring_redo")==0) expected=1U<<ARG_DOCUMENT;
     else if (strcmp(tool_name,"henka.authoring_set_selection_mode")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_MODE);
     else if (strcmp(tool_name,"henka.authoring_select_face")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_FACE);
@@ -752,6 +756,22 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
             state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
+        return result;
+    }
+    if (strcmp(tool_name, "henka.focus_camera") == 0)
+    {
+        const sandbox3d_mcp_span document_field=args[ARG_DOCUMENT].value;
+        if (!sandbox3d_mcp_parse_uint64(document_field, &document_id) || document_id == 0U)
+        {
+            sandbox3d_mcp_write_error(request_id, -32602, "henka.focus_camera requires a positive document_id.", out_response, out_response_capacity);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        result = server->host.focus_camera(server->host.user_data, document_id,
+            state_json, sizeof(state_json));
+        sandbox3d_mcp_write_semantic_result(server, request_id, result != HENKA_SUCCESS,
+            result == HENKA_SUCCESS ? "Henka camera focus" : henka_result_to_string(result),
+            state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
+            out_response, out_response_capacity);
         return result;
     }
     if (strcmp(tool_name, "henka.authoring_set_selection_mode") == 0)

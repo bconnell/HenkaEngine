@@ -1,6 +1,6 @@
 # MCP QA Harness
 
-> **Status:** Foundation plus face-authoring history validation
+> **Status:** Foundation plus face-authoring history and selected-object camera focus
 
 Henka Sandbox3D provides a bounded local MCP adapter for executable inspection
 and semantic editor checks. The adapter exposes the existing Henka Action API
@@ -14,6 +14,7 @@ authority.
 | Capability discovery | Available | MCP protocol adapter |
 | Live scene observation | Available | Scene, viewport, and Action API state |
 | Persistent-object selection | Available | Scene Document ID resolved by Game Authoring, then Action API selection |
+| Selected-object camera focus | Verified in a native Linux editor fixture; Windows gate pending | Existing editor Focus Camera action with persistent selection identity |
 | Clean candidate exit | Available | Henka engine lifecycle |
 | Face component editing (mode, selection, extrusion) | Available | Live authoring bridge and canonical mesh operation |
 | Framebuffer capture | Planned | Renderer and visual-proof path |
@@ -21,7 +22,11 @@ authority.
 | Save and reload workflow | Planned | Authoring and persistence systems |
 
 The initial adapter is intentionally small. A tool is added only when the
-same operation is available through a supported Henka product path.
+same operation is available through a supported Henka product path. As applicable
+production capabilities are completed, review and extend this surface through
+the [active capability closure checklist](engine-completion-matrix.md#active-capability-closure-checklist).
+Do not advertise operations until their canonical product path and actual
+harness caller workflow are verified.
 
 ## Protocol boundary
 
@@ -77,6 +82,18 @@ Accepts a persistent Scene Document ID. The Game Authoring coordinator resolves
 that ID to the live entity, then the existing `HENKA_ACTION_COMMAND_SELECT_OBJECT`
 path performs the selection. Missing or stale IDs return a structured semantic
 error and do not silently select another object.
+
+### `henka.focus_camera`
+
+Accepts the positive persistent Scene Document ID of the currently selected
+editable object; select it through `henka.select_object` first. Runs the
+existing Focus Camera editor action and navigation-target update. The result
+reports the resulting editor camera pose and persistent identity, with
+`publication: next_frame`. The next `henka.observe` reads the published
+scene camera after the normal frame update. Missing, stale,
+unselected or Play-owned targets are rejected without changing selection or
+camera authority. Scene-transition confirmation also blocks the action. The
+operation does not edit mesh geometry, save a scene, or read an arbitrary path.
 
 ### `henka.authoring_set_selection_mode`
 
@@ -142,6 +159,8 @@ live Sandbox3D scene
   -> redo through canonical authoring history and verify restored topology
   -> reject an invalid face identity
   -> reject an invalid persistent ID
+  -> focus the selected object through the editor action and verify the live camera pose (standard editor smoke)
+  -> reject an invalid focus identity without changing the camera
   -> request clean exit
 ```
 
