@@ -235,8 +235,16 @@ definition to a scene entity records its borrowed identity; callers then use
 `henka_assets_refresh_scene_material_bindings` to copy the current definition
 into the scene while preserving explicit overrides.
 
-Terrain-layer materials are not serialized by this format. Texture references
-must resolve to manager-owned textures with durable reloadable source paths.
+Version 3 is emitted for enabled terrain-layer materials. It preserves all four
+layers' base color, metallic and roughness factors, metre-scale texture mapping,
+normal strength, and optional base-color, normal and metallic-roughness
+texture sources with their sampling descriptors. Non-terrain materials still
+emit the identical version 2 schema; versions 0–2 load with terrain layers
+disabled. Native scene material metadata can embed either version 2 or 3.
+Texture references in every layer must resolve to manager-owned textures with
+durable reloadable source paths in the correct project root. This persists the
+material definition, not a terrain region's weight field or geometry; those
+remain separate terrain authorities.
 
 Material loads require an initialized empty output slot. Rejected or failed loads preserve a non-empty caller slot, and composite mesh-plus-material loads commit both outputs only after the complete operation succeeds.
 

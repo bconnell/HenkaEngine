@@ -975,6 +975,16 @@ int main(int argc,char** argv)
 #endif
     henka_settings_destroy(rendered_metadata);
     rendered_metadata=NULL;
+    assert(henka_settings_set_int(definition,"material.file_version",3)==HENKA_SUCCESS);
+    assert(henka_settings_set_string(definition,"part.0.material.terrain_layer.3.texture_scale_meters","0.375")==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_encode_full(&recipe,&working,NULL,definition,definition_identity,&rendered_metadata)==HENKA_SUCCESS);
+    assert(sandbox3d_scene_metadata_decode(rendered_metadata,&decoded)==HENKA_SUCCESS);
+    assert(henka_settings_equal(definition,decoded.definition) && !decoded.applied);
+    sandbox3d_scene_metadata_destroy(&decoded);
+    henka_settings_destroy(rendered_metadata);
+    rendered_metadata=NULL;
+    assert(henka_settings_remove(definition,"part.0.material.terrain_layer.3.texture_scale_meters")==HENKA_SUCCESS);
+    assert(henka_settings_set_int(definition,"material.file_version",2)==HENKA_SUCCESS);
     henka_skeleton rig={0};
     henka_skeleton_bone joint={0};
     joint.parent=HENKA_SKELETON_NO_PARENT;

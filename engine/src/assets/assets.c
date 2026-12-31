@@ -2576,6 +2576,22 @@ henka_result henka_assets_validate_project_material_texture_sources(
         const henka_result result = henka_assets_validate_project_texture_source(manager, root, textures[i]);
         if (result != HENKA_SUCCESS) return result;
     }
+    if (material->terrain_layers_enabled)
+    {
+        for (size_t layer = 0U; layer < HENKA_MATERIAL_TERRAIN_LAYER_COUNT; ++layer)
+        {
+            const henka_material_layer* value = &material->terrain_layers[layer];
+            const henka_texture* layer_textures[] = { value->base_color_texture,
+                value->normal_texture, value->metallic_roughness_texture };
+            for (size_t slot = 0U; slot < sizeof(layer_textures)/sizeof(layer_textures[0]); ++slot)
+            {
+                if (layer_textures[slot] == NULL) continue;
+                const henka_result result = henka_assets_validate_project_texture_source(
+                    manager, root, layer_textures[slot]);
+                if (result != HENKA_SUCCESS) return result;
+            }
+        }
+    }
     return HENKA_SUCCESS;
 }
 
@@ -5173,19 +5189,7 @@ henka_result henka_assets_capture_material_instance(
         current.metallic_roughness_uv_set!=base->metallic_roughness_uv_set ||
         current.occlusion_uv_set!=base->occlusion_uv_set || current.emissive_uv_set!=base->emissive_uv_set ||
         current.transmission_uv_set!=base->transmission_uv_set || current.thickness_uv_set!=base->thickness_uv_set ||
-        current.terrain_layers_enabled!=base->terrain_layers_enabled) return HENKA_ERROR_INVALID_STATE;
-    if (current.terrain_layers_enabled)
-        for (size_t k=0;k<HENKA_MATERIAL_TERRAIN_LAYER_COUNT;++k)
-        {
-            const henka_material_layer* a=&current.terrain_layers[k],*b=&base->terrain_layers[k];
-            if (a->base_color_texture!=b->base_color_texture || a->normal_texture!=b->normal_texture ||
-                a->metallic_roughness_texture!=b->metallic_roughness_texture ||
-                a->base_color.x!=b->base_color.x || a->base_color.y!=b->base_color.y ||
-                a->base_color.z!=b->base_color.z || a->base_color.w!=b->base_color.w ||
-                a->metallic!=b->metallic || a->roughness!=b->roughness ||
-                a->texture_scale_meters!=b->texture_scale_meters || a->normal_scale!=b->normal_scale)
-                return HENKA_ERROR_INVALID_STATE;
-        }
+        !henka_material_terrain_layers_equal(&current,base)) return HENKA_ERROR_INVALID_STATE;
 #define HENKA_CAPTURE_OVERRIDE(bit,field) do { if (current.field!=base->field) { \
     candidate.override_mask|=(bit);candidate.material.field=current.field; } } while(0)
 #define HENKA_CAPTURE_VECTOR(bit,field,neq) do { if (neq) { \

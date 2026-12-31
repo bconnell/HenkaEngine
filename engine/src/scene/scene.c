@@ -483,6 +483,26 @@ henka_result henka_material_validate_values(const henka_material* material)
     return HENKA_SUCCESS;
 }
 
+bool henka_material_terrain_layers_equal(const henka_material* left, const henka_material* right)
+{
+    if (!left || !right || left->terrain_layers_enabled != right->terrain_layers_enabled)
+        return false;
+    if (!left->terrain_layers_enabled) return true;
+    for (size_t i = 0U; i < HENKA_MATERIAL_TERRAIN_LAYER_COUNT; ++i)
+    {
+        const henka_material_layer* a = &left->terrain_layers[i];
+        const henka_material_layer* b = &right->terrain_layers[i];
+        if (a->base_color_texture != b->base_color_texture || a->normal_texture != b->normal_texture ||
+            a->metallic_roughness_texture != b->metallic_roughness_texture ||
+            a->base_color.x != b->base_color.x || a->base_color.y != b->base_color.y ||
+            a->base_color.z != b->base_color.z || a->base_color.w != b->base_color.w ||
+            a->metallic != b->metallic || a->roughness != b->roughness ||
+            a->texture_scale_meters != b->texture_scale_meters || a->normal_scale != b->normal_scale)
+            return false;
+    }
+    return true;
+}
+
 henka_result henka_material_validate(const henka_material* material)
 {
     if (henka_material_validate_values(material) != HENKA_SUCCESS ||

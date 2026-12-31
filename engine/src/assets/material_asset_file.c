@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define HENKA_MATERIAL_FILE_VERSION 2
+#define HENKA_MATERIAL_FILE_VERSION 3
 #define HENKA_MATERIAL_FILE_KEY_CAPACITY 96U
 
 #ifndef FLT_DECIMAL_DIG
@@ -500,6 +500,91 @@ static henka_result henka_material_file_load_texture(
     return HENKA_SUCCESS;
 }
 
+/* Layered terrain materials use v3 only. Ordinary materials retain the
+ * exact v2 format and legacy native identity. All layer values and sources
+ * use the same bounded canonical scalar/texture codec as ordinary PBR. */
+static bool henka_material_file_terrain_key(
+    char* key, size_t capacity, size_t layer, const char* field)
+{
+    const int length = snprintf(key, capacity, "material.terrain_layer.%u.%s",
+        (unsigned int)layer, field);
+    return length > 0 && (size_t)length < capacity;
+}
+
+static henka_result henka_material_file_write_terrain(
+    henka_asset_manager* manager, henka_settings* settings,
+    const henka_material* material)
+{
+    henka_result result = henka_material_file_set_bool(
+        settings, "material.terrain_layers_enabled", true);
+    for (size_t i = 0U; i < HENKA_MATERIAL_TERRAIN_LAYER_COUNT && result == HENKA_SUCCESS; ++i)
+    {
+        const henka_material_layer* l = &material->terrain_layers[i];
+        char key[HENKA_MATERIAL_FILE_KEY_CAPACITY];
+#define HENKA_WRITE_LAYER_FLOAT(field) do { \
+    if (result == HENKA_SUCCESS) result = henka_material_file_terrain_key(key, sizeof(key), i, #field) \
+        ? henka_material_file_set_float(settings, key, l->field) : HENKA_ERROR_LIMIT; \
+} while (0)
+        HENKA_WRITE_LAYER_FLOAT(base_color.x);
+        HENKA_WRITE_LAYER_FLOAT(base_color.y);
+        HENKA_WRITE_LAYER_FLOAT(base_color.z);
+        HENKA_WRITE_LAYER_FLOAT(base_color.w);
+        HENKA_WRITE_LAYER_FLOAT(metallic);
+        HENKA_WRITE_LAYER_FLOAT(roughness);
+        HENKA_WRITE_LAYER_FLOAT(texture_scale_meters);
+        HENKA_WRITE_LAYER_FLOAT(normal_scale);
+#undef HENKA_WRITE_LAYER_FLOAT
+#define HENKA_WRITE_LAYER_TEXTURE(field) do { \
+    if (result == HENKA_SUCCESS) result = henka_material_file_terrain_key(key, sizeof(key), i, #field) \
+        ? henka_material_file_save_texture(manager, settings, key, l->field) : HENKA_ERROR_LIMIT; \
+} while (0)
+        HENKA_WRITE_LAYER_TEXTURE(base_color_texture);
+        HENKA_WRITE_LAYER_TEXTURE(normal_texture);
+        HENKA_WRITE_LAYER_TEXTURE(metallic_roughness_texture);
+#undef HENKA_WRITE_LAYER_TEXTURE
+    }
+    return result;
+}
+
+static henka_result henka_material_file_read_terrain(
+    henka_asset_manager* manager, const char* root,
+    const henka_settings* settings, int file_version, henka_material* material)
+{
+    bool enabled = false;
+    if (!henka_material_file_get_bool(settings, "material.terrain_layers_enabled", &enabled) || !enabled)
+        return HENKA_ERROR_ASSET_SOURCE;
+    material->terrain_layers_enabled = true;
+    for (size_t i = 0U; i < HENKA_MATERIAL_TERRAIN_LAYER_COUNT; ++i)
+    {
+        henka_material_layer* l = &material->terrain_layers[i];
+        char key[HENKA_MATERIAL_FILE_KEY_CAPACITY];
+        henka_result result;
+#define HENKA_READ_LAYER_FLOAT(field) do { \
+    if (!henka_material_file_terrain_key(key, sizeof(key), i, #field) || \
+        !henka_material_file_get_float(settings, key, &l->field)) return HENKA_ERROR_ASSET_SOURCE; \
+} while (0)
+        HENKA_READ_LAYER_FLOAT(base_color.x);
+        HENKA_READ_LAYER_FLOAT(base_color.y);
+        HENKA_READ_LAYER_FLOAT(base_color.z);
+        HENKA_READ_LAYER_FLOAT(base_color.w);
+        HENKA_READ_LAYER_FLOAT(metallic);
+        HENKA_READ_LAYER_FLOAT(roughness);
+        HENKA_READ_LAYER_FLOAT(texture_scale_meters);
+        HENKA_READ_LAYER_FLOAT(normal_scale);
+#undef HENKA_READ_LAYER_FLOAT
+#define HENKA_READ_LAYER_TEXTURE(field, slot) do { \
+    if (!henka_material_file_terrain_key(key, sizeof(key), i, #field)) return HENKA_ERROR_ASSET_SOURCE; \
+    result = henka_material_file_load_texture(manager, root, settings, key, slot, file_version, &l->field); \
+    if (result != HENKA_SUCCESS) return result; \
+} while (0)
+        HENKA_READ_LAYER_TEXTURE(base_color_texture, HENKA_MATERIAL_TEXTURE_SLOT_BASE_COLOR);
+        HENKA_READ_LAYER_TEXTURE(normal_texture, HENKA_MATERIAL_TEXTURE_SLOT_NORMAL);
+        HENKA_READ_LAYER_TEXTURE(metallic_roughness_texture, HENKA_MATERIAL_TEXTURE_SLOT_METALLIC_ROUGHNESS);
+#undef HENKA_READ_LAYER_TEXTURE
+    }
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_assets_encode_native_material_settings(
     henka_asset_manager* manager,const henka_material* material,henka_settings** out_settings)
 {
@@ -507,7 +592,6 @@ henka_result henka_assets_encode_native_material_settings(
     henka_result result;
 
     if (manager == NULL || material == NULL || !out_settings || *out_settings ||
-        material->terrain_layers_enabled ||
         henka_material_validate(material) != HENKA_SUCCESS)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -517,7 +601,7 @@ henka_result henka_assets_encode_native_material_settings(
     if (result == HENKA_SUCCESS)
     {
         result = henka_settings_set_int(
-            settings, "material.file_version", HENKA_MATERIAL_FILE_VERSION);
+            settings, "material.file_version", material->terrain_layers_enabled ? HENKA_MATERIAL_FILE_VERSION : 2);
     }
 #define HENKA_MATERIAL_FILE_WRITE_FLOAT(field, value) do { \
     if (result == HENKA_SUCCESS) result = henka_material_file_set_float(settings, field, value); \
@@ -593,6 +677,8 @@ henka_result henka_assets_encode_native_material_settings(
     HENKA_MATERIAL_FILE_WRITE_TEXTURE("material.transmission_texture", material->transmission_texture);
     HENKA_MATERIAL_FILE_WRITE_TEXTURE("material.thickness_texture", material->thickness_texture);
 #undef HENKA_MATERIAL_FILE_WRITE_TEXTURE
+    if (result == HENKA_SUCCESS && material->terrain_layers_enabled)
+        result = henka_material_file_write_terrain(manager, settings, material);
 
     if (result==HENKA_SUCCESS) { *out_settings=settings; settings=NULL; }
     henka_settings_destroy(settings);
@@ -668,6 +754,48 @@ static henka_result henka_material_file_check_size(const char* path)
     {
         result = HENKA_ERROR_ASSET_SOURCE;
     }
+    return result;
+}
+
+/* A version tag must never make active terrain fields disappear. Validate
+ * the terrain-specific key set against the same canonical writer. Older
+ * material files retain their existing handling of unrelated legacy keys. */
+static bool henka_material_file_is_terrain_key(const char* key)
+{
+    static const char prefix[] = "part.0.material.terrain_layer.";
+    return key && (!strcmp(key, "part.0.material.terrain_layers_enabled") ||
+        !strncmp(key,prefix,sizeof(prefix)-1U));
+}
+
+static henka_result henka_material_file_check_terrain_keys(
+    henka_asset_manager* manager, const henka_settings* settings,
+    const henka_material* material)
+{
+    henka_settings* expected = NULL;
+    henka_result result = HENKA_SUCCESS;
+    if (material->terrain_layers_enabled)
+    {
+        result = henka_settings_create(&expected);
+        if (result == HENKA_SUCCESS)
+            result = henka_material_file_write_terrain(manager,expected,material);
+    }
+    for (size_t i = 0U; result == HENKA_SUCCESS && i < henka_settings_get_entry_count(settings); ++i)
+    {
+        const char *key = NULL, *value = NULL;
+        result = henka_settings_get_entry_at(settings,i,&key,&value);
+        if (result == HENKA_SUCCESS && henka_material_file_is_terrain_key(key) &&
+            (!expected || !henka_settings_has_key(expected,key)))
+            result = HENKA_ERROR_ASSET_SOURCE;
+    }
+    for (size_t i = 0U; result == HENKA_SUCCESS && expected &&
+        i < henka_settings_get_entry_count(expected); ++i)
+    {
+        const char *key = NULL, *value = NULL;
+        result = henka_settings_get_entry_at(expected,i,&key,&value);
+        if (result == HENKA_SUCCESS && !henka_settings_has_key(settings,key))
+            result = HENKA_ERROR_ASSET_SOURCE;
+    }
+    henka_settings_destroy(expected);
     return result;
 }
 
@@ -814,11 +942,18 @@ henka_result henka_material_asset_settings_decode(
     HENKA_MATERIAL_FILE_READ_TEXTURE("material.transmission_texture", HENKA_MATERIAL_TEXTURE_SLOT_TRANSMISSION, transmission_texture);
     HENKA_MATERIAL_FILE_READ_TEXTURE("material.thickness_texture", HENKA_MATERIAL_TEXTURE_SLOT_THICKNESS, thickness_texture);
 #undef HENKA_MATERIAL_FILE_READ_TEXTURE
+    if (file_version >= 3)
+    {
+        result = henka_material_file_read_terrain(manager, root, settings, file_version, &candidate);
+        if (result != HENKA_SUCCESS) return result;
+    }
 
     if (henka_material_validate(&candidate) != HENKA_SUCCESS)
     {
         return HENKA_ERROR_ASSET_SOURCE;
     }
+    result = henka_material_file_check_terrain_keys(manager,settings,&candidate);
+    if (result != HENKA_SUCCESS) return result;
     *out_material = candidate;
     return HENKA_SUCCESS;
 }

@@ -284,7 +284,13 @@ void henka_test_sandbox3d_authoring_asset_document(void)
         int source_present;
         int material_present;
 
+        /* Layered materials are now portable; an unowned runtime-only
+         * texture remains invalid and must fail before any revision file. */
+        const unsigned char pixel[] = {127U, 166U, 201U, 255U};
+        henka_texture* runtime_only = NULL;
+        HENKA_TEST_ASSERT(henka_texture_create_from_rgba8(engine,1,1,pixel,&runtime_only)==HENKA_SUCCESS);
         invalid_material.terrain_layers_enabled = true;
+        invalid_material.terrain_layers[0].base_color_texture = runtime_only;
         HENKA_TEST_ASSERT(henka_scene_set_entity_material(
             scene,
             sandbox3d_authoring_object_get_entity(cylinder),
@@ -313,6 +319,7 @@ void henka_test_sandbox3d_authoring_asset_document(void)
             scene,
             sandbox3d_authoring_object_get_entity(cylinder),
             persisted_material) == HENKA_SUCCESS);
+        henka_texture_destroy(runtime_only);
         henka_free(preflight_source_path);
         henka_free(preflight_material_path);
     }

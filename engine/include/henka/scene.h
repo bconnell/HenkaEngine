@@ -378,6 +378,9 @@ const char* henka_material_type_get_label(henka_material_type type);
 /* Validates material type, scalar, UV, alpha, and terrain-layer values without renderer-owned resources. */
 henka_result henka_material_validate_values(const henka_material* material);
 henka_result henka_material_validate(const henka_material* material);
+/* Exact active terrain definition equality; disabled layers have no active
+ * authority. Compare both scalar values and borrowed texture identities. */
+bool henka_material_terrain_layers_equal(const henka_material* left, const henka_material* right);
 henka_result henka_material_describe(const henka_material* material, char* buffer, size_t buffer_size);
 henka_material henka_material_default(void);
 henka_material henka_material_terrain_default(void);

@@ -1468,11 +1468,11 @@ cleanup:
     return success;
 }
 
-static bool test_manager_material_asset_persists_by_identity(void)
+static bool test_manager_material_asset_persists_by_identity(bool terrain)
 {
     const char* project_root = "build/test_tmp";
     const char* relative_path = "manager_material_persistence.hscene";
-    const char* material_identity = "materials/runtime-persistence";
+    const char* material_identity = terrain ? "terrain-persistence.material" : "materials/runtime-persistence";
     henka_engine_config config;
     henka_engine* engine = NULL;
     henka_asset_manager* assets = NULL;
@@ -1524,7 +1524,16 @@ static bool test_manager_material_asset_persists_by_identity(void)
     material.shader = shader;
     material.base_color = (henka_vec4){0.18f, 0.37f, 0.63f, 1.0f};
     material.roughness = 0.42f;
-    if (henka_assets_adopt_runtime_material(
+    if (terrain)
+    {
+        material.terrain_layers_enabled=true;
+        material.terrain_layers[2].texture_scale_meters=0.375f;
+        material.terrain_layers[2].base_color.y=0.42f;
+        if (henka_assets_save_native_material_file(assets,project_root,material_identity,&material)!=HENKA_SUCCESS ||
+            henka_assets_load_native_material_asset(assets,project_root,material_identity,&material,&asset)!=HENKA_SUCCESS)
+            goto cleanup;
+    }
+    else if (henka_assets_adopt_runtime_material(
             assets,
             material_identity,
             &material,
@@ -1621,6 +1630,21 @@ static bool test_manager_material_asset_persists_by_identity(void)
         goto cleanup;
     }
 
+    if (terrain)
+    {
+        if (!henka_material_terrain_layers_equal(&loaded_material,&material))
+            goto cleanup;
+        henka_entity unsupported = henka_scene_create_entity_named(scene,"Unsupported Terrain Layer Override");
+        henka_scene_document_id rejected_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_material overridden=loaded_material;
+        overridden.terrain_layers[2].texture_scale_meters=0.75f;
+        if (unsupported==HENKA_INVALID_ENTITY ||
+            henka_scene_apply_material_asset_override(scene,unsupported,asset,overridden)!=HENKA_SUCCESS ||
+            sandbox3d_game_authoring_register_entity(authoring,unsupported,&rejected_id)!=HENKA_ERROR_INVALID_ARGUMENT ||
+            rejected_id!=HENKA_INVALID_SCENE_DOCUMENT_ID)
+            goto cleanup;
+        henka_scene_destroy_entity(scene,unsupported);
+    }
     success = loaded_asset == asset &&
         material_revision == 1U &&
         !material_overridden &&
@@ -1637,6 +1661,7 @@ cleanup:
     henka_engine_destroy(engine);
     (void)remove("build/test_tmp/henka.project");
     (void)remove("build/test_tmp/manager_material_persistence.hscene");
+    if (terrain) (void)remove("build/test_tmp/terrain-persistence.material");
     return success;
 }
 
@@ -6033,7 +6058,8 @@ int main(void)
         fprintf(stderr, "material asset capture authority boundary test failed\n");
         return 1;
     }
-    if (!test_manager_material_asset_persists_by_identity())
+    if (!test_manager_material_asset_persists_by_identity(false) ||
+        !test_manager_material_asset_persists_by_identity(true))
     {
         fprintf(stderr, "manager material identity persistence test failed\n");
         return 1;

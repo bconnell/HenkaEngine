@@ -481,35 +481,12 @@ static bool sandbox3d_game_authoring_material_definition_resources_match(
     const henka_material* effective,
     const henka_material* definition)
 {
-    if (effective == NULL || definition == NULL ||
-        effective->shader != definition->shader ||
-        effective->terrain_layers_enabled != definition->terrain_layers_enabled)
-    {
-        return false;
-    }
-    if (effective->terrain_layers_enabled)
-    {
-        size_t layer_index;
-        for (layer_index = 0U;
-             layer_index < HENKA_MATERIAL_TERRAIN_LAYER_COUNT;
-             ++layer_index)
-        {
-            const henka_material_layer* effective_layer =
-                &effective->terrain_layers[layer_index];
-            const henka_material_layer* definition_layer =
-                &definition->terrain_layers[layer_index];
-            if (effective_layer->base_color_texture !=
-                    definition_layer->base_color_texture ||
-                effective_layer->normal_texture !=
-                    definition_layer->normal_texture ||
-                effective_layer->metallic_roughness_texture !=
-                    definition_layer->metallic_roughness_texture)
-            {
-                return false;
-            }
-        }
-    }
-    return true;
+    /* The scene document does not own per-instance terrain-layer values.
+     * Preserve definition authority and reject an unsupported difference
+     * instead of silently losing authored scalar or texture changes. */
+    return effective != NULL && definition != NULL &&
+        effective->shader == definition->shader &&
+        henka_material_terrain_layers_equal(effective,definition);
 }
 
 static henka_result sandbox3d_game_authoring_capture_texture_overrides(

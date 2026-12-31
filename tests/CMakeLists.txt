@@ -1637,6 +1637,12 @@ endif()
 endif()
 
 if(HENKA_BUILD_CLIENT)
+add_executable(henka_terrain_material_persistence_tests test_terrain_material_persistence.c)
+target_link_libraries(henka_terrain_material_persistence_tests PRIVATE henka)
+henka_enable_project_warnings(henka_terrain_material_persistence_tests)
+add_test(NAME henka_terrain_material_persistence_tests COMMAND henka_terrain_material_persistence_tests)
+set_tests_properties(henka_terrain_material_persistence_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 add_executable(henka_dialogue_ui_tests test_dialogue_ui.c)
 target_link_libraries(henka_dialogue_ui_tests PRIVATE henka)
 henka_enable_project_warnings(henka_dialogue_ui_tests)

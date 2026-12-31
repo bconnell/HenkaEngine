@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include <henka/assets.h>
 #include <henka/engine.h>
@@ -20,6 +21,7 @@ typedef struct terrain_pass_test_context
     uint32_t update_count;
     henka_material_asset* terrain_material_asset;
     int passed;
+    bool persisted;
 } terrain_pass_test_context;
 
 static int test_terrain_upload_validation_rejects_malformed_payload(void)
@@ -142,12 +144,23 @@ static henka_result terrain_pass_test_initialize(
             assets,
             "assets/shaders/basic_lit.vert",
             "assets/shaders/basic_lit.frag",
-            &render_desc.material.shader) != HENKA_SUCCESS ||
-        henka_assets_adopt_runtime_material(
-            assets,
-            "runtime/terrain/test-material",
-            &render_desc.material,
-            &context->terrain_material_asset) != HENKA_SUCCESS)
+            &render_desc.material.shader) != HENKA_SUCCESS)
+    {
+        return HENKA_ERROR_ASSET_SOURCE;
+    }
+    if (context->persisted)
+    {
+        static const char* path = "build/test_tmp/terrain-render-reopened.material";
+        render_desc.material.terrain_layers[0].texture_scale_meters = 0.375f;
+        render_desc.material.terrain_layers[0].base_color = (henka_vec4){0.07f,0.34f,0.19f,1.0f};
+        if (henka_assets_save_native_material_file(assets,".",path,&render_desc.material)!=HENKA_SUCCESS ||
+            henka_assets_load_native_material_asset(assets,".",path,&render_desc.material,
+                &context->terrain_material_asset)!=HENKA_SUCCESS)
+            return HENKA_ERROR_ASSET_SOURCE;
+    }
+    else if (henka_assets_adopt_runtime_material(
+            assets,"runtime/terrain/test-material",&render_desc.material,
+            &context->terrain_material_asset)!=HENKA_SUCCESS)
     {
         return HENKA_ERROR_ASSET_SOURCE;
     }
@@ -172,7 +185,9 @@ static henka_result terrain_pass_test_initialize(
             henka_scene_get_entity_material(
                 context->scene, chunk_info.entity, &terrain_material) != HENKA_SUCCESS ||
             !terrain_material.terrain_layers_enabled ||
-            !terrain_material.cast_shadows || !terrain_material.receive_shadows)
+            !terrain_material.cast_shadows || !terrain_material.receive_shadows ||
+            (context->persisted && (terrain_material.terrain_layers[0].texture_scale_meters!=0.375f ||
+                terrain_material.terrain_layers[0].base_color.y!=0.34f)))
         {
             return HENKA_ERROR_RENDERER;
         }
@@ -234,13 +249,14 @@ static void terrain_pass_test_shutdown(
     context->samples = NULL;
 }
 
-static int test_rendered_pass_participation(void)
+static int test_rendered_pass_participation(bool persisted)
 {
     terrain_pass_test_context context = {0};
     henka_engine_config config = {0};
     henka_engine* engine = NULL;
     henka_result result;
 
+    context.persisted = persisted;
     config.application_name = "Terrain Rendered Pass Test";
     config.window_width = 320;
     config.window_height = 240;
@@ -260,6 +276,7 @@ static int test_rendered_pass_participation(void)
     {
         terrain_pass_test_shutdown(NULL, &context);
     }
+    if (persisted) (void)remove("build/test_tmp/terrain-render-reopened.material");
     return result == HENKA_SUCCESS && context.passed;
 }
 
@@ -904,5 +921,5 @@ int main(void)
         test_observer_sync_refreshes_replacement_and_bounds() &&
         test_candidate_allocation_failure_retains_resident_mesh() &&
         test_observer_working_set_and_distance_culling() &&
-        test_rendered_pass_participation() ? 0 : 1;
+        test_rendered_pass_participation(false) && test_rendered_pass_participation(true) ? 0 : 1;
 }

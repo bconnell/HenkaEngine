@@ -82,7 +82,8 @@ static inline henka_result sandbox3d_scene_metadata_encode_full(
     if (!output || *output || !recipe || !paint ||
         (!!definition!=!!definition_identity) ||
         (definition && (!sandbox3d_scene_runtime_material_path(definition_identity) ||
-        henka_settings_get_int(definition,"material.file_version",0)!=2))) return HENKA_ERROR_INVALID_ARGUMENT;
+        (henka_settings_get_int(definition,"material.file_version",0)!=2 &&
+         henka_settings_get_int(definition,"material.file_version",0)!=3)))) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result r=henka_settings_create(output);
     if (r==HENKA_SUCCESS) r=henka_settings_set_int(*output,"native_scene.version",definition?3:(applied?2:1));
     if (r==HENKA_SUCCESS) r=henka_settings_set_bool(*output,"native_scene.layered",paint->extra || paint->base_hidden);
