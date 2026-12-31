@@ -395,6 +395,22 @@ The Authoring section reports evaluated render-mesh material-region range after 
 
 General arbitrary mesh-file open/save remains unfinished.
 
+### Sculpt morph presets
+
+Select an editable mesh in Vertex selection mode and expand **Sculpt Brush**.
+After a sculpt preview and after releasing the brush, enter a **Morph name**
+and choose **Save New Morph**. The editor writes a new `.hmrp` in its
+user-data directory; an existing name is never overwritten. Saving does not
+commit the preview or create an Undo step.
+
+To reuse the preset, finish or cancel any active preview, select a mesh with
+matching committed rest positions, stable identities and ordered topology, and
+enter the same name without the extension. Choose **Preview Saved Morph**.
+The editor retains the current materials and UVs. Choose **Apply Brush** to
+commit through authoring history, or **Cancel Brush** to restore the original.
+An incompatible mesh or malformed file is rejected without changing the source.
+This is a mesh-shape preset, not a complete character or wardrobe export.
+
 ### Loose components
 
 The authoring representation supports:
@@ -1121,7 +1137,7 @@ progress.
 - glTF supports the documented bounded geometry, node hierarchy, and shared PBR material path.
 - OBJ material libraries remain unsupported.
 - Concave-polygon correction beyond basic fan triangulation remains unsupported.
-- Skeletal animation, skinning, and morph targets remain unavailable.
+- Bounded native skeletal animation, skin binding, and morph preset authoring are available. General glTF skeletal/skin/morph import and complete character production remain unsupported; see the [character authoring boundary](../character-authoring.md) and [model loading limits](../model-loading.md).
 - Broader hierarchy organization remains future work beyond the current
   bounded parent, unparent, and reparent controls and their Scene Objects / Object Details projections.
 

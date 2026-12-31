@@ -30,7 +30,7 @@ Henka Engine is an early-stage open source C17 game engine and integrated develo
 
 Henka is expanding its native 3D runtime and integrated editor into a practical game-development environment. Renderer and native modeling foundations are available within documented limits. The editor supports editable transforms, scene naming, New Scene, transactional Save As, Open Scene with a refreshable, paginated, filterable scene catalog, Move Scene with manifest rollback, duplication, confirmed deletion of inactive non-startup scenes, independent project startup-scene selection, Reload, and Save/Discard/Cancel protection for dirty Scene Document, Terrain, and staged project startup-scene settings during transitions and window close. Remaining workflow priorities include broader project-wide dirty-state handling, multi-scene project management, hierarchy and object-organization persistence, remaining component-authoring workflows, and continued editor usability improvements.
 
-Current completion campaigns, in priority order, are 2D production integration, advanced sky and weather, native modeling/content authoring, and remaining game-authoring dependencies. Shared fixes may be completed earlier when required by an active capability. A campaign closes only when its supported authoring, persistence, runtime, package and validation paths agree.
+The current production focus is visual and physical fidelity across native 3D scenes, including materials, environment, lighting, weather, vehicles, characters and animation, alongside remaining native modeling and game-authoring dependencies. Continue 2D production integration and independent shared-engine corrections in parallel. A campaign closes only when the applicable authoring, programmatic harness, persistence, runtime, package and validation paths agree.
 
 The remaining 3D roadmap covers:
 
@@ -77,15 +77,20 @@ flowchart LR
     ThreeD[Remaining 3D and gameplay]
     Hybrid[Integrated 2.5D]
     All[Whole-engine acceptance]
-    Shared --> TwoD --> Sky --> Modeling --> ThreeD
+    Shared --> TwoD
+    Shared --> Sky
+    Shared --> Modeling
+    Sky --> ThreeD
+    Modeling --> ThreeD
     TwoD --> Hybrid
     ThreeD --> Hybrid --> All
 ```
 
 ## Near-term priorities
 
-- Complete the 2D asset and scene-authoring path, editor mode, Play orchestration, package and external-project acceptance; preserve one transform and physics writer per entity.
+- Improve visual and physical fidelity in actual native 3D scenes, including geometry, material scale, lighting, shadowing, environment, weather and physically responsive vehicle and character behavior. Validate representative rendered and playable outcomes, not feature count alone.
 - Complete advanced sky and weather through authored clock/track bindings, production controls, deterministic playback, rendered consistency, resource budgets and representative device acceptance.
+- Continue the 2D asset and scene-authoring path, editor mode, Play orchestration, package and external-project acceptance in parallel; preserve one transform and physics writer per entity.
 - Close native content-production gaps in modeling, material/texture authoring and character animation with actual project save/reopen and runtime evidence.
 - Extend multi-scene project workflows and broaden unsaved-change tracking beyond the currently protected Scene Document and Terrain transitions.
 - Complete hierarchy and object-organization behavior across editing, history, persistence, runtime, and packaged workflows.
@@ -329,7 +334,7 @@ Future automation integrations can build on this API as the underlying contracts
 
 ### Readiness gates
 
-An MCP-compatible tool adapter is an option after these foundations are dependable:
+The current local MCP adapter exposes a bounded semantic QA and authoring surface. Expansion to additional completed product capabilities follows these readiness gates:
 
 1. Action targets use persistent Scene Document identities.
 2. Action schemas and capability discovery are versioned.
@@ -339,9 +344,9 @@ An MCP-compatible tool adapter is an option after these foundations are dependab
 6. Agent actions produce auditable diagnostics compatible with the executable validation harness.
 7. Visual evidence remains a separate authority for appearance, readability, anatomy, composition, material response, and other visual properties.
 
-### Planned integration
+### Current integration and remaining scope
 
-Once those gates are met, a thin standards-oriented adapter could expose the Action API to local development tools. An MCP-compatible semantic tool surface is one candidate; WebMCP-compatible integration may apply if Henka has an appropriate browser or web-hosted surface.
+The existing [MCP QA harness](mcp-qa-harness.md) exposes observation, persistent-object selection, selected-object camera focus, component-selection mode, face selection, extrusion, undo, redo and clean exit through canonical product authority. Native Linux camera-focus acceptance passed; Windows acceptance remains pending. Expand it as applicable production capabilities complete, beginning with bounded framebuffer capture and scene save/reload. Additional authoring and runtime operations require their own canonical action, schema, ownership and executable caller proof. WebMCP-compatible integration remains a future option only if Henka gains an appropriate browser or web-hosted surface.
 
 Engine authority, validation, transactions, identity, undo boundaries, diagnostics, and test evidence remain inside Henka. The protocol adapter should stay transport-level infrastructure.
 

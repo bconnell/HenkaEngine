@@ -1,13 +1,13 @@
 # Henka Engine Dimensional Expansion Roadmap
 
-This roadmap describes planned improvements to Henka's editor, distribution, dimensional support, and longer-range engine capabilities. Henka is a general-purpose MIT-licensed game engine. Current priorities are completing 2D product integration, advanced sky and weather, native modeling and the remaining general game-development workflow.
+This roadmap describes planned improvements to Henka's editor, distribution, dimensional support, and longer-range engine capabilities. Henka is a general-purpose MIT-licensed game engine. Current priorities are visual and physical fidelity, advanced sky and weather, native modeling and the remaining 3D production workflow, alongside continued 2D integration.
 
 For the current development direction, see [Roadmap](roadmap.md). For implemented capabilities and limitations, see [Current Capabilities](current-capabilities.md). This document describes plans, not a release schedule or claims of current support.
 
 ## Planned sequence
 
-1. Complete the active 2D product workflow on the shared engine foundations.
-2. Complete advanced sky/weather and native modeling, then remaining general 3D and gameplay dependencies.
+1. Advance native 3D visual and physical fidelity, advanced sky/weather, modeling and remaining general gameplay dependencies.
+2. Complete the active 2D product workflow in parallel on the shared engine foundations.
 3. Complete first-class 2.5D by combining mature 2D and 3D systems.
 4. Validate integrated 3D, 2D, and 2.5D workflows.
 

@@ -30,6 +30,11 @@ typedef struct sandbox3d_mcp_host
         uint64_t document_id,
         char* out_json,
         size_t out_json_capacity);
+    henka_result (*focus_camera)(
+        void* user_data,
+        uint64_t document_id,
+        char* out_json,
+        size_t out_json_capacity);
     henka_result (*set_authoring_selection_mode)(
         void* user_data,
         uint64_t document_id,

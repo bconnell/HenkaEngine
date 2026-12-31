@@ -80,7 +80,7 @@ The key/value settings and save-slot layer is distinct from the versioned binary
 | H2TM | v1 | [2D foundations](2d-foundation.md#canonical-tile-layer-payload); one canonical sparse tile layer, not complete scene persistence. |
 | H2TS | v1 | [2D foundations](2d-foundation.md#tileset-metadata-and-terrain-rules); exact atlas grid, collision overrides and terrain rules. Optional HSCN v22+ reference. |
 | HAG2 | v1 | [Animation graph assets](animation2d-asset.md); authored state graph, not live playback state. |
-| H2PW | v4 | [2D foundations](2d-foundation.md#portable-physics-checkpoints); explicit world checkpoint, reads v1-v3, no native handles. |
+| H2PW | v4 | [2D foundations](2d-foundation.md#portable-physics-checkpoints); explicit world checkpoint, reads v1-v4 (including legacy v1-v3), no native handles. |
 | HWTK | v1 | [Advanced sky and weather](advanced-sky-weather.md#persistent-weather-assets-and-explicit-playback); authored weather timeline, not an automatic scene scheduler. |
 | HCLK | v1 | [Advanced sky and weather](advanced-sky-weather.md#persistent-celestial-clock-asset); explicit astronomical clock. |
 

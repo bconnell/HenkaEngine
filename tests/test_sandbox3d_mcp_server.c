@@ -20,6 +20,7 @@ typedef struct test_host_state
     size_t observations;
     size_t observation_payload;
     size_t selections;
+    size_t focuses;
     size_t mode_changes;
     size_t face_selections;
     size_t extrusions;
@@ -68,6 +69,17 @@ static henka_result test_select(void* user_data, uint64_t document_id, char* out
     }
     state->selected_id = document_id;
     (void)snprintf(out_json, capacity, "{\"success\":true,\"document_id\":%llu}", (unsigned long long)document_id);
+    return HENKA_SUCCESS;
+}
+
+static henka_result test_focus(void* user_data, uint64_t document_id, char* out_json, size_t capacity)
+{
+    test_host_state* state = (test_host_state*)user_data;
+    ++state->focuses;
+    if (document_id != state->selected_id || document_id != 7U)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    (void)snprintf(out_json, capacity, "{\"success\":true,\"document_id\":%llu,\"camera\":{\"x\":3}}",
+        (unsigned long long)document_id);
     return HENKA_SUCCESS;
 }
 
@@ -366,6 +378,7 @@ int main(void)
     host.user_data = &state;
     host.observe = test_observe;
     host.select_object = test_select;
+    host.focus_camera = test_focus;
     host.set_authoring_selection_mode = test_set_selection_mode;
     host.select_face = test_select_face;
     host.extrude_selected_faces = test_extrude_selected_faces;
@@ -385,6 +398,7 @@ int main(void)
         response,
         sizeof(response)) != HENKA_SUCCESS ||
         !expect_balanced_json(response, "valid discovery JSON") ||
+        !expect_contains(response, "henka.focus_camera", "focus discovery advertisement") ||
         !expect_contains(response, "2026-07-28", "current MCP spec discovery")) goto cleanup;
     if (sandbox3d_mcp_server_process_line(
             server,
@@ -393,6 +407,7 @@ int main(void)
         sizeof(response)) != HENKA_SUCCESS ||
         !expect_balanced_json(response, "valid tools JSON") ||
         !expect_contains(response, "henka.select_object", "select tool discovery") ||
+        !expect_contains(response, "henka.focus_camera", "focus camera tool discovery") ||
         !expect_contains(response, "henka.authoring_select_face", "face selection tool discovery") ||
         !expect_contains(response, "henka.authoring_extrude_faces", "face extrusion tool discovery") ||
         !expect_contains(response, "henka.authoring_undo", "authoring undo tool discovery") ||
@@ -415,6 +430,27 @@ int main(void)
         !expect_balanced_json(response, "valid selection JSON") ||
         state.selections != 1U ||
         !expect_contains(response, "document_id\":7", "persistent selection identity")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.focus_camera\",\"arguments\":{\"document_id\":7}}}",
+        response, sizeof(response)) != HENKA_SUCCESS || state.focuses != 1U || state.selected_id != 7U ||
+        !expect_balanced_json(response, "valid focus JSON") ||
+        !expect_contains(response, "\"camera\":{\"x\":3}", "focus result")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.focus_camera\",\"arguments\":{\"document_id\":8}}}",
+        response, sizeof(response)) != HENKA_ERROR_INVALID_ARGUMENT || state.focuses != 2U || state.selected_id != 7U ||
+        !expect_contains(response, "\"isError\":true", "stale focus rejected")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":103,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.focus_camera\",\"arguments\":{\"document_id\":7,\"path\":\"elsewhere\"}}}",
+        response, sizeof(response)) != HENKA_ERROR_INVALID_ARGUMENT || state.focuses != 2U ||
+        !expect_contains(response, "-32600", "unknown focus argument rejected before host")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":104,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.focus_camera\",\"arguments\":{\"document_id\":0}}}",
+        response, sizeof(response)) != HENKA_ERROR_INVALID_ARGUMENT || state.focuses != 2U ||
+        !expect_contains(response, "-32602", "zero focus identity rejected before host")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":105,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.focus_camera\",\"arguments\":{\"document_id\":7,\"face_id\":3}}}",
+        response, sizeof(response)) != HENKA_ERROR_INVALID_ARGUMENT || state.focuses != 2U ||
+        !expect_contains(response, "-32602", "wrong focus schema rejected before host")) goto cleanup;
     if (sandbox3d_mcp_server_process_line(
             server,
             "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_set_selection_mode\",\"arguments\":{\"document_id\":7,\"mode\":\"face\"}}}",

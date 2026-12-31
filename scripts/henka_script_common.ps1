@@ -2560,6 +2560,29 @@ function Read-HenkaSharedText {
     }
 }
 
+# Parse only CTest's result-shaped lines for diagnostic evidence. This is
+# deliberately not the test acceptance authority: CTest's exit status and
+# exact prepared inventory remain mandatory.
+function Get-HenkaCTestProgress {
+    param([AllowEmptyString()][string]$Text)
+
+    $starts = [regex]::Matches($Text, '(?m)^[ \t]*Start[ \t]+(\d+):[ \t]+([A-Za-z0-9_.-]+)[ \t]*\r?$')
+    $results = [regex]::Matches($Text, '(?m)^[ \t]*(\d{1,9})/(\d{1,9})[ \t]+Test[ \t]+#(\d{1,9}):[ \t]+([A-Za-z0-9_.-]+)[ \t]+\.+[ \t]*(?:\*\*\*)?(Passed|Failed|Timeout|Not Run|Skipped|Exception: [A-Za-z0-9 _.-]+?)[ \t]+(\d+(?:\.\d+)?)[ \t]+sec[ \t]*\r?$')
+    $completed = @(
+        foreach ($result in $results) {
+            '{0}/{1} #{2} {3} {4} {5} sec' -f $result.Groups[1].Value,
+                $result.Groups[2].Value,$result.Groups[3].Value,$result.Groups[4].Value,
+                $result.Groups[5].Value,$result.Groups[6].Value
+        }
+    )
+    $lastStarted = if ($starts.Count) {
+        $last = $starts[$starts.Count - 1]
+        '{0} {1}' -f $last.Groups[1].Value,$last.Groups[2].Value
+    } else { '' }
+    $total = if ($results.Count) { [int]$results[$results.Count - 1].Groups[2].Value } else { 0 }
+    return [pscustomobject]@{ Completed = $completed; Total = $total; LastStarted = $lastStarted }
+}
+
 function Invoke-HenkaNativeCapture {
     param(
         [Parameter(Mandatory = $true)]
@@ -2603,17 +2626,20 @@ function Invoke-HenkaNativeCapture {
         # Publish progress from the existing capture without executing test
         # output as workflow commands. Keep the original absolute timeout.
         $remaining = $TimeoutMilliseconds
-        if (!$Quiet -and $env:GITHUB_ACTIONS -eq 'true' -and
-            [IO.Path]::GetFileNameWithoutExtension($FilePath) -eq 'ctest') {
+        $isCTest = [IO.Path]::GetFileNameWithoutExtension($FilePath) -eq 'ctest'
+        $reportedResults = 0
+        if (!$Quiet -and $env:GITHUB_ACTIONS -eq 'true' -and $isCTest) {
             $watch = [Diagnostics.Stopwatch]::StartNew()
             while ($remaining -gt 15000) {
                 if ($capturedProcess.WaitForExit(15000)) { break }
-                $progress = Read-HenkaSharedText -Path $stdoutPath
-                $starts = [regex]::Matches($progress, '(?m)^\s*Start\s+(\d+):\s+([A-Za-z0-9_.-]+)')
-                if ($starts.Count) {
-                    $last = $starts[$starts.Count - 1]
-                    Write-Host ("CTest elapsed {0:N0}s, last started {1} {2}" -f
-                        $watch.Elapsed.TotalSeconds,$last.Groups[1].Value,$last.Groups[2].Value)
+                $progress = Get-HenkaCTestProgress -Text (Read-HenkaSharedText -Path $stdoutPath)
+                for ($i = $reportedResults; $i -lt $progress.Completed.Count; ++$i) {
+                    Write-Host ("CTest result: " + $progress.Completed[$i])
+                }
+                $reportedResults = $progress.Completed.Count
+                if ($progress.LastStarted) {
+                    Write-Host ("CTest elapsed {0:N0}s, last started {1}, results reported {2}/{3}" -f
+                        $watch.Elapsed.TotalSeconds,$progress.LastStarted,$reportedResults,$progress.Total)
                 }
                 $remaining = [Math]::Max(0, $TimeoutMilliseconds - [int]$watch.ElapsedMilliseconds)
             }
@@ -2624,11 +2650,20 @@ function Invoke-HenkaNativeCapture {
             # snapshotting timeout diagnostics. Without this bounded flush, a
             # ready marker emitted immediately before termination can be lost.
             [void]$capturedProcess.WaitForExit(5000)
-            $timeoutOutput = (Read-HenkaSharedText -Path $stdoutPath) + "`n" +
-                (Read-HenkaSharedText -Path $stderrPath)
-            $timeoutDiagnostic = (($timeoutOutput -replace "\\s+", " ").Trim())
-            if ($timeoutDiagnostic.Length -gt 512) {
-                $timeoutDiagnostic = $timeoutDiagnostic.Substring(0, 512)
+            $timeoutStdout = Read-HenkaSharedText -Path $stdoutPath
+            if ($isCTest) {
+                $progress = Get-HenkaCTestProgress -Text $timeoutStdout
+                for ($i = $reportedResults; $i -lt $progress.Completed.Count; ++$i) {
+                    Write-Host ("CTest result: " + $progress.Completed[$i])
+                }
+                $timeoutDiagnostic = "CTest results reported $($progress.Completed.Count)/$($progress.Total); last started $($progress.LastStarted)."
+            }
+            if (!$isCTest -or (!$progress.LastStarted -and !$progress.Completed.Count)) {
+                $timeoutOutput = $timeoutStdout + "`n" + (Read-HenkaSharedText -Path $stderrPath)
+                $timeoutDiagnostic = (($timeoutOutput -replace "\s+", " ").Trim())
+                if ($timeoutDiagnostic.Length -gt 512) {
+                    $timeoutDiagnostic = $timeoutDiagnostic.Substring(0, 512)
+                }
             }
             throw "$Label exceeded timeout ${TimeoutMilliseconds}ms and its process tree was terminated. Diagnostics: $timeoutDiagnostic"
         }

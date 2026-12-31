@@ -1,6 +1,6 @@
 # Planar Mesh Cut Design
 
-Status: proposed for review; no implementation is included in this change.
+> **Design record:** This is the September 25, 2026 proposal, not a current capability inventory. Refer to [Native Authoring Mesh](../authoring-mesh.md) and [Current Capabilities](../current-capabilities.md) for the supported implementation.
 
 ## Purpose
 

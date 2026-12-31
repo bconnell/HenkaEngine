@@ -6055,6 +6055,9 @@ static henka_result sandbox3d_mcp_select_object(
     uint64_t document_id,
     char* out_json,
     size_t out_json_capacity);
+static bool sandbox3d_focus_camera_on_selected(sandbox3d_state* state);
+static henka_result sandbox3d_mcp_focus_camera(
+    void* user_data, uint64_t document_id, char* out_json, size_t out_json_capacity);
 static henka_result sandbox3d_mcp_set_authoring_selection_mode(
     void* user_data,
     uint64_t document_id,
@@ -18866,6 +18869,53 @@ static henka_result sandbox3d_mcp_select_object(
         return HENKA_ERROR_LIMIT;
     }
     return HENKA_SUCCESS;
+}
+
+/* The MCP adapter intentionally focuses the selected object through the same
+ * editor command as the Focus Camera button; it never changes selection or
+ * drives the Play-owned camera. */
+static henka_result sandbox3d_mcp_focus_camera(
+    void* user_data, uint64_t document_id, char* out_json, size_t out_json_capacity)
+{
+    sandbox3d_state* state = (sandbox3d_state*)user_data;
+    henka_entity entity = HENKA_INVALID_ENTITY;
+    henka_camera camera;
+    int written;
+    if (out_json == NULL || out_json_capacity == 0U)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    out_json[0] = '\0';
+    if (state == NULL || state->scene == NULL || state->actions == NULL ||
+        state->game_authoring == NULL ||
+        sandbox3d_game_authoring_is_play_locked(state->game_authoring) ||
+        state->scene_transition_confirmation != SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
+        state->scene_path_editor.delete_confirmation_active)
+        return HENKA_ERROR_INVALID_STATE;
+    if (document_id == HENKA_INVALID_SCENE_DOCUMENT_ID ||
+        sandbox3d_game_authoring_get_entity_for_document_id(state->game_authoring,
+            document_id, &entity) != HENKA_SUCCESS ||
+        !henka_scene_is_entity_valid(state->scene, entity) ||
+        entity != sandbox3d_get_real_selected_entity(state))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    /* The protocol supplies a fixed compact response buffer. Preflight enough
+     * space for three 64-bit values and six finite binary32 pose fields. */
+    if (out_json_capacity < 512U)
+        return HENKA_ERROR_LIMIT;
+    if (!sandbox3d_focus_camera_on_selected(state))
+        return HENKA_ERROR_INVALID_STATE;
+    /* Focus updates the existing editor camera. The normal frame update
+     * publishes it to the scene after this MCP response; reading the scene
+     * here would return the prior frame's pose. Keep that authority intact
+     * and identify the normal publication boundary in the response. */
+    camera = state->camera;
+    written = snprintf(out_json, out_json_capacity,
+        "{\"success\":true,\"document_id\":%llu,\"runtime_entity\":%llu,"
+        "\"publication\":\"next_frame\",\"render_revision_at_action\":%llu,\"camera\":{\"x\":%.9g,\"y\":%.9g,\"z\":%.9g,"
+        "\"yaw\":%.9g,\"pitch\":%.9g,\"roll\":%.9g}}",
+        (unsigned long long)document_id, (unsigned long long)entity,
+        (unsigned long long)henka_scene_get_render_revision(state->scene),
+        (double)camera.position.x, (double)camera.position.y, (double)camera.position.z,
+        (double)camera.yaw_radians, (double)camera.pitch_radians, (double)camera.roll_radians);
+    return written < 0 || (size_t)written >= out_json_capacity ? HENKA_ERROR_LIMIT : HENKA_SUCCESS;
 }
 
 static henka_result sandbox3d_mcp_set_authoring_selection_mode(
@@ -49951,6 +50001,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
             state,
             sandbox3d_mcp_observe,
             sandbox3d_mcp_select_object,
+            sandbox3d_mcp_focus_camera,
             sandbox3d_mcp_set_authoring_selection_mode,
             sandbox3d_mcp_select_face,
             sandbox3d_mcp_extrude_selected_faces,
@@ -49966,7 +50017,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
             goto fail;
         }
         printf(
-            "MCP stdio ready: stateless local semantic adapter enabled; tools=observe,select_object,authoring_set_selection_mode,authoring_select_face,authoring_extrude_faces,authoring_undo,authoring_redo,exit candidate=%s.\n",
+            "MCP stdio ready: stateless local semantic adapter enabled; tools=observe,select_object,focus_camera,authoring_set_selection_mode,authoring_select_face,authoring_extrude_faces,authoring_undo,authoring_redo,exit candidate=%s.\n",
             candidate_id_value == NULL ? "unprovided" : candidate_id_value);
         fflush(stdout);
     }

@@ -24,6 +24,8 @@ function Assert-Condition {
 }
 
 try {
+    & (Join-Path $PSScriptRoot "test_ctest_progress.ps1")
+
     $nameOnlyCTestJson = '{"kind":"ctestInfo","tests":[{"name":"henka_tests","config":"Debug"}]}'
     $nameOnlyRecords = @(ConvertFrom-HenkaCTestJsonListing -JsonText $nameOnlyCTestJson)
     Assert-Condition ($nameOnlyRecords.Count -eq 1 -and
