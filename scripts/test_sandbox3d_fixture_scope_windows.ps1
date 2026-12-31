@@ -307,8 +307,18 @@ function Test-IndependentValidationLanes([string]$Workflow) {
     $model = $bodies['packaged-modeling-soak']
     $runtime = $bodies['packaged-runtime-smoke-stress']
     $external = $bodies['external-consumer-templates']
+    # Keep the measured Debug suite watchdog and its enclosing step aligned.
+    # The exact-prepared inventory and the overall job deadline are unchanged.
+    $debugTestSteps = @([regex]::Split($main, '(?m)^      - name: ') |
+        Where-Object { $_ -match '^Run tests\r?\n' })
+    if ($debugTestSteps.Count -ne 1 -or
+        $main -notmatch '(?m)^    timeout-minutes: 75\r?$' -or
+        $debugTestSteps[0] -notmatch '(?m)^        timeout-minutes: 30\r?$' -or
+        $debugTestSteps[0] -match '(?m)^        (if|continue-on-error):' -or
+        $debugTestSteps[0] -notmatch '(?m)^          \.\\scripts\\test_windows\.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1680\r?$') {
+        return $false
+    }
     $required = @(
-        @{ Body = $main; Text = 'test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500' },
         @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly' },
         @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -ProductStartupPrimitiveOnly' },
         @{ Body = $main; Text = 'check_packaged_dedicated_server_windows.ps1' },
@@ -355,6 +365,10 @@ function Test-IndependentValidationLanes([string]$Workflow) {
     return $true
 }
 if (-not (Test-IndependentValidationLanes $windowsCiWorkflowText) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 1680','-CommandTimeoutSeconds 1500'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1680','-SkipBuild -CommandTimeoutSeconds 1680'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('        timeout-minutes: 30','        timeout-minutes: 27'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('    timeout-minutes: 75','    timeout-minutes: 76'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-modeling-soak:', '  optional-modeling:'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-runtime-smoke-stress:', '  optional-runtime:'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-Iterations 10 -NoProgressTimeoutMilliseconds', '-Iterations 1 -NoProgressTimeoutMilliseconds'))) -or
