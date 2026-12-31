@@ -910,10 +910,116 @@ henka_result henka_mesh_update_terrain_weights_from_chunk(
     return result;
 }
 
+struct henka_mesh_stream
+{
+    henka_mesh* buffers[2];
+    henka_vertex* staging;
+    size_t vertex_capacity,index_capacity;
+    unsigned int active;
+    bool published;
+};
+
+void henka_mesh_stream_destroy(henka_mesh_stream* stream)
+{
+    if(!stream)return;
+    for(size_t i=0U;i<2U;++i)henka_renderer_destroy_mesh(stream->buffers[i]);
+    henka_free(stream->staging);
+    henka_free(stream);
+}
+
+henka_result henka_mesh_stream_create(henka_engine* engine,
+    size_t vertex_capacity,size_t index_capacity,henka_mesh_stream** out_stream)
+{
+    int vc=0,ic=0;
+    size_t vb=0,ib=0;
+    if(!engine||!engine->renderer||!out_stream||*out_stream||
+        !vertex_capacity||!index_capacity||index_capacity%3U||
+        !henka_checked_size_to_int(vertex_capacity,&vc)||
+        !henka_checked_size_to_int(index_capacity,&ic)||
+        !henka_checked_draw_buffer_size(vertex_capacity,sizeof(henka_vertex),&vb)||
+        !henka_checked_draw_buffer_size(index_capacity,sizeof(unsigned int),&ib))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_mesh_stream* candidate=henka_calloc(1U,sizeof(*candidate));
+    if(!candidate)return HENKA_ERROR_OUT_OF_MEMORY;
+    candidate->staging=henka_calloc(1U,vb);
+    unsigned int* indices=henka_calloc(1U,ib);
+    if(!candidate->staging||!indices)
+    {
+        henka_free(indices);henka_mesh_stream_destroy(candidate);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    /* Empty initialized allocation is private; no dummy geometry is published. */
+    for(size_t i=0U;i<vertex_capacity;++i)
+    {
+        candidate->staging[i].normal=(henka_vec3){0,1,0};
+        candidate->staging[i].tangent=(henka_vec4){1,0,0,1};
+        candidate->staging[i].tangent_valid=true;
+        candidate->staging[i].color=(henka_vec4){1,1,1,1};
+        candidate->staging[i].color_valid=true;
+    }
+    henka_result result=HENKA_SUCCESS;
+    for(size_t i=0U;i<2U&&result==HENKA_SUCCESS;++i)
+        result=henka_renderer_create_stream_mesh(engine->renderer,candidate->staging,vc,indices,ic,&candidate->buffers[i]);
+    henka_free(indices);
+    if(result!=HENKA_SUCCESS){henka_mesh_stream_destroy(candidate);return result;}
+    candidate->vertex_capacity=vertex_capacity;candidate->index_capacity=index_capacity;
+    *out_stream=candidate;
+    return HENKA_SUCCESS;
+}
+
+static bool henka_mesh_stream_vertex_valid(const henka_model_vertex* v)
+{
+    return isfinite(v->position.x)&&isfinite(v->position.y)&&isfinite(v->position.z)&&
+        isfinite(v->normal.x)&&isfinite(v->normal.y)&&isfinite(v->normal.z)&&
+        fabsf(henka_vec3_length(v->normal)-1.0f)<.005f&&
+        isfinite(v->uv.x)&&isfinite(v->uv.y)&&isfinite(v->uv1.x)&&isfinite(v->uv1.y)&&
+        isfinite(v->color.x)&&isfinite(v->color.y)&&isfinite(v->color.z)&&isfinite(v->color.w)&&
+        v->color.x>=0&&v->color.x<=1&&v->color.y>=0&&v->color.y<=1&&v->color.z>=0&&v->color.z<=1&&v->color.w>=0&&v->color.w<=1&&
+        v->tangent_valid&&isfinite(v->tangent.x)&&isfinite(v->tangent.y)&&isfinite(v->tangent.z)&&isfinite(v->tangent.w)&&
+        fabsf(henka_vec3_length((henka_vec3){v->tangent.x,v->tangent.y,v->tangent.z})-1.0f)<.005f&&
+        fabsf(henka_vec3_dot(v->normal,(henka_vec3){v->tangent.x,v->tangent.y,v->tangent.z}))<.005f&&
+        fabsf(fabsf(v->tangent.w)-1.0f)<.005f;
+}
+
+henka_result henka_mesh_stream_submit(henka_mesh_stream* stream,
+    const henka_model_vertex* vertices,size_t vertex_count,
+    const uint32_t* indices,size_t index_count)
+{
+    if(!stream)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!vertex_count&&!index_count){stream->published=false;return HENKA_SUCCESS;}
+    if(!vertices||!indices||!vertex_count||!index_count||index_count%3U)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if(vertex_count>stream->vertex_capacity||index_count>stream->index_capacity)
+        return HENKA_ERROR_LIMIT;
+    for(size_t i=0U;i<vertex_count;++i)
+    {
+        const henka_model_vertex* v=&vertices[i];
+        if(!henka_mesh_stream_vertex_valid(v))return HENKA_ERROR_INVALID_ARGUMENT;
+        stream->staging[i]=(henka_vertex){v->position,v->normal,v->uv,v->uv1,v->color,true,v->tangent,true,v->material_region};
+    }
+    for(size_t i=0U;i<index_count;++i)if(indices[i]>=vertex_count)return HENKA_ERROR_INVALID_ARGUMENT;
+    const unsigned int inactive=stream->active^1U;
+    henka_result result=henka_renderer_update_stream_mesh(stream->buffers[inactive],stream->staging,
+        (int)vertex_count,(const unsigned int*)indices,(int)index_count);
+    if(result==HENKA_SUCCESS){stream->active=inactive;stream->published=true;}
+    return result;
+}
+
+henka_mesh* henka_mesh_stream_get_mesh(const henka_mesh_stream* stream)
+{
+    return stream&&stream->published?stream->buffers[stream->active]:NULL;
+}
+
 void henka_mesh_destroy(henka_mesh* mesh)
 {
     if (mesh == NULL)
     {
+        return;
+    }
+
+    if (mesh->stream_owned)
+    {
+        HENKA_LOG_WARN("ignored an attempt to destroy a stream-owned borrowed mesh");
         return;
     }
 

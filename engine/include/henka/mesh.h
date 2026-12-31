@@ -9,6 +9,8 @@ typedef struct henka_engine henka_engine;
 typedef struct henka_mesh henka_mesh;
 typedef struct henka_authoring_mesh henka_authoring_mesh;
 typedef struct henka_model_data henka_model_data;
+typedef struct henka_model_vertex henka_model_vertex;
+typedef struct henka_mesh_stream henka_mesh_stream;
 
 /* Mesh creation requires an initialized empty output slot and assigns it only
  * after a successful upload. A non-empty slot is rejected and preserved. */
@@ -64,7 +66,22 @@ henka_result henka_mesh_get_material_region_range(
     const henka_mesh* mesh,
     uint32_t* out_min_region,
     uint32_t* out_max_region);
-/* Releases caller-owned meshes. Manager-owned borrowed meshes are ignored. */
+/* Application-owned double-buffered triangle stream for fixed-tick particles,
+ * trails and other live geometry. Capacity is caller-chosen and checked
+ * against native draw/allocation limits. No per-submit GPU allocations.
+ * Supply finite orthonormal explicit normals/tangents and RGBA; source bytes are copied.
+ * Invalid or failed upload leaves the previous published mesh untouched.
+ * A zero/zero submission publishes no drawable mesh. The returned mesh is
+ * borrowed until the next successful submission; attach the current mesh to
+ * the scene after each success, and detach before destroying the stream. */
+henka_result henka_mesh_stream_create(henka_engine* engine,
+    size_t vertex_capacity, size_t index_capacity, henka_mesh_stream** out_stream);
+henka_result henka_mesh_stream_submit(henka_mesh_stream* stream,
+    const henka_model_vertex* vertices, size_t vertex_count,
+    const uint32_t* indices, size_t index_count);
+henka_mesh* henka_mesh_stream_get_mesh(const henka_mesh_stream* stream);
+void henka_mesh_stream_destroy(henka_mesh_stream* stream);
+/* Releases caller-owned meshes. Manager- or stream-owned borrowed meshes are ignored. */
 void henka_mesh_destroy(henka_mesh* mesh);
 
 #endif

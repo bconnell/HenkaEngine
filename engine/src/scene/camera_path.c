@@ -33,7 +33,8 @@ henka_result henka_camera_path_create(const henka_camera_path_key* keys,
         if (!isfinite(key->seconds) ||
             (i == 0 ? key->seconds != 0.0 : key->seconds <= keys[i - 1].seconds) ||
             (key->outgoing != HENKA_CAMERA_PATH_LINEAR &&
-             key->outgoing != HENKA_CAMERA_PATH_EASE_IN_OUT))
+             key->outgoing != HENKA_CAMERA_PATH_EASE_IN_OUT &&
+             key->outgoing != HENKA_CAMERA_PATH_CONTINUOUS))
             return HENKA_ERROR_INVALID_ARGUMENT;
         apply_key(key, &validation);
         if (!henka_camera_is_valid(&validation)) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -86,6 +87,72 @@ static float arc(float a, float b, double u)
     return (float)(start + u * angular_delta(start, b));
 }
 
+/* Position/pitch use direct differences; yaw/roll use the same shortest
+ * angular arcs as legacy segments. A local monotone Hermite tangent is a
+ * weighted harmonic mean of adjacent secants, or zero at a sign reversal.
+ * No global spline solve, overshoot, key alteration or per-sample allocation. */
+static double channel_value(const henka_camera_path_key* key,size_t channel)
+{
+    switch(channel)
+    {
+        case 0U:return key->position.x;
+        case 1U:return key->position.y;
+        case 2U:return key->position.z;
+        case 3U:return principal_angle(key->yaw_radians);
+        case 4U:return key->pitch_radians;
+        default:return principal_angle(key->roll_radians);
+    }
+}
+static double channel_delta(const henka_camera_path_key* a,const henka_camera_path_key* b,size_t channel)
+{
+    if(channel==3U)return angular_delta(principal_angle(a->yaw_radians),b->yaw_radians);
+    if(channel==5U)return angular_delta(principal_angle(a->roll_radians),b->roll_radians);
+    return channel_value(b,channel)-channel_value(a,channel);
+}
+static double continuous_tangent(const henka_camera_path* path,size_t at,size_t channel)
+{
+    if(at==0U || at==path->count-1U)return 0.0;
+    const henka_camera_path_key* a=&path->keys[at-1U];
+    const henka_camera_path_key* b=&path->keys[at];
+    const henka_camera_path_key* c=&path->keys[at+1U];
+    if(a->outgoing!=HENKA_CAMERA_PATH_CONTINUOUS || b->outgoing!=HENKA_CAMERA_PATH_CONTINUOUS)return 0.0;
+    const double h0=b->seconds-a->seconds,h1=c->seconds-b->seconds;
+    const double d0=channel_delta(a,b,channel)/h0,d1=channel_delta(b,c,channel)/h1;
+    if(!isfinite(d0)||!isfinite(d1))return NAN;
+    if(d0==0.0 || d1==0.0 || (d0<0.0)!=(d1<0.0))return 0.0;
+    /* Normalize both interval lengths and secants before the harmonic mean
+     * so widely spaced valid time keys cannot overflow the weights. */
+    const double size=fmax(h0,h1),r0=h0/size,r1=h1/size;
+    const double w=(2.0*r1+r0)/(3.0*(r0+r1));
+    const double d=fmin(fabs(d0),fabs(d1));
+    const double magnitude=d/(w*(d/fabs(d0))+(1.0-w)*(d/fabs(d1)));
+    return copysign(magnitude,d0);
+}
+static bool continuous_channels(const henka_camera_path* path,size_t low,double u,bool derivative,double values[6])
+{
+    const henka_camera_path_key* a=&path->keys[low];
+    const henka_camera_path_key* b=&path->keys[low+1U];
+    const double duration=b->seconds-a->seconds;
+    for(size_t channel=0U;channel<6U;++channel)
+    {
+        const double delta=channel_delta(a,b,channel);
+        const double m0=continuous_tangent(path,low,channel),m1=continuous_tangent(path,low+1U,channel);
+        if(!isfinite(m0)||!isfinite(m1))return false;
+        double value=0.0;
+        if(derivative)
+            value=6.0*u*(1.0-u)*(delta/duration)+(1.0-u)*(1.0-3.0*u)*m0+u*(3.0*u-2.0)*m1;
+        else
+        {
+            const double offset=u*u*(3.0-2.0*u)*delta+u*(1.0-u)*(1.0-u)*(duration*m0)-u*u*(1.0-u)*(duration*m1);
+            if(!isfinite(offset))return false;
+            value=channel_value(a,channel)+offset;
+        }
+        if(!isfinite(value))return false;
+        values[channel]=value;
+    }
+    return true;
+}
+
 /* Caller admits strictly interior elapsed and at least two keys. Exact
  * interior keys belong to the outgoing interval for pose and derivative. */
 static size_t segment_at(const henka_camera_path* path,double seconds)
@@ -122,15 +189,25 @@ henka_result henka_camera_path_sample(const henka_camera_path* path,
         else
         {
             double u = (seconds - a->seconds) / (b->seconds - a->seconds);
-            if (a->outgoing == HENKA_CAMERA_PATH_EASE_IN_OUT)
-                u = u * u * (3.0 - 2.0 * u);
-            candidate.position = (henka_vec3){
-                blend(a->position.x, b->position.x, u),
-                blend(a->position.y, b->position.y, u),
-                blend(a->position.z, b->position.z, u)};
-            candidate.yaw_radians = arc(a->yaw_radians, b->yaw_radians, u);
-            candidate.pitch_radians = blend(a->pitch_radians, b->pitch_radians, u);
-            candidate.roll_radians = arc(a->roll_radians, b->roll_radians, u);
+            if(a->outgoing==HENKA_CAMERA_PATH_CONTINUOUS)
+            {
+                double v[6];
+                if(!continuous_channels(path,low,u,false,v))return HENKA_ERROR_NUMERIC_RANGE;
+                candidate.position=(henka_vec3){(float)v[0],(float)v[1],(float)v[2]};
+                candidate.yaw_radians=(float)v[3];candidate.pitch_radians=(float)v[4];candidate.roll_radians=(float)v[5];
+            }
+            else
+            {
+                if (a->outgoing == HENKA_CAMERA_PATH_EASE_IN_OUT)
+                    u = u * u * (3.0 - 2.0 * u);
+                candidate.position = (henka_vec3){
+                    blend(a->position.x, b->position.x, u),
+                    blend(a->position.y, b->position.y, u),
+                    blend(a->position.z, b->position.z, u)};
+                candidate.yaw_radians = arc(a->yaw_radians, b->yaw_radians, u);
+                candidate.pitch_radians = blend(a->pitch_radians, b->pitch_radians, u);
+                candidate.roll_radians = arc(a->roll_radians, b->roll_radians, u);
+            }
         }
     }
     if (!henka_camera_is_valid(&candidate)) return HENKA_ERROR_NUMERIC_RANGE;
@@ -151,13 +228,22 @@ henka_result henka_camera_path_sample_motion(const henka_camera_path* path,
         const henka_camera_path_key* b=&path->keys[low+1U];
         const double duration=b->seconds-a->seconds;
         const double u=(seconds-a->seconds)/duration;
-        const double factor=a->outgoing==HENKA_CAMERA_PATH_EASE_IN_OUT?6.0*u*(1.0-u):1.0;
-        motion.x=(((double)b->position.x-a->position.x)*factor)/duration;
-        motion.y=(((double)b->position.y-a->position.y)*factor)/duration;
-        motion.z=(((double)b->position.z-a->position.z)*factor)/duration;
-        motion.yaw_radians_per_second=angular_delta(principal_angle(a->yaw_radians), b->yaw_radians)*factor/duration;
-        motion.pitch_radians_per_second=((double)b->pitch_radians-a->pitch_radians)*factor/duration;
-        motion.roll_radians_per_second=angular_delta(principal_angle(a->roll_radians), b->roll_radians)*factor/duration;
+        if(a->outgoing==HENKA_CAMERA_PATH_CONTINUOUS)
+        {
+            double v[6];
+            if(!continuous_channels(path,low,u,true,v))return HENKA_ERROR_NUMERIC_RANGE;
+            motion=(henka_camera_path_motion){v[0],v[1],v[2],v[3],v[4],v[5]};
+        }
+        else
+        {
+            const double factor=a->outgoing==HENKA_CAMERA_PATH_EASE_IN_OUT?6.0*u*(1.0-u):1.0;
+            motion.x=(((double)b->position.x-a->position.x)*factor)/duration;
+            motion.y=(((double)b->position.y-a->position.y)*factor)/duration;
+            motion.z=(((double)b->position.z-a->position.z)*factor)/duration;
+            motion.yaw_radians_per_second=angular_delta(principal_angle(a->yaw_radians), b->yaw_radians)*factor/duration;
+            motion.pitch_radians_per_second=((double)b->pitch_radians-a->pitch_radians)*factor/duration;
+            motion.roll_radians_per_second=angular_delta(principal_angle(a->roll_radians), b->roll_radians)*factor/duration;
+        }
         if(!isfinite(motion.x)||!isfinite(motion.y)||!isfinite(motion.z)||
             !isfinite(motion.yaw_radians_per_second)||!isfinite(motion.pitch_radians_per_second)||
             !isfinite(motion.roll_radians_per_second))return HENKA_ERROR_NUMERIC_RANGE;

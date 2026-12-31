@@ -132,6 +132,7 @@ static henka_result parse_key(const char* value,henka_camera_path_key* out)
     key.seconds=v[0];
     if (!strcmp(cursor,"linear")) key.outgoing=HENKA_CAMERA_PATH_LINEAR;
     else if (!strcmp(cursor,"ease")) key.outgoing=HENKA_CAMERA_PATH_EASE_IN_OUT;
+    else if (!strcmp(cursor,"continuous")) key.outgoing=HENKA_CAMERA_PATH_CONTINUOUS;
     else return HENKA_ERROR_INVALID_ARGUMENT;
     *out=key;
     return HENKA_SUCCESS;

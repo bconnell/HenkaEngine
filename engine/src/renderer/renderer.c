@@ -569,6 +569,21 @@ henka_result henka_renderer_create_mesh_from_data(
     return henka_opengl_renderer_create_mesh_from_data(renderer, vertices, vertex_count, indices, index_count, primitive, out_mesh);
 }
 
+henka_result henka_renderer_create_stream_mesh(
+    struct henka_renderer* renderer, const henka_vertex* vertices, int vertex_capacity,
+    const unsigned int* indices, int index_capacity, struct henka_mesh** out_mesh)
+{
+    return henka_opengl_renderer_create_stream_mesh(renderer,vertices,vertex_capacity,
+        indices,index_capacity,out_mesh);
+}
+
+henka_result henka_renderer_update_stream_mesh(struct henka_mesh* mesh,
+    const henka_vertex* vertices, int vertex_count,
+    const unsigned int* indices, int index_count)
+{
+    return henka_opengl_renderer_update_stream_mesh(mesh,vertices,vertex_count,indices,index_count);
+}
+
 void henka_renderer_destroy_mesh(struct henka_mesh* mesh)
 {
     uint32_t part_index;
