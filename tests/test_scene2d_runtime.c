@@ -32,6 +32,15 @@ static int test_camera_effect(void)
     profile.pixel_aligned=true;profile.pixels_per_unit=16;profile.integer_zoom=2;
     CHECK(henka_camera2d_effect_sample(&base,viewport,&profile,&effect,10,&a)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(a.orthographic_height==6);
+    /* Base has 100 px/unit, but the presentation profile uses 32.
+     * A ten-pixel shake must stay ten pixels after a viewport resize. */
+    const henka_camera2d_viewport even={800,600};
+    const henka_camera2d_effect pulse={0,20U,7U,{0,10},0};
+    OK(henka_camera2d_effect_sample(&base,even,&profile,&pulse,0,&b));
+    henka_vec2 shifted;
+    OK(henka_camera2d_world_to_screen(&b,even,(henka_vec2){0,0},&shifted));
+    fprintf(stderr,"Vertical shake %g pixels\n",(double)shifted.y-300.0);
+    CHECK(shifted.y==310.0f && base.position.y==0.0f);
     henka_camera2d_effect shake=effect;shake.zoom_delta=0;
     OK(henka_camera2d_effect_sample(&base,viewport,&profile,&shake,3,&a));
     henka_vec2 pixel;
@@ -184,6 +193,10 @@ static int test_camera(void)
     henka_vec2 p, world, anchor = {135.5f, 300.5f};
     henka_camera2d_bounds bounds = {{-5,-5},{5,5}};
     henka_camera2d_follow f = {{2,2}, 0.5f, 4.0f};
+    OK(henka_camera2d_configure(&c,v,(henka_vec2){1e-9f,-1e-9f},1000000.0f));
+    saved=c;
+    OK(henka_camera2d_zoom_at(&c,v,(henka_vec2){0,0},0.5f,1.0f,1000000.0f));
+    CHECK(c.position.x==saved.position.x && c.position.y==saved.position.y);
     OK(henka_camera2d_configure(&c, v, (henka_vec2){3,-2}, 12));
     OK(henka_camera2d_world_to_screen(&c, v, (henka_vec2){3,-2}, &p));
     CHECK(close_to(p.x,400.5f) && close_to(p.y,300.5f));

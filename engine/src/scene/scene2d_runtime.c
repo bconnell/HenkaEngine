@@ -103,6 +103,7 @@ henka_result henka_camera2d_zoom_at(henka_camera* c, henka_camera2d_viewport v, 
         return HENKA_ERROR_INVALID_ARGUMENT;
     next = *c;
     next.orthographic_height = (float)clamp_value((double)c->orthographic_height / factor, minimum_height, maximum_height);
+    if (next.orthographic_height == c->orthographic_height) return HENKA_SUCCESS;
     old_scale = scale_of(c, v); new_scale = scale_of(&next, v);
     dx = anchor.x - v.width * 0.5; dy = v.height * 0.5 - anchor.y;
     if (!set_center(&next, c->position.x + dx / old_scale - dx / new_scale,
@@ -203,6 +204,18 @@ static bool profile_snap_axis(double center,double scale,double pixels,double lo
     return true;
 }
 
+static henka_result profile_height(henka_camera* camera,henka_camera2d_viewport viewport,
+    const henka_camera2d_profile* p)
+{
+    if (p->pixel_aligned)
+    {
+        const double height=viewport.height/((double)p->pixels_per_unit*p->integer_zoom);
+        if (!height_valid(height)) return HENKA_ERROR_NUMERIC_RANGE;
+        camera->orthographic_height=(float)height;
+    }
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_camera2d_viewport viewport,
     const henka_camera2d_profile* p,bool follow,henka_vec2 target,henka_vec2 velocity,float dt,
     henka_camera* continuous,henka_camera* presentation)
@@ -213,12 +226,8 @@ henka_result henka_camera2d_apply_profile(const henka_camera* previous,henka_cam
     henka_camera next=*previous;
     henka_result r=henka_camera2d_resize(&next,viewport);
     if (r!=HENKA_SUCCESS) return r;
-    if (p->pixel_aligned)
-    {
-        const double height=viewport.height/((double)p->pixels_per_unit*p->integer_zoom);
-        if (!height_valid(height)) return HENKA_ERROR_NUMERIC_RANGE;
-        next.orthographic_height=(float)height;
-    }
+    r=profile_height(&next,viewport,p);
+    if (r!=HENKA_SUCCESS) return r;
     if (follow)
     {
         r=henka_camera2d_follow_target(&next,viewport,target,velocity,p->follow,dt,NULL);
@@ -269,6 +278,10 @@ henka_result henka_camera2d_effect_sample(const henka_camera* base,henka_camera2
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_camera next=*base;
     henka_result r=henka_camera2d_resize(&next,viewport);
+    if (r!=HENKA_SUCCESS) return r;
+    /* Convert framebuffer amplitudes using the final lens, even when
+     * the input camera still has its pre-resize orthographic height. */
+    r=profile_height(&next,viewport,profile);
     if (r!=HENKA_SUCCESS) return r;
     if (elapsed<effect->duration_ticks)
     {
