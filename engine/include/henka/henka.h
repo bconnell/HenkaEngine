@@ -5,6 +5,7 @@
 #include <henka/audio.h>
 #include <henka/audio_output.h>
 #include <henka/authoring_mesh.h>
+#include <henka/authoring_morph.h>
 #include <henka/authoring_modeling.h>
 #include <henka/assets.h>
 #include <henka/camera.h>

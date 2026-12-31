@@ -63,6 +63,8 @@ add_library(henka_runtime STATIC
     src/scene/camera_path.c
     src/scene/scene.c
     src/mesh/authoring_mesh.c
+    src/mesh/authoring_morph.c
+    src/mesh/authoring_morph_asset.c
     src/mesh/authoring_topology.c
     src/mesh/authoring_modeling.c
     src/mesh/authoring_primitives.c

@@ -18,6 +18,7 @@
 #include <henka/skeletal_player.h>
 #include <henka/skeletal_clip_asset.h>
 #include <henka/skin_binding.h>
+#include <henka/authoring_morph.h>
 #include <henka/terrain.h>
 #include <henka/terrain_edit.h>
 #include <henka/terrain_authority.h>

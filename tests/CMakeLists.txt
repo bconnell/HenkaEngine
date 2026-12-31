@@ -1197,6 +1197,11 @@ henka_enable_project_warnings(henka_authoring_mesh_tests)
 
 add_test(NAME henka_authoring_mesh_tests COMMAND henka_authoring_mesh_tests)
 
+add_executable(henka_authoring_morph_tests test_authoring_morph.c)
+target_link_libraries(henka_authoring_morph_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_morph_tests)
+add_test(NAME henka_authoring_morph_tests COMMAND henka_authoring_morph_tests)
+
 add_executable(henka_authoring_output_tests test_authoring_output.c)
 target_include_directories(henka_authoring_output_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/src/mesh)

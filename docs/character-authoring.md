@@ -1,5 +1,57 @@
 # Native 3D character production (staged)
 
+## Safe character generation acceptance
+
+The character generator is governed by the
+[Safe Character Generation Standard](adult-only-character-creation.md).
+Adult-only generation is the default. A distinct future child-character
+generator may emit only fully clothed, integral-geometry characters, with
+no underlying unclothed body or removal controls. The generation boundary,
+not ordinary modeling or existing asset import/export, enforces these
+constraints. Generic native mesh and morph APIs are not age attestations.
+The product gate remains open until end-to-end native generator acceptance.
+
+## Native sparse morph presets (headless foundation)
+
+The authoring runtime exports `henka/authoring_morph.h` through its public
+umbrella headers. A morph set owns the immutable native rest mesh, and each
+named target holds sparse local-space offsets addressed by stable logical
+vertex IDs. Target identities are caller-selected nonzero 64-bit IDs, with
+finite authored ranges containing the neutral value zero. Registration
+copies and validates target data, rejects duplicate names, IDs and vertex
+rows, and stores targets and deltas in canonical ID order. No fixed target
+or per-vertex influence quota is imposed.
+
+Evaluation accepts independent target selections, applies them from the
+rest source rather than accumulating previous previews, and uses double
+precision in canonical target-ID order. Selection ordering therefore does
+not change the result. It retains topology, component identities, material
+bindings and UV intent. Unknown/duplicate controls, nonfinite or out-of-range
+values, numeric overflow and nonrenderable face geometry reject the
+candidate. Only a completed candidate is published; the rest source and
+prior caller-owned output remain unchanged. This is not a guarantee of
+anatomical validity, self-intersection-free deformation, texture quality
+or compatible skin/rig updates.
+
+The self-contained `HMRP` v1 native preset stores the exact rest HAMS,
+canonical sparse morph definitions, and every selected IEEE binary32
+value; the existing atomic no-clobber stream authority publishes only
+valid complete new files. The loader validates the whole document,
+including exact ordered stable IDs, wire records, ranges, native evaluated
+geometry and EOF before publishing. No platform-sized structs or pointers
+are in the file. Output is owned by the caller. The format currently
+represents mesh shape selections only; it does not store a complete
+character's wardrobe, materials, rig, skeleton or animation assets beyond
+the source mesh's existing native references.
+
+Focused tests cover ownership, neutral replay, order-independent recipe
+evaluation, topology and UV retention, rejection, exact preset reload,
+invalid trailing bytes and no-clobber publication. This is a staged native
+foundation: the complete editor character creator, private character
+likeness, clothing fitting, rig/skin compatibility migration, graphical
+controls and actual game Play integration remain open.
+
+
 ## Skeletal rest hierarchy
 
 The headless runtime exports `henka/skeleton.h` and `henka/skeleton_asset.h` through its umbrella header. A zero-initialized skeleton is an empty authoring draft. Append, replace and remove-last operations validate the candidate hierarchy. Joint indices are ordered and stable under those operations; a parent must precede its child, so cycles are rejected. Multiple roots are supported. Unique ASCII names, positive bone lengths, finite translations and unit rigid rotations are mandatory. Local +Y defines bone direction.
