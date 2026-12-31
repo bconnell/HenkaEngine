@@ -4649,7 +4649,7 @@ static henka_result henka_opengl_create_render_programs(
         "    }\n",
         "    float a = (shape.z - origin.y) / ray.y;\n",
         "    float b = (shape.z + shape.w - origin.y) / ray.y;\n",
-        "    span = vec2(max(min(a,b), 0.0), min(max(a,b), limit));\n",
+        "    span = vec2(max(min(a,b), 0.0), max(a,b));\n",
         "    return span.y > span.x;\n",
         "}\n",
         "float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)\n",
