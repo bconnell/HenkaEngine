@@ -343,6 +343,92 @@ static void required_route_state_test(const char* root)
     puts("REQUIRED-ROUTE-STATE-PASS");
 }
 
+/* A route commitment has two explicit, separately owned Boolean grants.
+ * A missing clue is not a route denial; it records a hidden cutoff. */
+static void route_cutoff_test(const char* root)
+{
+    henka_settings* m=manifest();
+    set(m,"project_state_enabled","true");
+    set(m,"runtime_route.checkout.condition_object","1");
+    set(m,"runtime_route.checkout.condition_behavior","2");
+    set(m,"runtime_route.checkout.condition_key","5");
+    set(m,"runtime_route.checkout.condition_scope","project");
+    set(m,"runtime_scene.shop.project_state.1.2.5","900:901:17:i32:rw");
+    set(m,"runtime_scene.shop.project_state.1.2.731","900:901:731:bool:r");
+    set(m,"runtime_scene.shop.project_state.1.2.641","900:901:641:bool:r");
+    set(m,"runtime_scene.shop.project_state.1.2.732","900:901:732:bool:r");
+    set(m,"runtime_scene.shop.project_state.1.2.642","900:901:642:bool:r");
+    set(m,"runtime_route.checkout.cutoff.641","731");
+    set(m,"runtime_route.checkout.cutoff.642","732");
+    sandbox3d_project_routes* routes=NULL;
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_SUCCESS&&routes);
+    const sandbox3d_runtime_route* route=&routes->routes[0];
+    const sandbox3d_runtime_scene* source=&routes->scenes[route->source];
+    assert(route->cutoff_count==2U);
+    henka_script_state_store* store=NULL;assert(henka_script_state_store_create(&store)==HENKA_SUCCESS);
+    const henka_script_state_identity domain={900U,901U};
+    const henka_script_state_value paid={HENKA_SCRIPT_STATE_VALUE_I32,{.i32=-7}};
+    const henka_script_state_value yes={HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=true}};
+    const henka_script_state_value no={HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=false}};
+    henka_script_state_value observed={0};bool present=false;
+    assert(sandbox3d_project_route_apply_cutoffs(route,source,store)==HENKA_ERROR_INVALID_STATE);
+    assert(henka_script_state_store_get_count(store)==0U);
+    assert(henka_script_state_store_set(store,domain,17U,paid)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(store,domain,732U,yes)==HENKA_SUCCESS);
+    assert(sandbox3d_project_route_apply_cutoffs(route,source,store)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get(store,domain,641U,&observed,&present)==HENKA_SUCCESS&&present&&observed.as.boolean);
+    assert(henka_script_state_store_get(store,domain,642U,&observed,&present)==HENKA_SUCCESS&&present&&!observed.as.boolean);
+    /* Later changes cannot reopen a locked path or retroactively close an
+       earlier eligible path. Values remain independent and sticky. */
+    assert(henka_script_state_store_set(store,domain,731U,yes)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(store,domain,732U,no)==HENKA_SUCCESS);
+    assert(sandbox3d_project_route_apply_cutoffs(route,source,store)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get(store,domain,641U,&observed,&present)==HENKA_SUCCESS&&present&&observed.as.boolean);
+    assert(henka_script_state_store_get(store,domain,642U,&observed,&present)==HENKA_SUCCESS&&present&&!observed.as.boolean);
+    assert(henka_script_state_store_save_file(store,root,"cutoffs.state")==HENKA_SUCCESS);
+    henka_script_state_store* restored=NULL;
+    assert(henka_script_state_store_create(&restored)==HENKA_SUCCESS);
+    assert(henka_script_state_store_load_file(restored,root,"cutoffs.state")==HENKA_SUCCESS);
+    assert(henka_script_state_store_get(restored,domain,641U,&observed,&present)==HENKA_SUCCESS&&present&&observed.as.boolean);
+    assert(henka_script_state_store_get(restored,domain,642U,&observed,&present)==HENKA_SUCCESS&&present&&!observed.as.boolean);
+    henka_script_state_store_destroy(restored);
+    char save_path[160];assert(snprintf(save_path,sizeof save_path,"%s/cutoffs.state",root)>0);assert(remove(save_path)==0);
+    /* Wrong type in the second rule rolls back the first staged write. */
+    henka_script_state_store_clear(store);
+    assert(henka_script_state_store_set(store,domain,17U,paid)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(store,domain,732U,paid)==HENKA_SUCCESS);
+    assert(sandbox3d_project_route_apply_cutoffs(route,source,store)==HENKA_ERROR_INVALID_STATE);
+    assert(henka_script_state_store_get_count(store)==2U);
+    assert(henka_script_state_store_get(store,domain,641U,&observed,&present)==HENKA_SUCCESS&&!present);
+    henka_script_state_store_destroy(store);sandbox3d_project_routes_destroy(routes);routes=NULL;
+    set(m,"runtime_scene.shop.project_state.1.2.641","900:901:641:bool:rw");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,"runtime_scene.shop.project_state.1.2.641","900:901:641:bool:r");
+    set(m,"runtime_scene.shop.project_state.1.2.642","900:901:641:bool:r");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,"runtime_scene.shop.project_state.1.2.642","900:901:642:bool:r");
+    set(m,"runtime_route.checkout.cutoff.0642","731");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    assert(henka_settings_remove(m,"runtime_route.checkout.cutoff.0642")==HENKA_SUCCESS);
+    set(m,"runtime_route.checkout.cutoff.642","641");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,"runtime_route.checkout.cutoff.642","732");
+    set(m,"runtime_route.checkout.cutoff.642","642");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,"runtime_route.checkout.cutoff.642","999");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    set(m,"runtime_route.checkout.cutoff.642","732");
+    set(m,"runtime_scene.shop.hud.spoiler.identity","900:901:641");
+    set(m,"runtime_scene.shop.hud.spoiler.type","bool");
+    set(m,"runtime_scene.shop.hud.spoiler.label","Hidden cutoff");
+    set(m,"runtime_scene.shop.hud.spoiler.missing","Unknown");
+    set(m,"runtime_scene.shop.hud.spoiler.true","Locked");
+    set(m,"runtime_scene.shop.hud.spoiler.false","Open");
+    assert(sandbox3d_project_routes_load(root,m,"shop.hscene",&routes)==HENKA_ERROR_INVALID_ARGUMENT&&!routes);
+    henka_settings_destroy(m);
+    puts("ROUTE-CUTOFF-MANIFEST-STATE-PERSISTENCE-PASS");
+}
+
 int main(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -392,6 +478,7 @@ int main(void)
     foosball_manifest_test(root);
     screen_manifest_test(root);
     required_route_state_test(root);
+    route_cutoff_test(root);
     sandbox3d_project_routes* routes=NULL;
     henka_settings* s=manifest();
     assert(sandbox3d_project_routes_load(root,s,"shop.hscene",&routes)==HENKA_SUCCESS && routes);

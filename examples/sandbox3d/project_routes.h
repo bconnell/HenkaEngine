@@ -114,6 +114,14 @@ typedef struct sandbox3d_runtime_scene
     size_t automatic_event_count;
 } sandbox3d_runtime_scene;
 
+/* Host-only route commitment: when a route publishes, the target records
+ * whether its required Boolean clue was absent or false. A present target
+ * is immutable across later routes, saves and re-entry. */
+typedef struct sandbox3d_route_cutoff
+{
+    uint32_t target_key, required_key;
+} sandbox3d_route_cutoff;
+
 typedef struct sandbox3d_runtime_route
 {
     char token[SANDBOX3D_ROUTE_TOKEN_BYTES];
@@ -125,6 +133,8 @@ typedef struct sandbox3d_runtime_route
     henka_script_state_value condition_value;
     uint32_t* required_true_keys; /* additional same-requester project grants */
     size_t required_true_count;
+    sandbox3d_route_cutoff* cutoffs;
+    size_t cutoff_count;
     sandbox3d_route_travel travel;
 } sandbox3d_runtime_route;
 
@@ -161,6 +171,12 @@ bool sandbox3d_project_scene_has_choice_rules(const sandbox3d_runtime_scene* sce
 henka_result sandbox3d_project_scene_choice_available(const sandbox3d_runtime_scene* scene,
     const henka_script_state_store* project_state,henka_scene_document_id target,
     henka_dialogue_id graph,henka_dialogue_id node,henka_dialogue_id choice,bool* available);
+
+/* Apply once to the independently staged route State, after admission and
+ * before destination initialization. Denied or invalid routes leave State
+ * unchanged. No cutoff changes route permission or exposes a script writer. */
+henka_result sandbox3d_project_route_apply_cutoffs(const sandbox3d_runtime_route* route,
+    const sandbox3d_runtime_scene* source,henka_script_state_store* state);
 
 const sandbox3d_dialogue_summary* sandbox3d_project_scene_find_summary(const sandbox3d_runtime_scene* scene,
     henka_scene_document_id target,henka_dialogue_id graph,henka_dialogue_id node);

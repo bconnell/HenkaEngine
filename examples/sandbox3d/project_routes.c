@@ -733,6 +733,25 @@ static henka_result route_field(sandbox3d_runtime_route* route,const char* field
         route->required_true_keys=next;
         next[route->required_true_count++]=(uint32_t)number;return HENKA_SUCCESS;
     }
+    const char* cutoff_key=NULL;
+    const henka_result cutoff_result=namespace_key(field,"cutoff",&cutoff_key);
+    if(cutoff_result!=HENKA_SUCCESS)return cutoff_result;
+    if(cutoff_key)
+    {
+        uint64_t target=0U,required=0U;
+        if(numeric_id(cutoff_key,UINT32_MAX,&target)!=HENKA_SUCCESS ||
+            numeric_id(value,UINT32_MAX,&required)!=HENKA_SUCCESS || target==required)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for(size_t i=0U;i<route->cutoff_count;++i)
+            if(route->cutoffs[i].target_key==(uint32_t)target)return HENKA_ERROR_INVALID_ARGUMENT;
+        if(route->cutoff_count>=SIZE_MAX/sizeof(*route->cutoffs))return HENKA_ERROR_LIMIT;
+        sandbox3d_route_cutoff* next=henka_realloc(route->cutoffs,
+            (route->cutoff_count+1U)*sizeof(*next));
+        if(!next)return HENKA_ERROR_OUT_OF_MEMORY;
+        route->cutoffs=next;
+        next[route->cutoff_count++]=(sandbox3d_route_cutoff){(uint32_t)target,(uint32_t)required};
+        return HENKA_SUCCESS;
+    }
     if (!strcmp(field,"condition_bool"))
     {
         if (route->condition_value.type!=HENKA_SCRIPT_STATE_VALUE_NONE ||
@@ -1502,6 +1521,130 @@ henka_result sandbox3d_project_route_project_allowed(const sandbox3d_runtime_rou
     *allowed=true;return HENKA_SUCCESS;
 }
 
+static const henka_script_project_state_grant* cutoff_grant(
+    const sandbox3d_runtime_route* route,const sandbox3d_runtime_scene* source,uint32_t key)
+{
+    return henka_script_project_state_find_grant(source->project_grants,source->project_grant_count,
+        route->condition_identity,key);
+}
+
+static henka_result validate_cutoff_pair(const sandbox3d_runtime_route* route,
+    const sandbox3d_runtime_scene* source,const sandbox3d_route_cutoff* cutoff)
+{
+    if(!route->travel.project_condition||!cutoff||!cutoff->target_key||!cutoff->required_key)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_script_project_state_grant* target=cutoff_grant(route,source,cutoff->target_key);
+    const henka_script_project_state_grant* required=cutoff_grant(route,source,cutoff->required_key);
+    const henka_script_project_state_grant* primary=cutoff_grant(route,source,route->condition_key);
+    if(!target||!required||!primary||target->write||target->type!=HENKA_SCRIPT_STATE_VALUE_BOOL||
+        required->type!=HENKA_SCRIPT_STATE_VALUE_BOOL||
+        same_project_key(target,required->project,required->project_key)||
+        same_project_key(target,primary->project,primary->project_key))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for(size_t i=0U;i<route->required_true_count;++i)
+    {
+        const henka_script_project_state_grant* condition=cutoff_grant(route,source,route->required_true_keys[i]);
+        if(!condition||same_project_key(target,condition->project,condition->project_key))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_route_apply_cutoffs(const sandbox3d_runtime_route* route,
+    const sandbox3d_runtime_scene* source,henka_script_state_store* state)
+{
+    if(!route||!source||!state)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!route->cutoff_count)return HENKA_SUCCESS;
+    if(!route->cutoffs)return HENKA_ERROR_INVALID_ARGUMENT;
+    bool allowed=false;
+    henka_result result=sandbox3d_project_route_project_allowed(route,source,true,state,&allowed);
+    if(result!=HENKA_SUCCESS)return result;
+    if(!allowed)return HENKA_ERROR_INVALID_STATE;
+    henka_script_state_store* staged=NULL;
+    result=henka_script_state_store_clone(state,&staged);
+    for(size_t i=0U;result==HENKA_SUCCESS&&i<route->cutoff_count;++i)
+    {
+        const sandbox3d_route_cutoff* cutoff=&route->cutoffs[i];
+        result=validate_cutoff_pair(route,source,cutoff);
+        if(result!=HENKA_SUCCESS)break;
+        const henka_script_project_state_grant* target=cutoff_grant(route,source,cutoff->target_key);
+        const henka_script_project_state_grant* required=cutoff_grant(route,source,cutoff->required_key);
+        henka_script_state_value observed={0},prior={0};bool found=false,committed=false;
+        result=henka_script_project_state_read_grant(state,required,HENKA_SCRIPT_STATE_VALUE_BOOL,&observed,&found);
+        if(result==HENKA_SUCCESS)
+            result=henka_script_project_state_read_grant(state,target,HENKA_SCRIPT_STATE_VALUE_BOOL,&prior,&committed);
+        if(result==HENKA_SUCCESS&&!committed)
+        {
+            henka_script_state_value locked={HENKA_SCRIPT_STATE_VALUE_BOOL,{.boolean=!found||!observed.as.boolean}};
+            result=henka_script_state_store_set(staged,target->project,target->project_key,locked);
+        }
+    }
+    if(result==HENKA_SUCCESS)result=henka_script_state_store_commit_candidate(state,staged);
+    henka_script_state_store_destroy(staged);
+    return result;
+}
+
+/* The target is native-owned, never an ordinary writer, clock, door or
+ * dialogue-once alias. Different narrative cutoffs must own independent
+ * target identities; a target cannot recursively become another clue. */
+static henka_result validate_route_cutoffs(const sandbox3d_project_routes* routes)
+{
+    for(size_t i=0U;i<routes->route_count;++i)
+    {
+        const sandbox3d_runtime_route* route=&routes->routes[i];
+        const sandbox3d_runtime_scene* source=&routes->scenes[route->source];
+        for(size_t j=0U;j<route->cutoff_count;++j)
+        {
+            const sandbox3d_route_cutoff* cutoff=&route->cutoffs[j];
+            henka_result result=validate_cutoff_pair(route,source,cutoff);
+            if(result!=HENKA_SUCCESS)return result;
+            const henka_script_project_state_grant* target=cutoff_grant(route,source,cutoff->target_key);
+            const henka_script_project_state_grant* clue=cutoff_grant(route,source,cutoff->required_key);
+            for(size_t k=0U;k<routes->scene_count;++k)
+            {
+                const sandbox3d_runtime_scene* scene=&routes->scenes[k];
+                if(same_project_key(target,scene->clock_identity,scene->clock_key))return HENKA_ERROR_INVALID_ARGUMENT;
+                for(size_t l=0U;l<scene->project_grant_count;++l)
+                {
+                    const henka_script_project_state_grant* grant=&scene->project_grants[l];
+                    if(same_project_key(target,grant->project,grant->project_key)&&grant->write)
+                        return HENKA_ERROR_INVALID_ARGUMENT;
+                }
+                for(size_t l=0U;l<scene->door_state_count;++l)
+                    if(sandbox3d_door_state_key_matches(&scene->door_states[l],target->project,target->project_key))
+                        return HENKA_ERROR_INVALID_ARGUMENT;
+                for(size_t l=0U;l<sandbox3d_project_scene_automatic_count(scene);++l)
+                {
+                    const henka_automatic_dialogue_trigger* trigger=sandbox3d_project_scene_automatic_at(scene,l,NULL);
+                    const henka_script_project_state_grant* once=automatic_scene_grant(scene,trigger,trigger->once_key);
+                    if(once&&same_project_key(target,once->project,once->project_key))
+                        return HENKA_ERROR_INVALID_ARGUMENT;
+                }
+                for(size_t l=0U;l<scene->hud_count;++l)
+                    if(same_project_key(target,scene->hud[l].project,scene->hud[l].key))
+                        return HENKA_ERROR_INVALID_ARGUMENT;
+            }
+            for(size_t k=0U;k<routes->route_count;++k)
+            {
+                const sandbox3d_runtime_route* other=&routes->routes[k];
+                const sandbox3d_runtime_scene* other_source=&routes->scenes[other->source];
+                for(size_t l=0U;l<other->cutoff_count;++l)
+                {
+                    if(i==k&&j==l)continue;
+                    const henka_script_project_state_grant* other_target=cutoff_grant(other,other_source,other->cutoffs[l].target_key);
+                    const henka_script_project_state_grant* other_clue=cutoff_grant(other,other_source,other->cutoffs[l].required_key);
+                    if(!other_target||!other_clue||
+                        same_project_key(target,other_target->project,other_target->project_key)||
+                        same_project_key(target,other_clue->project,other_clue->project_key)||
+                        same_project_key(clue,other_target->project,other_target->project_key))
+                        return HENKA_ERROR_INVALID_ARGUMENT;
+                }
+            }
+        }
+    }
+    return HENKA_SUCCESS;
+}
+
 static henka_result validate_routes(sandbox3d_project_routes* routes)
 {
     for (size_t i=0U;i<routes->route_count;++i)
@@ -1605,6 +1748,7 @@ henka_result sandbox3d_project_routes_load(const char* root,const henka_settings
         if (result==HENKA_SUCCESS) result=validate_scene_paths(root,startup,manifest,routes);
         if (result==HENKA_SUCCESS) result=validate_routes(routes);
         if (result==HENKA_SUCCESS) result=validate_automatic_dialogues(routes,root);
+        if (result==HENKA_SUCCESS) result=validate_route_cutoffs(routes);
         for(size_t i=0U;result==HENKA_SUCCESS && i<routes->route_count;++i)
         {
             const sandbox3d_runtime_route* route=&routes->routes[i];
@@ -1675,6 +1819,7 @@ void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes)
     for(size_t i=0U;i<routes->route_count;++i)
     {
         henka_free(routes->routes[i].required_true_keys);
+        henka_free(routes->routes[i].cutoffs);
         sandbox3d_route_travel_dispose(&routes->routes[i].travel);
     }
     henka_free(routes->scenes);henka_free(routes->routes);henka_free(routes);
