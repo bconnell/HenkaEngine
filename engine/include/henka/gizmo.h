@@ -60,6 +60,8 @@ typedef struct henka_gizmo_handle_model
     henka_vec2 screen_center;
     henka_vec2 screen_half_extents;
     float hit_tolerance;
+    /* Fractional camera depth change from pivot to axis tip, zero in orthographic views. */
+    float axis_depth_change;
     size_t point_count;
     henka_vec2 points[HENKA_GIZMO_RING_SAMPLES];
 } henka_gizmo_handle_model;
@@ -105,6 +107,7 @@ typedef struct henka_gizmo_drag_state
     float drag_start_projection;
     henka_gizmo_axis active_axis;
     henka_gizmo_mode active_mode;
+    float axis_depth_change;
 } henka_gizmo_drag_state;
 
 typedef enum henka_gizmo_overlay_primitive_type

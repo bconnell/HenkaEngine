@@ -739,6 +739,17 @@ henka_result henka_gizmo_hit_test_polyline_2d(
     return HENKA_SUCCESS;
 }
 
+static float henka_gizmo_axis_depth_change(const henka_camera* camera, henka_vec3 pivot, henka_vec3 tip)
+{
+    if (camera->projection_mode != HENKA_CAMERA_PROJECTION_PERSPECTIVE)
+        return 0.0f;
+    const henka_vec3 forward = henka_camera_get_forward(camera);
+    const double depth = henka_gizmo_dot(henka_vec3_subtract(pivot, camera->position), forward);
+    if (depth <= 0.0)
+        return 0.0f;
+    return (float)(henka_gizmo_dot(henka_vec3_subtract(tip, pivot), forward) / depth);
+}
+
 henka_result henka_gizmo_build_model(
     const henka_camera* camera,
     henka_viewport viewport,
@@ -813,6 +824,7 @@ henka_result henka_gizmo_build_model(
             line_handle.type = HENKA_GIZMO_HANDLE_MOVE_AXIS;
             line_handle.world_start = target_transform.position;
             line_handle.world_end = world_end;
+            line_handle.axis_depth_change = henka_gizmo_axis_depth_change(camera, target_transform.position, world_end);
             line_handle.screen_start = model.screen_center;
             line_handle.screen_end = screen_end;
             line_handle.hit_tolerance = 10.0f;
@@ -830,6 +842,7 @@ henka_result henka_gizmo_build_model(
             box_handle.axis = axis;
             box_handle.type = HENKA_GIZMO_HANDLE_MOVE_BOX;
             box_handle.world_center = world_end;
+            box_handle.axis_depth_change = line_handle.axis_depth_change;
             /* A box is a complete move handle, even if the accompanying
              * line is hidden by viewport chrome. Keep its drag projection. */
             box_handle.screen_start = model.screen_center;
@@ -971,6 +984,7 @@ henka_result henka_gizmo_build_model(
             axis_handle.type = HENKA_GIZMO_HANDLE_SCALE_AXIS;
             axis_handle.world_start = target_transform.position;
             axis_handle.world_end = world_end;
+            axis_handle.axis_depth_change = henka_gizmo_axis_depth_change(camera, target_transform.position, world_end);
             axis_handle.screen_start = (henka_vec2){
                 model.screen_center.x + screen_direction.x * (model.dead_zone_radius + 4.0f),
                 model.screen_center.y + screen_direction.y * (model.dead_zone_radius + 4.0f)};
@@ -1239,8 +1253,15 @@ henka_result henka_gizmo_begin_drag(
         if (!isfinite(length) || length <= 1.0f)
             return HENKA_ERROR_INVALID_ARGUMENT;
         direction = henka_gizmo_vec2_normalize(axis_delta);
+        if (!isfinite(selected->axis_depth_change) || selected->axis_depth_change <= -1.0f)
+            return HENKA_ERROR_INVALID_ARGUMENT;
         if (scale_axis)
         {
+            /* The visible shaft omits the center box. Use the entire axis
+             * for perspective interpolation, including that hidden span. */
+            length = henka_gizmo_vec2_length(henka_gizmo_vec2_subtract(selected->screen_end, model->screen_center));
+            if (!isfinite(length) || length <= 1.0f)
+                return HENKA_ERROR_INVALID_ARGUMENT;
             projection = henka_gizmo_vec2_dot(
                 henka_gizmo_vec2_subtract(model->mouse_local, model->screen_center), direction);
             if (!isfinite(projection) || projection <= 1.0f)
@@ -1265,6 +1286,7 @@ henka_result henka_gizmo_begin_drag(
 
     if (move || scale_axis)
     {
+        out_drag->axis_depth_change = selected->axis_depth_change;
         out_drag->drag_axis_screen_length = length;
         out_drag->drag_axis_screen_direction = direction;
         out_drag->drag_start_projection = projection;
@@ -1317,6 +1339,15 @@ static bool henka_gizmo_finite_transform(henka_transform transform)
         isfinite(transform.rotation.z) && isfinite(transform.rotation.w);
 }
 
+/* For screen distance s along a projected axis of length L, the world
+ * fraction is s / (L + (L - s) * depth_change). Beyond the vanishing
+ * point no forward projection exists. */
+static double henka_gizmo_axis_denominator(const henka_gizmo_drag_state* drag, double s)
+{
+    const double length = drag->drag_axis_screen_length;
+    return length + (length - s) * drag->axis_depth_change;
+}
+
 henka_result henka_gizmo_apply_drag_to_transform(
     const henka_gizmo_drag_state* drag,
     henka_vec2 current_mouse_local,
@@ -1365,7 +1396,25 @@ henka_result henka_gizmo_apply_drag_to_transform(
             /* Orthogonal travel leaves the constrained coordinate unchanged.
              * Do not drag an off-grid origin onto the grid in that case. */
             if (delta == 0.0f) break;
-            delta *= drag->gizmo_size / drag->drag_axis_screen_length;
+            if (drag->axis_depth_change != 0.0f)
+            {
+                const double start = henka_gizmo_vec2_dot(henka_gizmo_vec2_subtract(
+                    drag->drag_start_mouse_local, drag->drag_center_screen), drag->drag_axis_screen_direction);
+                const double a = henka_gizmo_axis_denominator(drag, start);
+                const double b = henka_gizmo_axis_denominator(drag, start + delta);
+                if (!(a > 0.0 && b > 0.0))
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+                /* Difference of the two world fractions without cancellation. */
+                const double travel = (double)delta * drag->gizmo_size * drag->drag_axis_screen_length *
+                    (1.0 + drag->axis_depth_change) / (a * b);
+                if (!isfinite(travel) || fabs(travel) > FLT_MAX)
+                    return HENKA_ERROR_NUMERIC_RANGE;
+                delta = (float)travel;
+            }
+            else
+            {
+                delta *= drag->gizmo_size / drag->drag_axis_screen_length;
+            }
             transform.position = henka_vec3_add(drag->drag_start_transform.position, henka_vec3_scale(axis_direction, delta));
             if (snap_settings != NULL && snap_settings->enabled)
             {
@@ -1511,7 +1560,21 @@ henka_result henka_gizmo_apply_drag_to_transform(
             }
             else
             {
-                scale_factor = current_projection / drag->drag_start_projection;
+                if (drag->axis_depth_change != 0.0f)
+                {
+                    const double a = henka_gizmo_axis_denominator(drag, drag->drag_start_projection);
+                    const double b = henka_gizmo_axis_denominator(drag, current_projection);
+                    if (!(a > 0.0 && b > 0.0))
+                        return HENKA_ERROR_INVALID_ARGUMENT;
+                    const double factor = current_projection * a / (drag->drag_start_projection * b);
+                    if (!isfinite(factor) || fabs(factor) > FLT_MAX)
+                        return HENKA_ERROR_NUMERIC_RANGE;
+                    scale_factor = (float)factor;
+                }
+                else
+                {
+                    scale_factor = current_projection / drag->drag_start_projection;
+                }
             }
             if (!isfinite(scale_factor))
             {

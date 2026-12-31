@@ -492,8 +492,74 @@ static void henka_test_gizmo_oblique_rotation(bool perspective, float side, bool
     }
 }
 
+static void henka_test_gizmo_depth_drag(bool perspective, float side, henka_gizmo_mode mode, float start_x)
+{
+    henka_camera camera = perspective
+        ? henka_camera_create_perspective(HENKA_PI / 3.0f, 1.0f, 0.1f, 100.0f)
+        : henka_camera_create_orthographic(6.0f, 1.0f, 0.1f, 100.0f);
+    const henka_viewport viewport = {100, 80, 600, 600};
+    henka_gizmo_model model;
+    henka_gizmo_handle_hit hit;
+    henka_gizmo_drag_state drag;
+    henka_transform output;
+    henka_vec2 start, end;
+    henka_transform original = henka_transform_identity();
+    original.scale.x = -2.0f;
+    camera.yaw_radians = -HENKA_PI * 0.5f + side * 0.6f;
+    camera.pitch_radians = 0.35f;
+    camera.roll_radians = 0.2f;
+    camera.position = henka_vec3_scale(henka_camera_get_forward(&camera), -4.0f);
+    HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 600, 600,
+        (henka_vec3){start_x, 0, 0}, &start, NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_gizmo_build_model(&camera, viewport, 1, original, mode,
+        (henka_vec2){start.x + 100, start.y + 80}, 1.0f, &model) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_gizmo_hit_test_model(&model, &hit) == HENKA_SUCCESS &&
+        hit.hit && hit.axis == HENKA_GIZMO_AXIS_X);
+    HENKA_TEST_ASSERT(henka_gizmo_begin_drag(&model, &hit, &drag) == HENKA_SUCCESS);
+    if (perspective)
+    {
+        /* A pointer beyond the vanishing point cannot map to a visible
+         * point on this axis. Reject it without publishing a transform. */
+        const float beyond = side * 2000.0f;
+        const henka_vec2 invalid = {
+            drag.drag_center_screen.x + beyond * drag.drag_axis_screen_direction.x,
+            drag.drag_center_screen.y + beyond * drag.drag_axis_screen_direction.y};
+        output = original;
+        output.position.x = 17.0f;
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, invalid, NULL, &output)
+            == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(output.position.x == 17.0f && output.scale.x == original.scale.x);
+    }
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        const float target = start_x + (float)sign * 0.4f;
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 600, 600,
+            (henka_vec3){target, 0, 0}, &end, NULL) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_gizmo_apply_drag_to_transform(&drag, end, NULL, &output) == HENKA_SUCCESS);
+        if (mode == HENKA_GIZMO_MODE_MOVE)
+        {
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(output.position.x, target - start_x, 0.00001f);
+            HENKA_TEST_ASSERT(output.position.y == 0 && output.position.z == 0);
+        }
+        else
+        {
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(output.scale.x, original.scale.x * target / start_x, 0.00001f);
+            HENKA_TEST_ASSERT(output.scale.y == 1 && output.scale.z == 1);
+        }
+    }
+}
+
 void henka_test_gizmo(void)
 {
+    for (int side = -1; side <= 1; side += 2)
+    {
+        for (int perspective = 0; perspective <= 1; ++perspective)
+        {
+            henka_test_gizmo_depth_drag(perspective != 0, (float)side, HENKA_GIZMO_MODE_MOVE, 1.0f);
+            henka_test_gizmo_depth_drag(perspective != 0, (float)side, HENKA_GIZMO_MODE_MOVE, 0.6f);
+            henka_test_gizmo_depth_drag(perspective != 0, (float)side, HENKA_GIZMO_MODE_SCALE, 0.7f);
+        }
+    }
     for (int side = -1; side <= 1; side += 2)
     {
         for (int tilt = 0; tilt <= 1; ++tilt)
