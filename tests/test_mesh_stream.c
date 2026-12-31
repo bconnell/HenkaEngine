@@ -25,7 +25,7 @@
 #define O(x) R((x)==HENKA_SUCCESS)
 static void frame(henka_engine*e,henka_scene*s,const char*path){if(path)O(henka_engine_request_frame_capture(e,path));O(henka_renderer_begin_frame(e->renderer));henka_renderer_clear_frame(e->renderer);O(henka_renderer_draw_scene(e->renderer,s));O(henka_renderer_end_frame(e->renderer));}
 static void quad(henka_model_vertex*v,float x,henka_vec4 c){
- for(int i=0;i<4;i++){float sx=i==0||i==3?-1:1,sy=i<2?-1:1;memset(&v[i],0,sizeof v[i]);v[i].position=(henka_vec3){x+sx*.5f,sy*.5f,-3};v[i].normal=(henka_vec3){0,0,1};v[i].tangent=(henka_vec4){1,0,0,1};v[i].tangent_valid=true;v[i].uv=(henka_vec2){(sx+1)*.5f,(sy+1)*.5f};v[i].color=c;}
+ for(int i=0;i<4;i++){float sx=i==0||i==3?-1.0f:1.0f,sy=i<2?-1.0f:1.0f;memset(&v[i],0,sizeof v[i]);v[i].position=(henka_vec3){x+sx*.5f,sy*.5f,-3};v[i].normal=(henka_vec3){0,0,1};v[i].tangent=(henka_vec4){1,0,0,1};v[i].tangent_valid=true;v[i].uv=(henka_vec2){(sx+1)*.5f,(sy+1)*.5f};v[i].color=c;}
 }
 static void check_color(const char* path,bool red)
 {
