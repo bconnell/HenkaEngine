@@ -104,6 +104,21 @@ static bool test_transitions(void)
     CHECK(p.incoming==second && p.fade_elapsed==UINT64_MAX-1U);
     CHECK(henka_skeletal_player_advance(&p,UINT64_MAX,&pose)==HENKA_SUCCESS);
     CHECK(p.active==second && !p.incoming && p.playing && p.active_phase<2000U);
+    /* Arrange a zero incoming position one tick before the crossfade ends. */
+    const uint64_t durations[]={UINT64_C(1000000000),UINT64_MAX};
+    for (size_t i=0U;i<2U;++i)
+    {
+        const uint64_t duration=durations[i];
+        const uint64_t start=1000U-(duration-1U)%1000U;
+        CHECK(henka_skeletal_player_start(&p,second,HENKA_SKELETAL_LOOP,0U,true,&pose)==HENKA_SUCCESS);
+        CHECK(henka_skeletal_player_transition(&p,first,HENKA_SKELETAL_LOOP,start,duration,&pose)==HENKA_SUCCESS);
+        CHECK(henka_skeletal_player_advance(&p,duration-1U,&pose)==HENKA_SUCCESS);
+        CHECK(p.incoming==first && p.incoming_phase==0U);
+        const double scaled=(double)pose.local[0].position.x*(double)duration;
+        CHECK(scaled>100.0 && scaled<110.0);
+        CHECK(henka_skeletal_player_advance(&p,1U,&pose)==HENKA_SUCCESS);
+        CHECK(p.active==first && !p.incoming && p.active_phase==1U);
+    }
     henka_skeleton_pose_destroy(&pose);
     henka_skeletal_clip_destroy(first);henka_skeletal_clip_destroy(second);henka_skeletal_clip_destroy(invalid);
     henka_skeleton_destroy(&a);henka_skeleton_destroy(&b);henka_skeleton_destroy(&wrong);

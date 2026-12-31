@@ -206,7 +206,7 @@ henka_result henka_skeletal_clip_move_key(henka_skeletal_clip* clip,uint32_t bon
     return HENKA_SUCCESS;
 }
 
-static henka_quat skeletal_slerp(henka_quat a,henka_quat b,double t)
+static henka_quat skeletal_slerp(henka_quat a,henka_quat b,double remaining,double t)
 {
     a=henka_quat_normalize(a);
     b=henka_quat_normalize(b);
@@ -216,12 +216,12 @@ static henka_quat skeletal_slerp(henka_quat a,henka_quat b,double t)
         b=(henka_quat){-b.x,-b.y,-b.z,-b.w};
         dot=-dot;
     }
-    double x=1.0-t,y=t;
+    double x=remaining,y=t;
     if (dot<0.9995)
     {
         const double theta=acos(fmin(1.0,dot));
         const double inv=1.0/sin(theta);
-        x=sin((1.0-t)*theta)*inv;
+        x=sin(remaining*theta)*inv;
         y=sin(t*theta)*inv;
     }
     return henka_quat_normalize((henka_quat){
@@ -229,16 +229,20 @@ static henka_quat skeletal_slerp(henka_quat a,henka_quat b,double t)
         (float)(x*a.z+y*b.z),(float)(x*a.w+y*b.w)});
 }
 
-static henka_transform skeletal_mix(henka_transform a,henka_transform b,double t)
+static henka_transform skeletal_mix_weights(henka_transform a,henka_transform b,double x,double t)
 {
     if (t<=0.0) return a;
-    if (t>=1.0) return b;
-    const double x=1.0-t;
+    if (x<=0.0) return b;
     return (henka_transform){
         {(float)(x*a.position.x+t*b.position.x),
          (float)(x*a.position.y+t*b.position.y),
          (float)(x*a.position.z+t*b.position.z)},
-        skeletal_slerp(a.rotation,b.rotation,t),{1.0f,1.0f,1.0f}};
+        skeletal_slerp(a.rotation,b.rotation,x,t),{1.0f,1.0f,1.0f}};
+}
+
+static henka_transform skeletal_mix(henka_transform a,henka_transform b,double t)
+{
+    return skeletal_mix_weights(a,b,1.0-t,t);
 }
 
 static bool skeletal_local_tick(const henka_skeletal_clip* clip,uint64_t tick,
@@ -282,7 +286,7 @@ static henka_transform skeletal_sample_joint(const henka_skeletal_clip* clip,
 }
 
 static henka_result skeletal_sample_owned(const henka_skeletal_clip* a,uint32_t tick_a,
-    const henka_skeletal_clip* b,uint32_t tick_b,float weight,henka_skeleton_pose* out)
+    const henka_skeletal_clip* b,uint32_t tick_b,double remaining,double weight,henka_skeleton_pose* out)
 {
     /* All inputs have been checked and the clips own validated immutable
      * rigs and keys. There is no fallible operation after the output
@@ -304,7 +308,7 @@ static henka_result skeletal_sample_owned(const henka_skeletal_clip* a,uint32_t 
         if (b)
         {
             const henka_transform second=skeletal_sample_joint(b,(uint32_t)i,tick_b,&cursor_b);
-            local[i]=skeletal_mix(first,second,weight);
+            local[i]=skeletal_mix_weights(first,second,remaining,weight);
         }
         else local[i]=first;
     }
@@ -323,19 +327,21 @@ henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t
     uint32_t local;
     if (!out || !skeletal_local_tick(clip,tick,playback,&local))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    return skeletal_sample_owned(clip,local,NULL,0U,0.0f,out);
+    return skeletal_sample_owned(clip,local,NULL,0U,1.0,0.0,out);
 }
 
 henka_result henka_skeletal_sample_pair_owned(const henka_skeletal_clip* a,uint64_t tick_a,
     henka_skeletal_playback mode_a,const henka_skeletal_clip* b,uint64_t tick_b,
-    henka_skeletal_playback mode_b,float weight,henka_skeleton_pose* out)
+    henka_skeletal_playback mode_b,uint64_t elapsed,uint64_t duration,henka_skeleton_pose* out)
 {
     uint32_t local_a,local_b;
-    if (!out || !isfinite(weight) || weight<0.0f || weight>1.0f ||
+    if (!out || !duration || elapsed>duration ||
         !skeletal_local_tick(a,tick_a,mode_a,&local_a) ||
         !skeletal_local_tick(b,tick_b,mode_b,&local_b) ||
         !henka_skeletal_clips_match_owned(a,b)) return HENKA_ERROR_INVALID_ARGUMENT;
-    return skeletal_sample_owned(a,local_a,b,local_b,weight,out);
+    /* Subtract in ticks before either fraction rounds to one. */
+    return skeletal_sample_owned(a,local_a,b,local_b,
+        (double)(duration-elapsed)/(double)duration,(double)elapsed/(double)duration,out);
 }
 
 henka_result henka_skeletal_pose_blend(const henka_skeleton* skeleton,
