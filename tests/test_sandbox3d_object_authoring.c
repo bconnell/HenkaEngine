@@ -1,3 +1,4 @@
+#include <henka/authoring_morph.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -5419,6 +5420,32 @@ static void henka_test_sandbox3d_sculpt_quad_preview(void)
     HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),ids[4])->position.y==0);
     const float edited=henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_display_mesh(object),ids[4])->position.y;
     HENKA_TEST_ASSERT(edited<-.1f);
+    /* Save is independent of Apply and cannot consume or replace a live stroke. */
+    char name[128],preset[160];
+    FILE* lock=henka_test_reserve_authoring_fixture("quad","lock",name,sizeof(name));
+    HENKA_TEST_ASSERT(lock && fclose(lock)==0);
+    const int length=snprintf(preset,sizeof(preset),"%s.hmrp",name);
+    HENKA_TEST_ASSERT(length>0 && (size_t)length<sizeof(preset));
+    const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_sculpt_preset(object,".","../escape")==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_sculpt_preset(object,".",name)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_save_sculpt_preset(object,".",name)!=HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object)==revision);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_has_sculpt_preview(object));
+    henka_authoring_morph_set* set=NULL;
+    henka_authoring_morph_selection* weights=NULL;
+    size_t count=0U;
+    HENKA_TEST_ASSERT(henka_authoring_morph_preset_load(preset,&set,&weights,&count)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(count==1U && weights[0].value==1.f);
+    henka_authoring_mesh* restored=NULL;
+    HENKA_TEST_ASSERT(henka_authoring_morph_set_evaluate(set,weights,count,&restored)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(restored).faces==4U);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(restored,ids[4])->position.y==edited);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex(henka_authoring_morph_set_get_rest(set),ids[4])->position.y==0.f);
+    henka_authoring_mesh_destroy(restored);
+    henka_authoring_morph_set_destroy(set);
+    henka_free(weights);
+    HENKA_TEST_ASSERT(remove(preset)==0 && remove(name)==0);
     HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
     const henka_authoring_mesh* result=sandbox3d_authoring_object_get_mesh(object);
     HENKA_TEST_ASSERT(henka_authoring_mesh_get_counts(result).faces==4);

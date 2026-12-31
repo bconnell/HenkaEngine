@@ -667,6 +667,7 @@ typedef struct sandbox3d_state
     bool native_sculpt_expanded;
     bool native_sculpt_allow_features;
     char native_sculpt_radius[24];
+    char native_morph_name[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     char native_sculpt_strength[24];
     bool native_modifier_weld;
     henka_entity native_modifier_owner;

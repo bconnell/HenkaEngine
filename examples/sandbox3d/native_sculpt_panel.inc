@@ -44,6 +44,28 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                     "Sculpt cancel: %s",henka_result_to_string(result));
             }
         }
+        if (!state->sculpt_capture.active && sandbox3d_authoring_object_has_sculpt_preview(object))
+        {
+            if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
+            {
+                bool changed=false;
+                (void)henka_ui_label(state->ui,row.x,row.y+6.0f,0.8f,"Morph name");
+                (void)henka_ui_text_field(state->ui,"native_morph_name",
+                    (henka_ui_rect){row.x+90.0f,row.y,row.width-90.0f,24.0f},
+                    state->native_morph_name,sizeof(state->native_morph_name),&changed);
+            }
+            if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f &&
+                sandbox3d_model_button(state,"native_sculpt_preset",
+                    (henka_ui_rect){row.x,row.y,row.width,24.0f},"Save New Morph"))
+            {
+                const henka_result result=sandbox3d_authoring_object_save_sculpt_preset(object,
+                    henka_engine_get_user_data_base_path(state->engine),state->native_morph_name);
+                if (result==HENKA_SUCCESS)
+                    sandbox3d_set_statusf(state,false,false,"Saved %s.hmrp in user data.",state->native_morph_name);
+                else sandbox3d_set_statusf(state,true,false,"Use a new morph name. Save failed: %s",
+                    henka_result_to_string(result));
+            }
+        }
         return;
     }
     if (state->modeling_operator.active || sandbox3d_authoring_object_has_preview(object))
@@ -59,7 +81,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
     if (sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
         (void)henka_ui_label(state->ui,row.x,row.y+5.0f,0.8f,
             stroke->viewport ? (stroke->armed ? "Drag on mesh. Esc cancels." : "Choose a brush, then drag.") :
-            "Triangle mesh; one dab per selected vertex");
+            "One dab per selected vertex");
     if (!stroke->viewport && !sandbox3d_authoring_object_get_selected_component_count(object)) return;
     if (!state->native_sculpt_radius[0])
         (void)snprintf(state->native_sculpt_radius,sizeof(state->native_sculpt_radius),"1");
