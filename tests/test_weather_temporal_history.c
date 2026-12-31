@@ -95,6 +95,57 @@ static bool sky_replay(henka_engine*e,henka_scene*s,const char*out){
   (a.rendered_temporal_jitter_x!=b.rendered_temporal_jitter_x||a.rendered_temporal_jitter_y!=b.rendered_temporal_jitter_y)&&
   henka_scene_get_render_revision(s)==revision&&visible>100U&&differing==0U;
 }
+/* Actual rendered weather must lean with the same wind used for phase motion
+ * and shelter. Keep the phase fixed: opposite winds change the directional
+ * correlation of real rain pixels, not just their positions over time. */
+static int rain_mask(const unsigned char*clear,const unsigned char*wet,int x,int y){
+ size_t i=54U+(size_t)(y*320+x)*3U;
+ return abs((int)clear[i]-wet[i])+abs((int)clear[i+1]-wet[i+1])+abs((int)clear[i+2]-wet[i+2]);
+}
+static double rain_direction_correlation(const unsigned char*clear,const unsigned char*wet,int dx,int dy){
+ double ab=0,aa=0,bb=0;
+ for(int y=5;y<235;y++)for(int x=5;x<315;x++){
+  double a=rain_mask(clear,wet,x,y),b=rain_mask(clear,wet,x+dx,y+dy);
+  ab+=a*b;aa+=a*a;bb+=b*b;
+ }
+ return aa>0&&bb>0?ab/sqrt(aa*bb):0.;
+}
+static const char* rain_direction_names[]={"rain-direction-clear.bmp","rain-direction-zero.bmp",
+ "rain-direction-east.bmp","rain-direction-west.bmp","rain-direction-replay.bmp",
+ "rain-direction-extreme.bmp"};
+static bool rain_direction(henka_engine*e,henka_scene*s,const char*out){
+ O(henka_engine_set_scene_viewport(e,(henka_viewport){0,0,319,240}));
+ O(henka_engine_set_scene_viewport(e,(henka_viewport){0,0,320,240}));
+ henka_camera view=henka_camera_create_perspective(1.04719755f,4.f/3.f,.1f,100.f);
+ view.position=(henka_vec3){0,0,0};assert(henka_camera_look_at(&view,(henka_vec3){0,0,-1}));
+ O(henka_scene_set_camera(s,&view));
+ henka_scene_environment_desc env=henka_scene_environment_default();env.mode=HENKA_SCENE_ENVIRONMENT_GRADIENT;
+ env.ground_color=env.horizon_color=env.zenith_color=(henka_vec3){.05f,.05f,.05f};env.intensity=1.f;
+ O(henka_scene_set_environment(s,env));
+ const float wind[]={0,0,9,-9,0,100};
+ unsigned char*frames[6]={0};
+ for(unsigned i=0;i<6U;i++){
+  henka_scene_precipitation_desc w={0};w.rain=i?1.f:0.f;w.wind=(henka_vec2){wind[i],i==5U?100.f:0.f};
+  O(henka_scene_set_precipitation(s,w));
+  char path[4096];int n=snprintf(path,sizeof path,"%s/%s",out,rain_direction_names[i]);assert(n>0&&(size_t)n<sizeof path);
+  frame(e,s,NULL);frame(e,s,path);
+  size_t len=0;frames[i]=readfile(path,&len);assert(len==54U+320U*240U*3U);
+ }
+ size_t visible=changes(out,rain_direction_names[0],rain_direction_names[1],0);
+ size_t east=changes(out,rain_direction_names[1],rain_direction_names[2],0);
+ size_t west=changes(out,rain_direction_names[1],rain_direction_names[3],0);
+ size_t replay=changes(out,rain_direction_names[1],rain_direction_names[4],0);
+ size_t extreme=changes(out,rain_direction_names[0],rain_direction_names[5],0);
+ /* Capture BMPs may be top-down or bottom-up (signed height).
+  * Positive X wind moves the rain down/right in the displayed image. */
+ const int dy=(frames[0][25]&0x80U)?4:-4;
+ for(unsigned i=1;i<6U;i++)assert(memcmp(frames[0]+18,frames[i]+18,8)==0);
+ double e_bias=rain_direction_correlation(frames[0],frames[2],2,dy)-rain_direction_correlation(frames[0],frames[2],-2,dy);
+ double w_bias=rain_direction_correlation(frames[0],frames[3],2,dy)-rain_direction_correlation(frames[0],frames[3],-2,dy);
+ printf("Fixed-phase wind/rain: visible=%zu east=%zu west=%zu replay=%zu extreme=%zu directional bias %.6f, %.6f\n",visible,east,west,replay,extreme,e_bias,w_bias);fflush(stdout);
+ for(unsigned i=0;i<6U;i++)free(frames[i]);
+ return visible>300U&&east>300U&&west>300U&&replay==0U&&extreme>300U&&e_bias>.02&&w_bias<-.02;
+}
 int main(int ac,char**av){
 #ifdef _WIN32
  (void)_set_error_mode(_OUT_TO_STDERR);
@@ -123,6 +174,7 @@ int main(int ac,char**av){
   pass=pass&&a.ready&&b.ready&&a.valid&&b.valid&&a.jitter&&b.jitter&&a.resolve_delta>=3&&b.resolve_delta>=3&&a.phase_content_stable&&b.phase_content_stable&&dry==0&&wet==0&&rain>100;
  }
  pass=sky_replay(e,sky,out)&&pass;
+ pass=rain_direction(e,sky,out)&&pass;
  henka_scene_destroy(sky);
  for(int kind=0;kind<2;kind++)for(int order=0;order<2;order++)henka_scene_destroy(scenes[kind][order]);
  henka_mesh_destroy(mesh);henka_engine_destroy(e);assert(henka_memory_get_allocation_count()==0);
@@ -133,6 +185,7 @@ int main(int ac,char**av){
   }
   const char*sky_names[]={"sky-clear.bmp","sky-wet-a.bmp","sky-wet-b.bmp"};
   for(unsigned i=0U;i<3U;i++){char p[256];int n=snprintf(p,sizeof p,"%s/%s",owned,sky_names[i]);assert(n>0&&(size_t)n<sizeof p&&remove(p)==0);}
+  for(unsigned i=0;i<6U;i++){char p[256];int n=snprintf(p,sizeof p,"%s/%s",owned,rain_direction_names[i]);assert(n>0&&(size_t)n<sizeof p&&remove(p)==0);}
   assert(REMOVE_DIRECTORY(owned)==0);
  }
  puts("Actual moving precipitation retains clean perspective surface history without prior-rain contamination PASS");return 0;}

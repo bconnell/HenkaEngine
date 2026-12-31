@@ -4334,7 +4334,7 @@ static henka_result henka_opengl_create_point_shadow_target(
 static henka_result henka_opengl_create_render_programs(
     henka_opengl_renderer_state* state)
 {
-    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "weatherPresentationOnly", "precipitationProjection", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationRainRadiance", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
+    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "weatherPresentationOnly", "precipitationProjection", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationRainSlope", "precipitationRainRadiance", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
     static const char* bloom_extract_uniforms[] = {"hdrTexture", "threshold"};
     static const char* bloom_blur_uniforms[] = {"sourceTexture", "direction"};
     static const char* ibl_conversion_uniforms[] = {"equirectangularTexture", "rotation", "viewProjection"};
@@ -4359,7 +4359,7 @@ static henka_result henka_opengl_create_render_programs(
     static const char* const tone_fragment[] = {
         "#version 330 core\n",
         "in vec2 uv; uniform sampler2D hdrTexture; uniform sampler2D bloomTexture; uniform sampler2D historyTexture; uniform sampler2D historyDepthTexture; uniform sampler2D motionTexture; uniform sampler2D reactiveTexture; uniform sampler2D depthTexture; uniform sampler2D roughnessTexture; uniform mat4 projection; uniform float exposure; uniform bool useBloom; uniform float bloomStrength; uniform bool useTemporalHistory; uniform bool useMotionVectors; uniform bool useReactiveMask; uniform bool useAmbientOcclusion; uniform float aoRadius; uniform float aoThickness; uniform float aoFalloff; uniform float aoBias; uniform float aoIntensity; uniform float ssrThickness; uniform float ssrMaxDistance; uniform float ssrRoughness; uniform float ssrEdgeFade; uniform float temporalBlend; uniform float sharpenStrength; uniform bool useRenderedGrade; uniform bool useScreenSpaceReflections; out vec4 outColor;\n",
-        "uniform bool weatherPresentationOnly; uniform mat4 precipitationProjection; uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec3 precipitationRainRadiance; uniform vec3 precipitationSnowOffset; uniform sampler2D rainShelterTexture; uniform sampler2D snowShelterTexture; uniform mat4 rainShelterMatrix; uniform mat4 snowShelterMatrix; uniform vec3 precipitationSamplePlanes;\n",
+        "uniform bool weatherPresentationOnly; uniform mat4 precipitationProjection; uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec2 precipitationRainSlope; uniform vec3 precipitationRainRadiance; uniform vec3 precipitationSnowOffset; uniform sampler2D rainShelterTexture; uniform sampler2D snowShelterTexture; uniform mat4 rainShelterMatrix; uniform mat4 snowShelterMatrix; uniform vec3 precipitationSamplePlanes;\n",
         "float materialRoughnessAt(vec2 at){ return clamp(texture(roughnessTexture, at).r, 0.045, 1.0); }\n",
         "#define ssrRoughness materialRoughnessAt(at)\n",
         "uniform bool useScreenSpaceIndirect; uniform float ssgiRadius; uniform float ssgiThickness; uniform float ssgiIntensity; uniform float ssgiMaxRadiance;",
@@ -4394,6 +4394,11 @@ static henka_result henka_opengl_create_render_programs(
         "    // Rain samples represent narrow moving drops, not decimeter-wide translucent blobs.\n",
         "    // An anisotropic 0.125 x 0.25 x 0.125 m rain cell retains natural density and motion in world units.\n",
         "    vec3 q = mod(world - offset, 256.0) * (snow ? vec3(1.0) : vec3(8.0,4.0,8.0));\n",
+        "    // Shear each vertical cell around its center before hashing the lateral cell.\n",
+        "    // Neighboring-cell crossings retain one drop identity; the periodic hash\n",
+        "    // remains exact at world/phase wraps. Gravity and wind use the same\n",
+        "    // velocity as phase advection and shelter projection. Snow is unchanged.\n",
+        "    if (!snow) q.xz += 2.0 * precipitationRainSlope * (fract(q.y) - 0.5);\n",
         "    ivec3 cell = ivec3(floor(q));\n",
         "    if (precipitationHash(cell) >= amount) return 0.0;\n",
         "    vec3 center = vec3(\n",
@@ -4446,7 +4451,7 @@ static henka_result henka_opengl_create_render_programs(
         "        vec3 relative = precipitationRight * point.x + precipitationUp * point.y - precipitationForward * point.z;\n",
         "        vec3 world = mod(precipitationCamera, 256.0) + relative;\n",
         "        // Derivatives precede per-fragment depth and random-cell rejection.\n",
-        "        vec2 worldPixel = fwidth(world.xz);\n",
+        "        vec2 worldPixel = fwidth(world.xz + precipitationRainSlope * world.y);\n",
         "        if (distance <= -nearPoint.z || distance >= -farPoint.z || distance >= sceneDistance)\n",
         "            continue;\n",
         "        vec3 shelterPoint = precipitationCamera + relative;\n",
@@ -5708,6 +5713,9 @@ static void henka_opengl_present_hdr(
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationUp", henka_camera_get_up(&scene->camera));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationForward", henka_camera_get_forward(&scene->camera));
             henka_set_uniform_vec3_owned(state->tone_program, &state->tone_shader_data, "precipitationRainOffset", weather->rain_offset);
+            henka_set_uniform_vec2_owned(state->tone_program, &state->tone_shader_data, "precipitationRainSlope",
+                (henka_vec2){weather->wind.x/(float)HENKA_PRECIPITATION_RAIN_FALL_SPEED,
+                    weather->wind.y/(float)HENKA_PRECIPITATION_RAIN_FALL_SPEED});
             if(weather->rain>0.0f)
                 henka_set_uniform_vec3_owned(state->tone_program,&state->tone_shader_data,
                     "precipitationRainRadiance",henka_opengl_rain_radiance(scene));
