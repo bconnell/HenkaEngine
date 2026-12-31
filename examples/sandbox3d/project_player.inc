@@ -553,6 +553,7 @@ static henka_result sandbox3d_project_player_transition(henka_engine* engine,
     if (result==HENKA_SUCCESS && player->project_state)
     {
         result=henka_script_state_store_clone(player->project_state,&candidate.project_state);
+        if(result==HENKA_SUCCESS)result=sandbox3d_project_route_apply_cutoffs(route,source,candidate.project_state);
         if(result==HENKA_SUCCESS)result=sandbox3d_project_residence_prepare(destination,candidate.project_state);
         if (result==HENKA_SUCCESS)
             result=sandbox3d_game_authoring_configure_project_state(candidate.coordinator,candidate.project_state,
