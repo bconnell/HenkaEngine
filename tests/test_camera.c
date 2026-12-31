@@ -65,9 +65,38 @@ static void henka_test_prepared_projection(void)
     }
 }
 
+static void henka_test_directional_look(void)
+{
+    henka_camera start = henka_camera_create_perspective(1.0f, 1.0f, 0.1f, 100.0f);
+    start.yaw_radians = 0.0f;
+    start.pitch_radians = 0.0f;
+    start.roll_radians = 0.2f;
+    start.position = (henka_vec3){1.0f,2.0f,3.0f};
+    henka_camera one = start, many = start;
+    HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&one,1.0f,1.0f,1.0f,1.0)==HENKA_SUCCESS);
+    for (unsigned i=0U;i<60U;++i)
+        HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&many,1.0f,1.0f,1.0f,1.0/60.0)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(one.yaw_radians,many.yaw_radians,0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(one.pitch_radians,many.pitch_radians,0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hypotf(one.yaw_radians,one.pitch_radians),1.0f,0.00001f);
+    HENKA_TEST_ASSERT(one.position.x==start.position.x && one.position.y==start.position.y &&
+        one.position.z==start.position.z && one.roll_radians==start.roll_radians);
+    const henka_camera before=one;
+    HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&one,0,0,1,1)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_camera_equal(&one,&before));
+    HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&one,NAN,1,1,1)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&one,2,0,1,1)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&one,1,0,-1,1)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&one,1,0,1,-1)==HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_camera_equal(&one,&before));
+    HENKA_TEST_ASSERT(henka_camera_apply_directional_look(&one,0,-1,1,10)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(one.pitch_radians>-1.56f);
+}
+
 void henka_test_camera(void)
 {
     henka_test_prepared_projection();
+    henka_test_directional_look();
     henka_bounds bounds;
     henka_camera camera;
     henka_camera invalid_camera;

@@ -310,6 +310,45 @@ static void test_saved_controller_player(bool with_dialogue)
     sandbox3d_project_player_frame(engine,1.0/60.0,&player);
     assert(player.result==HENKA_SUCCESS && player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID &&
         !henka_ui_is_visible(player.dialogue_ui));
+    /* Keyboard-only look follows the canonical live camera, with no mouse
+     * button held. Equal opposite key durations restore the original view. */
+    henka_camera keyboard_start;
+    assert(henka_scene_get_camera(play,&keyboard_start)==HENKA_SUCCESS);
+    fixture_event_frame(engine,&player,"key LEFT down");
+    for(unsigned i=0U;i<9U;++i) fixture_event_frame(engine,&player,NULL);
+    assert(henka_scene_get_camera(play,&camera)==HENKA_SUCCESS);
+    assert(fabsf(camera.yaw_radians-keyboard_start.yaw_radians-((float)HENKA_PI/12.0f))<0.001f);
+    assert(fabsf(camera.position.x-keyboard_start.position.x)<0.01f &&
+        fabsf(camera.position.z-keyboard_start.position.z)<0.01f);
+    fixture_event_frame(engine,&player,"key LEFT up");
+    fixture_event_frame(engine,&player,"key RIGHT down");
+    for(unsigned i=0U;i<9U;++i) fixture_event_frame(engine,&player,NULL);
+    fixture_event_frame(engine,&player,"key RIGHT up");
+    assert(henka_scene_get_camera(play,&camera)==HENKA_SUCCESS);
+    assert(fabsf(camera.yaw_radians-keyboard_start.yaw_radians)<0.001f);
+    /* A still-held look input must not leak across a route release boundary. */
+    player.route_release_input=true;
+    fixture_event_frame(engine,&player,"key UP down");
+    assert(player.route_release_input && henka_scene_get_camera(play,&camera)==HENKA_SUCCESS);
+    assert(camera.pitch_radians==keyboard_start.pitch_radians);
+    fixture_event_frame(engine,&player,"key UP up");
+    assert(!player.route_release_input);
+    /* Tab admits real SDL relative capture without holding RMB. The first
+     * press of Escape releases it, never requests a progress save or exit. */
+    fixture_event_frame(engine,&player,"key TAB down");
+    assert(henka_engine_is_mouse_captured(engine));
+    fixture_event_frame(engine,&player,"key TAB up");
+    assert(henka_scene_get_camera(play,&keyboard_start)==HENKA_SUCCESS);
+    fixture_event_frame(engine,&player,"move 100 0");
+    assert(henka_scene_get_camera(play,&camera)==HENKA_SUCCESS);
+    assert(fabsf(camera.yaw_radians-keyboard_start.yaw_radians+0.25f)<0.001f);
+    fixture_event_frame(engine,&player,"move 0 0");
+    assert(henka_scene_get_camera(play,&camera)==HENKA_SUCCESS);
+    assert(fabsf(camera.yaw_radians-keyboard_start.yaw_radians)<0.001f);
+    fixture_event_frame(engine,&player,"key ESCAPE down");
+    assert(!henka_engine_is_mouse_captured(engine) && !player.progress_exit_requested &&
+        !henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE));
+    fixture_event_frame(engine,&player,"key ESCAPE up");
     assert(henka_input_automation_apply_event(&engine->input,"key W down"));
     for (unsigned int i=0;i<60U;++i)
     {
@@ -384,6 +423,12 @@ static void test_saved_controller_player(bool with_dialogue)
     hud_fields[1].type=HENKA_SCRIPT_STATE_VALUE_I32;
     fixture_event_frame(engine,&player,NULL);
     assert(player.state_hud.displayed && !strcmp(player.state_hud.rows[1].value,"1") && player.hint_target==ids[3]);
+    if(with_dialogue)
+    {
+        fixture_event_frame(engine,&player,"key TAB down");
+        assert(henka_engine_is_mouse_captured(engine));
+        fixture_event_frame(engine,&player,"key TAB up");
+    }
     assert(henka_input_automation_apply_event(&engine->input,"key F down"));
     sandbox3d_project_player_frame(engine,1.0/60.0,&player);
     assert(player.result==HENKA_SUCCESS);
@@ -392,6 +437,7 @@ static void test_saved_controller_player(bool with_dialogue)
     {
         assert(player.dialogue.active && player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_STARTED &&
             player.dialogue.last_event.graph_id==UINT64_MAX && player.dialogue.last_target==ids[3]);
+        assert(!henka_engine_is_mouse_captured(engine));
         assert(player.hint_target==HENKA_INVALID_SCENE_DOCUMENT_ID && !player.state_hud.displayed);
         henka_camera before_modal;
         assert(henka_scene_get_camera(play,&before_modal)==HENKA_SUCCESS);
@@ -410,6 +456,9 @@ static void test_saved_controller_player(bool with_dialogue)
         fixture_event_frame(engine,&player,"button right up 400 0");
         fixture_event_frame(engine,&player,"key DOWN down");
         fixture_event_frame(engine,&player,"key DOWN up");
+        assert(henka_scene_get_camera(play,&camera)==HENKA_SUCCESS &&
+            camera.pitch_radians==before_modal.pitch_radians &&
+            fabsf(camera.yaw_radians-before_modal.yaw_radians)<0.001f);
         fixture_event_frame(engine,&player,"key ENTER down");
         assert(player.dialogue.last_event.kind==HENKA_DIALOGUE_EVENT_CHOICE &&
             player.dialogue.last_event.choice_id==71U && player.dialogue.last_event.to_node==20U);
@@ -1139,8 +1188,14 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
     assert(henka_time_monotonic_now_ns(&now)==HENKA_SUCCESS && now<test->deadline_ns);
     if(test->phase==0U)
     {
+        if(!test->rig)assert(henka_input_automation_apply_event(&engine->input,"key TAB down"));
         sandbox3d_project_player_frame(engine,elapsed,player);
         assert(player->result==HENKA_SUCCESS && player->submitted && player->hint_target==3U);
+        if(!test->rig)
+        {
+            assert(henka_engine_is_mouse_captured(engine));
+            assert(henka_input_automation_apply_event(&engine->input,"key TAB up"));
+        }
         if(test->rig)
         {
             henka_camera current={0};
@@ -1185,6 +1240,7 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
         sandbox3d_project_player_frame(engine,elapsed,player);
         assert(player->result==HENKA_SUCCESS && !player->dialogue.active);
         assert((player->travel_route!=NULL)==(test->mode!=1U));
+        if(!test->rig)assert(henka_engine_is_mouse_captured(engine)==(test->mode==1U));
         if(test->mode!=1U)
         {
             henka_camera initial={0};
@@ -1371,8 +1427,19 @@ static void travel_test_update(henka_engine* engine,double elapsed,void* data)
         test->phase=4U;return;
     }
     assert(test->phase==4U);
+    const bool was_captured=henka_engine_is_mouse_captured(engine);
     assert(henka_input_automation_apply_event(&engine->input,"key ESCAPE down"));
     sandbox3d_project_player_frame(engine,elapsed,player);
+    if(was_captured)
+    {
+        /* A denied route retains the user's opt-in capture. Escape releases
+         * capture, then a fresh Escape edge performs the existing save-exit. */
+        assert(test->mode==1U && !test->rig && player->result==HENKA_SUCCESS &&
+            !henka_engine_is_mouse_captured(engine) && !player->progress_exit_requested &&
+            !henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE));
+        assert(henka_input_automation_apply_event(&engine->input,"key ESCAPE up"));
+        return;
+    }
     assert(player->result==HENKA_SUCCESS && player->progress_exit_requested && player->submitted);
     test->finished=true;
 }
@@ -1457,6 +1524,7 @@ static void test_travel_case(unsigned mode,bool rig,bool lights,bool articulated
     assert(sandbox3d_project_residence_now(&player->residence,player->route_scene,player->project_state,NULL)==HENKA_SUCCESS);
     assert(henka_engine_run(engine)==HENKA_SUCCESS && test.finished && player->result==HENKA_SUCCESS);
     assert(!player->travel_player && !player->travel_route);
+    assert(sandbox3d_project_player_release_look(engine)==HENKA_SUCCESS);
     sandbox3d_project_player_release_dialogue(engine,player);
     assert(henka_engine_set_scene(engine,NULL)==HENKA_SUCCESS);
     assert(sandbox3d_game_authoring_stop_play(player->coordinator)==HENKA_SUCCESS);

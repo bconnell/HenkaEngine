@@ -14,7 +14,7 @@ authority.
 | Capability discovery | Available | MCP protocol adapter |
 | Live scene observation | Available | Scene, viewport, and Action API state |
 | Persistent-object selection | Available | Scene Document ID resolved by Game Authoring, then Action API selection |
-| Selected-object camera focus | Verified in a native Linux editor fixture; Windows gate pending | Existing editor Focus Camera action with persistent selection identity |
+| Selected-object camera focus | Verified in native Linux and Windows editor fixtures; current successor validation remains required | Existing editor Focus Camera action with persistent selection identity |
 | Clean candidate exit | Available | Henka engine lifecycle |
 | Face component editing (mode, selection, extrusion) | Available | Live authoring bridge and canonical mesh operation |
 | Framebuffer capture | Verified in actual native Linux editor; Windows gate pending | Shared renderer queue and atomic create-new publication |
@@ -196,27 +196,37 @@ live Sandbox3D scene
   -> reject an invalid persistent ID
   -> focus the selected object through the editor action and verify the live camera pose (standard editor smoke)
   -> reject an invalid focus identity without changing the camera
+  -> reject an invalid capture label, request a tracked frame and verify
+     the receipt, BMP dimensions and completed file (standard editor smoke)
+  -> reject a stale scene token, save and reload edited topology with
+     the same persistent identity (native market fixture only)
   -> request clean exit
 ```
 
 The smoke validates that protocol output remains on stdout while product
-diagnostics remain on stderr. It uses a bounded progress-aware response
-deadline rather than waiting for a fixed startup log line.
+diagnostics remain on stderr. It uses a shared hard deadline for the launch,
+responses (including capture-status polling), and shutdown. The standard
+fixture verifies a tracked BMP and reports its SHA-256; only the native
+market fixture writes and reloads a persisted scene. The expanded Windows
+capture and persistence checks remain pending on the exact successor; the
+native Linux fixtures also verify capture collision recovery and dirty-reload
+confirmation.
 
 ## Visual evidence boundary
 
-Framebuffer capture is not exposed by the MCP adapter. The repository's
-packaged Windows visual-evidence workflow is separate: it asks the running
-Sandbox to capture its completed application-owned framebuffer, then records
-the image dimensions, SHA-256, and capture source. The workflow is implemented
-by [`capture_visual_evidence_windows.ps1`](../scripts/capture_visual_evidence_windows.ps1).
-A successful process exit or the presence of an image file alone does not
+The MCP adapter exposes launcher-authorized tracked capture through its
+request and receipt tools. The repository's existing packaged Windows
+visual-evidence workflow also remains available: it requests a completed
+application-owned framebuffer using the separate file-request transport and
+records its dimensions, SHA-256 and capture source. Both transports share the
+native renderer queue; neither is desktop capture. The established visual
+workflow is implemented by
+[`capture_visual_evidence_windows.ps1`](../scripts/capture_visual_evidence_windows.ps1).
+A successful process exit, published receipt or image file alone does not
 establish visual acceptance; the current capture must be reviewed for the
-intended visual claim.
-
-This MCP validation slice does not add framebuffer-capture, save, or reload
-operations to the adapter. The packaged capture workflow above is separate
-from MCP; scene save and reload are exercised through their own product paths.
+intended visual claim. Canonical scene Save and Reload are available through
+the bounded MCP tools and retain the normal product persistence and dirty-scene
+confirmation rules.
 
 ## Security and ownership boundaries
 

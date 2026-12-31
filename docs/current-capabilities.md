@@ -96,6 +96,13 @@ See [model-loading.md](model-loading.md) for import limits and failure behavior.
 - Shared overlay gizmos
 - Perspective 3D, Side 2.5D, Top-down 2.5D, and Isometric 2.5D presets
 - Orthographic zoom and deterministic vertical-view bases
+- Time-scaled normalized directional camera look; standalone and controller
+  Play support keyboard arrow look alongside the existing mouse path.
+  Standalone Play also supports the keyboard binding of the existing
+  relative mouse-capture toggle. The native Linux player and rendered route
+  fixtures verify camera movement, capture release before modal/route input,
+  denied-route capture retention, and two-stage Escape. Exact Windows and
+  physical-device acceptance remain open on the successor.
 - Runtime camera follow from a live generation-checked scene entity, with
   target-local offsets, immediate updates, bounded positional smoothing, and
   atomic stale-target rejection
@@ -404,6 +411,13 @@ remain open.
   independent production scene entities, preserves local transforms and
   hierarchy, and applies names, tags, visibility, renderer enablement, flags,
   bounds, interaction, and material state through the normal scene APIs.
+- Explicit decorative interaction proxies are remapped to the corresponding
+  instance parent on capture, placement, duplication and refresh, including
+  source reparenting that leaves the member identities unchanged. Capturing a
+  proxy without its pinned parent fails without producing a partial prefab.
+  Assets requiring delegation use prefab format version 2; ordinary assets
+  retain version 1 and both versions can be read. Parent chains must reach
+  the declared root before dependency resolution.
 - `henka_prefab_instantiate_under_parent` composes the captured root beneath a
   live scene entity using a caller-supplied local transform. Stale or invalid
   parent handles fail before allocation, and later hierarchy failures roll back

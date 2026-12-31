@@ -30,6 +30,7 @@ $copyTargets = @(
     "engine\include\henka\scene_document.h",
     "engine\src\core\scene_document.c",
     "examples\sandbox3d\main.c",
+    "examples\sandbox3d\mcp_server.c",
     "examples\sandbox3d\project_scene_catalog.c",
     "templates\external_game_minimal\src\main.c",
     "engine\src\mesh\authoring_mesh.c"
@@ -226,10 +227,10 @@ try {
 
     $withoutMcpScopeClarification = [regex]::Replace(
         $mcpHarnessSource,
-        '(?s)This MCP validation slice does not add framebuffer-capture, save, or reload\s+operations to the adapter\. The packaged capture workflow above is separate\s+from MCP; scene save and reload are exercised through their own product paths\.',
-        "The packaged capture workflow above is separate from MCP.")
+        '(?s)Both transports share the\s+native renderer queue; neither is desktop capture\.',
+        "The transports use capture.")
     if ($withoutMcpScopeClarification -eq $mcpHarnessSource) {
-        throw "Documentation regression could not remove the MCP scope clarification."
+        throw "Documentation regression could not remove the shared MCP capture scope clarification."
     }
     [System.IO.File]::WriteAllText($mcpHarnessPath, $withoutMcpScopeClarification)
     if ((Invoke-TruthCheck) -eq 0) {
@@ -237,6 +238,31 @@ try {
     }
     Write-Host "[pass] Documentation truth rejected ambiguous MCP versus packaged capture scope."
     [System.IO.File]::WriteAllText($mcpHarnessPath, $mcpHarnessSource)
+
+    $staleMcpScope = $mcpHarnessSource + "`nFramebuffer capture is not exposed by the MCP adapter.`n"
+    [System.IO.File]::WriteAllText($mcpHarnessPath, $staleMcpScope)
+    if ((Invoke-TruthCheck) -eq 0) {
+        throw "Documentation truth accepted contradictory pre-capture MCP scope."
+    }
+    Write-Host "[pass] Documentation truth rejected obsolete MCP capture claims."
+    [System.IO.File]::WriteAllText($mcpHarnessPath, $mcpHarnessSource)
+
+    $withoutDirtyConfirmation = [regex]::Replace(
+        $mcpHarnessSource, '(?s)normal product persistence and dirty-scene\s+confirmation', 'normal product persistence')
+    if ($withoutDirtyConfirmation -eq $mcpHarnessSource) { throw "Dirty-scene confirmation fixture is missing." }
+    [System.IO.File]::WriteAllText($mcpHarnessPath, $withoutDirtyConfirmation)
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted missing MCP dirty-reload confirmation." }
+    Write-Host "[pass] Documentation truth rejected missing MCP dirty-reload confirmation."
+    [System.IO.File]::WriteAllText($mcpHarnessPath, $mcpHarnessSource)
+
+    $mcpServerPath = Join-Path $probeRoot 'examples\sandbox3d\mcp_server.c'
+    $mcpServerSource = [System.IO.File]::ReadAllText($mcpServerPath)
+    $missingDispatch = [regex]::Replace($mcpServerSource, 'strcmp\(tool_name,\s*"henka\.capture_status"\)', 'strcmp(tool_name,"unavailable.capture_status")')
+    if ($missingDispatch -eq $mcpServerSource) { throw "MCP dispatch fixture is missing." }
+    [System.IO.File]::WriteAllText($mcpServerPath, $missingDispatch)
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted an advertised capture receipt without its native dispatch." }
+    Write-Host "[pass] Documentation truth rejected documentation/dispatch mismatch."
+    [System.IO.File]::WriteAllText($mcpServerPath, $mcpServerSource)
 
     $staleGameAuthoringRow = [regex]::Replace(
         $readmeSource,

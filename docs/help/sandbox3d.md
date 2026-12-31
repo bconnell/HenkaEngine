@@ -1198,7 +1198,16 @@ Run `HenkaSandbox3D.exe --play-project "C:\Games\MyProject"` from the
 package directory. Choose the directory containing the Henka project.
 The player opens the startup scene in Rendered mode. It uses a separate
 Play scene and leaves the editor closed. Move with WASD, hold the right
-mouse button to look around, press F to interact and Esc to exit.
+mouse button to look around, or use the arrow keys to look without a mouse
+button held. The default continuous keyboard look rate is 90 degrees per
+second; diagonal look does not accelerate. Tab, the default keyboard binding
+for the existing mouse-capture action, toggles continuous relative mouse look
+without holding a button. Esc first releases active capture; Esc again exits
+and follows the existing progress-save contract. Press F to interact.
+Dialogue, admitted route transitions and recreational modes release capture
+and retain their own input ownership; look input does not leak into those modes.
+Capture does not automatically resume after them. If the platform cannot
+engage relative capture, keyboard look remains available.
 Without an explicit player binding the historical free camera remains active
 and can pass through walls. For an opt-in first-person controller, configure
 these optional settings in the project's existing `henka.project` file:
@@ -1218,7 +1227,7 @@ Other controllers continue physics without receiving the same global movement.
 Assigning this project binding is currently manifest configuration, not a
 complete editor player-setup workflow. Editor Play also follows the configured
 actor: start Play, hide Tools with F4, move with WASD, use the right mouse
-button to look, and press F to dispatch an interaction. While Tools are
+button or arrow keys to look, and press F to dispatch an interaction. While Tools are
 visible, the configured player receives neutral gameplay input. Stop restores
 the prior editing camera and does not change authored transforms. Editor
 dialogue presentation and cinematic control transitions are separate
