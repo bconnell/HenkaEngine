@@ -2424,6 +2424,9 @@ henka_result henka_scene_clone(
     clone->ambient_color = source->ambient_color;
     clone->environment = source->environment;
     clone->precipitation = source->precipitation;
+    clone->day_carry = source->day_carry;
+    memcpy(clone->cloud_carry, source->cloud_carry, sizeof(clone->cloud_carry));
+    clone->precipitation_carry = source->precipitation_carry;
     memcpy(clone->reflection_probes, source->reflection_probes, sizeof(clone->reflection_probes));
     memcpy(clone->reflection_probe_active, source->reflection_probe_active, sizeof(clone->reflection_probe_active));
     clone->render_revision = source->render_revision;

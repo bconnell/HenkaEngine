@@ -272,6 +272,8 @@ struct henka_camera_path_player
     const void* filter_context;
     henka_camera_path_pose pending_pose;
     double pending_elapsed;
+    double pending_carry;
+    double elapsed_carry;
     bool pending;
     double elapsed;
     double duration;
@@ -360,6 +362,8 @@ static henka_result begin_player(const henka_camera_path* path,henka_scene* scen
     player->pending=false;
     player->pending_pose=(henka_camera_path_pose){0};
     player->pending_elapsed=0;
+    player->pending_carry=0;
+    player->elapsed_carry=0;
     player->elapsed = 0;
     player->duration = path->keys[path->count - 1].seconds;
     player->state = player->duration == 0 ? HENKA_CAMERA_PATH_COMPLETED : HENKA_CAMERA_PATH_PLAYING;
@@ -407,7 +411,26 @@ henka_result henka_camera_path_player_prepare_advance(henka_camera_path_player* 
     henka_result result=active_camera(player,&candidate);
     if(result!=HENKA_SUCCESS)return result;
     const double remaining=player->duration-player->elapsed;
-    const double elapsed=delta_seconds>=remaining?player->duration:player->elapsed+delta_seconds;
+    /* Keep lost low bits across committed steps. A zero-duration preview
+     * never consumes the remainder, and no epsilon advances a cut early. */
+    double elapsed=player->elapsed;
+    double carry=player->elapsed_carry;
+    if (delta_seconds>=remaining)
+    {
+        elapsed=player->duration;
+        carry=0.0;
+    }
+    else if (delta_seconds>0.0)
+    {
+        const double increment=delta_seconds+carry;
+        const double sum=elapsed+increment;
+        if (sum>elapsed)
+        {
+            carry=increment-(sum-elapsed);
+            elapsed=fmin(sum,player->duration);
+        }
+        else carry=increment;
+    }
     result=henka_camera_path_sample(player->path,elapsed,&candidate);
     if(result==HENKA_SUCCESS)result=filter_camera_pose(player->filter,player->filter_context,elapsed,&candidate);
     if(result!=HENKA_SUCCESS)return result;
@@ -422,6 +445,7 @@ henka_result henka_camera_path_player_prepare_advance(henka_camera_path_player* 
     }
     player->pending_pose=camera_pose(candidate);
     player->pending_elapsed=elapsed;
+    player->pending_carry=carry;
     player->pending=true;
     *out_camera=candidate;*out_elapsed=elapsed;
     return HENKA_SUCCESS;
@@ -438,6 +462,7 @@ henka_result henka_camera_path_player_commit_advance(henka_camera_path_player* p
     if(result!=HENKA_SUCCESS)return result;
     player->expected=candidate;
     player->elapsed=player->pending_elapsed;
+    player->elapsed_carry=player->pending_carry;
     player->pending=false;
     if(player->elapsed==player->duration)player->state=HENKA_CAMERA_PATH_COMPLETED;
     return HENKA_SUCCESS;

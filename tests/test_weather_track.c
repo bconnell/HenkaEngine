@@ -11,6 +11,7 @@ static bool near(float a,float b) { return fabsf(a-b)<0.00001f; }
 int main(void)
 {
     henka_scene* scene=NULL;
+    henka_scene* clone=NULL;
     henka_scene_weather_state sample={0},saved,current;
     henka_scene_environment_desc environment=henka_scene_environment_default(),after;
     uint64_t revision,content;
@@ -154,6 +155,21 @@ int main(void)
     OK(henka_scene_apply_weather(scene,&current));
     CHECK(scene->cloud_carry[0]==0.0 && scene->precipitation_carry.rain[0]==0.0);
     CHECK(scene->cloud_carry[1]!=0.0 && scene->precipitation_carry.snow[2]!=0.0);
+    OK(henka_scene_clone(scene,&clone));
+    for (int i=0;i<32;++i)
+    {
+        OK(henka_scene_advance_environment_time(scene,0.0625f));
+        OK(henka_scene_advance_precipitation(scene,0.0625f));
+        OK(henka_scene_advance_environment_time(clone,0.0625f));
+        OK(henka_scene_advance_precipitation(clone,0.0625f));
+        OK(henka_scene_get_weather(scene,&current));
+        OK(henka_scene_get_weather(clone,&sample));
+        CHECK(current.clouds.offset.y==sample.clouds.offset.y);
+        CHECK(current.precipitation.snow_offset.z==sample.precipitation.snow_offset.z);
+        OK(henka_scene_get_environment(scene,&environment));
+        OK(henka_scene_get_environment(clone,&after));
+        CHECK(environment.time_of_day_hours==after.time_of_day_hours);
+    }
     keys[0].state.precipitation.rain=1.0f;
     keys[1].state.precipitation.rain=0.0f;
     keys[1].tick=UINT64_MAX;
@@ -161,6 +177,7 @@ int main(void)
     CHECK(sample.precipitation.rain>0.0f && sample.precipitation.rain<1e-18f);
     result=0;
 cleanup:
+    if (clone) henka_scene_destroy(clone);
     if (scene) henka_scene_destroy(scene);
     return result;
 }

@@ -22,6 +22,9 @@ struct henka_character_controller
     bool grounded;
     henka_vec3 ground_normal;
     henka_physics_body_id ground_body;
+    bool support_sample_valid;
+    float synchronized_body_y;
+    float synchronized_support_y;
 };
 
 static bool henka_character_controller_vec3_finite(henka_vec3 value)
@@ -335,6 +338,7 @@ henka_result henka_character_controller_create(
     controller->tangent_slopes=false;
     controller->desired_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
     controller->jump_queued = false;
+    controller->support_sample_valid = false;
     controller->grounded = false;
     controller->ground_normal = (henka_vec3){0.0f, 0.0f, 0.0f};
     controller->ground_body = HENKA_INVALID_PHYSICS_BODY_ID;
@@ -412,6 +416,8 @@ henka_result henka_character_controller_set_slope_limit(
         controller->slope_limit_cosine = previous_slope_limit_cosine;
         return HENKA_ERROR_NUMERIC_RANGE;
     }
+    if (!grounded || controller->ground_body != ground_body)
+        controller->support_sample_valid = false;
     controller->grounded = grounded;
     controller->ground_normal = ground_normal;
     controller->ground_body = ground_body;
@@ -462,6 +468,7 @@ henka_result henka_character_controller_teleport(
         clear_velocity);
     if (result == HENKA_SUCCESS)
     {
+        controller->support_sample_valid = false;
         controller->grounded = false;
         controller->ground_normal = (henka_vec3){0.0f, 0.0f, 0.0f};
         controller->ground_body = HENKA_INVALID_PHYSICS_BODY_ID;
@@ -664,7 +671,13 @@ henka_result henka_character_controller_prepare_step(
          * motion, plus any support-relative motion such as climbing a slope.
          * Remove only the inherited component before applying grounded and
          * jump rules, then add the current support velocity exactly once. */
-        vertical_velocity -= (double)support_velocity.y;
+        /* The last solved body velocity includes the old support speed.
+         * If a caller supplied a new world velocity after sync, respect it
+         * in the current support frame instead. */
+        const bool unchanged = controller->support_sample_valid &&
+            body_state.linear_velocity.y == controller->synchronized_body_y;
+        vertical_velocity -= unchanged ? (double)controller->synchronized_support_y
+                                       : (double)support_velocity.y;
     }
     if (controller->grounded && vertical_velocity < 0.0)
     {
@@ -819,6 +832,16 @@ henka_result henka_character_controller_sync_after_step(
             controller, &grounded, &ground_normal, &ground_body))
     {
         return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    henka_physics_body_state support;
+    controller->support_sample_valid = grounded &&
+        ground_body != HENKA_INVALID_PHYSICS_BODY_ID &&
+        henka_physics_body_get_state(controller->world, ground_body, &support) == HENKA_SUCCESS &&
+        support.type == HENKA_PHYSICS_BODY_KINEMATIC;
+    if (controller->support_sample_valid)
+    {
+        controller->synchronized_body_y = body_state.linear_velocity.y;
+        controller->synchronized_support_y = support.linear_velocity.y;
     }
     controller->grounded = grounded;
     controller->ground_normal = ground_normal;

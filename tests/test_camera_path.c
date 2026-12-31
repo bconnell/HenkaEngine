@@ -143,6 +143,28 @@ int main(void)
     VERIFY(henka_camera_equal(&c,&checkpoint));
     VERIFY(henka_camera_path_player_destroy(player)==HENKA_SUCCESS);player=NULL;
     VERIFY(henka_camera_path_player_begin(path,scene,&player)==HENKA_SUCCESS);
+    /* Common fixed update rates must finish on the same authored frame.
+     * Discarded previews and zero deltas cannot consume a time remainder. */
+    for (int hz=30;hz<=120;hz*=2)
+    {
+        const double step=1.0/(double)hz;
+        for (int frame=0;frame<7*hz;++frame)
+        {
+            henka_camera preview;
+            double proposed;
+            VERIFY(henka_camera_path_player_prepare_advance(player,step,&preview,&proposed)==HENKA_SUCCESS);
+            VERIFY(henka_camera_path_player_discard_advance(player)==HENKA_SUCCESS);
+            VERIFY(henka_camera_path_player_advance(player,0.0)==HENKA_SUCCESS);
+            VERIFY(henka_camera_path_player_advance(player,step)==HENKA_SUCCESS);
+            VERIFY(henka_camera_path_player_get(player,&state,&elapsed,&duration)==HENKA_SUCCESS);
+            VERIFY(elapsed==proposed);
+            VERIFY(state==(frame+1==7*hz?HENKA_CAMERA_PATH_COMPLETED:HENKA_CAMERA_PATH_PLAYING));
+        }
+        VERIFY(elapsed==7.0);
+        VERIFY(henka_camera_path_player_cancel(player)==HENKA_SUCCESS);
+        VERIFY(henka_camera_path_player_destroy(player)==HENKA_SUCCESS);player=NULL;
+        VERIFY(henka_camera_path_player_begin(path,scene,&player)==HENKA_SUCCESS);
+    }
     VERIFY(henka_camera_path_player_advance(player,100)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_player_get(player,&state,&elapsed,&duration)==HENKA_SUCCESS);
     VERIFY(state==HENKA_CAMERA_PATH_COMPLETED&&elapsed==duration&&duration==7);
