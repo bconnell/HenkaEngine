@@ -51,6 +51,20 @@ $probeCases = @(
     }
 )
 
+# Exercise the same blocked wording through nonstandard text extensions,
+# UTF-16 input and each proposed publication metadata field.
+$metadataProbe = $probeCases[0].Text
+$additionalProbes = @(
+    [pscustomobject]@{ Name = "extended-text.note"; Encoding = [System.Text.UTF8Encoding]::new($false) },
+    [pscustomobject]@{ Name = "wide-text.tsv"; Encoding = [System.Text.UnicodeEncoding]::new($false, $true) }
+)
+$additionalProbePaths = @($additionalProbes | ForEach-Object {
+    Join-Path $RepositoryRoot (".public-hygiene-extra-$PID-" + $_.Name)
+})
+foreach ($path in $additionalProbePaths) {
+    if (Test-Path -LiteralPath $path) { throw "The public hygiene extra probe already exists." }
+}
+
 $probePaths = @()
 foreach ($probe in $probeCases) {
     $probeName = ".public-hygiene-probe-$PID-$($probe.Name).md"
@@ -74,13 +88,21 @@ try {
         [System.IO.File]::WriteAllText($probePath, $probe.Text)
     }
 
+    for ($index = 0; $index -lt $additionalProbes.Count; $index++) {
+        [System.IO.File]::WriteAllText($additionalProbePaths[$index], $metadataProbe, $additionalProbes[$index].Encoding)
+    }
+
     New-Item -ItemType Directory -Path $pathProbeDirectory | Out-Null
     [System.IO.File]::WriteAllText($pathProbePath, "scoped path regression probe")
     $result = Invoke-HenkaExpectedFailure `
         -FilePath "powershell.exe" `
         -Arguments @(
             "-NoProfile",
-            "-File", $hygieneScript) `
+            "-File", $hygieneScript,
+            "-CandidateCommitMessage", ("Neutral subject" + [Environment]::NewLine + $metadataProbe),
+            "-CandidateBranchName", $metadataProbe,
+            "-CandidatePullRequestTitle", $metadataProbe,
+            "-CandidatePullRequestBody", ("Neutral summary" + [Environment]::NewLine + $metadataProbe)) `
         -WorkingDirectory $RepositoryRoot `
         -Label "Run public repository hygiene regression set" `
         -TimeoutMilliseconds 120000 `
@@ -101,9 +123,23 @@ try {
     if ($output -notmatch [regex]::Escape($relativePathProbe)) {
         throw "The public-content gate did not report the expected framework-branded public path finding during the combined regression scan."
     }
+    foreach ($path in $additionalProbePaths) {
+        $name = [System.IO.Path]::GetFileName($path)
+        if ($output -notmatch [regex]::Escape($name)) {
+            throw "The public-content gate did not report the expected text-format probe."
+        }
+    }
+    foreach ($label in @("candidate commit message", "candidate branch name", "candidate pull request title", "candidate pull request body")) {
+        if ($output -notmatch [regex]::Escape($label + ": internal development wording 1")) {
+            throw "The public-content gate did not reject the expected metadata field: $label"
+        }
+    }
     Write-Host "[pass] Public-content regression rejected all internal development wording probes in one scan."
     Write-Host "[pass] Public-content regression rejected framework-branded public documentation paths."
 } finally {
+    foreach ($path in $additionalProbePaths) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force }
+    }
     foreach ($probePath in $probePaths) {
         if (Test-Path -LiteralPath $probePath -PathType Leaf) {
             Remove-Item -LiteralPath $probePath -Force
@@ -118,6 +154,56 @@ try {
             Remove-Item -LiteralPath $pathProbeDirectory -Force
         }
     }
+}
+
+# A separate generated repository proves that a clean tip cannot conceal a
+# disallowed earlier commit or submitted metadata. It never modifies real refs.
+$publicationRoot = New-HenkaTemporaryDirectory -RepositoryRoot $RepositoryRoot -Purpose "publication-metadata"
+try {
+    $fixtureRoot = Join-Path $publicationRoot "repo"
+    $fixtureScripts = Join-Path $fixtureRoot "scripts"
+    New-Item -ItemType Directory -Path $fixtureScripts -Force | Out-Null
+    $fixtureGate = Join-Path $fixtureScripts "check_public_repo_hygiene.ps1"
+    Copy-Item -LiteralPath $hygieneScript -Destination $fixtureGate
+    $git = (Get-Command git.exe -ErrorAction Stop).Source
+    & $git -C $fixtureRoot init --quiet
+    if ($LASTEXITCODE -ne 0) { throw "Unable to initialize publication fixture." }
+    & $git -C $fixtureRoot add --all
+    if ($LASTEXITCODE -ne 0) { throw "Unable to stage publication fixture." }
+    & $git -C $fixtureRoot -c user.name=Validation -c user.email=validation@example.invalid commit -qm "Neutral baseline"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to commit publication fixture baseline." }
+    $base = [string](& $git -C $fixtureRoot rev-parse HEAD)
+    if ($LASTEXITCODE -ne 0) { throw "Unable to resolve fixture baseline." }
+    & $git -C $fixtureRoot -c user.name=Validation -c user.email=validation@example.invalid commit --allow-empty -qm "Neutral subject" -m $metadataProbe
+    if ($LASTEXITCODE -ne 0) { throw "Unable to commit publication fixture intermediate revision." }
+    $intermediate = [string](& $git -C $fixtureRoot rev-parse HEAD)
+    if ($LASTEXITCODE -ne 0) { throw "Unable to resolve fixture intermediate revision." }
+    & $git -C $fixtureRoot -c user.name=Validation -c user.email=validation@example.invalid commit --allow-empty -qm "Neutral latest subject"
+    if ($LASTEXITCODE -ne 0) { throw "Unable to commit publication fixture latest revision." }
+    $head = [string](& $git -C $fixtureRoot rev-parse HEAD)
+    if ($LASTEXITCODE -ne 0) { throw "Unable to resolve fixture latest revision." }
+    $eventPath = Join-Path $publicationRoot "event.json"
+    $event = @{ pull_request = @{ title = $metadataProbe; body = $metadataProbe; head = @{ sha = $head; ref = $metadataProbe }; base = @{ sha = $base } } }
+    [System.IO.File]::WriteAllText($eventPath, ($event | ConvertTo-Json -Depth 8))
+    $result = Invoke-HenkaExpectedFailure -FilePath "powershell.exe" -Arguments @("-NoProfile", "-File", $fixtureGate, "-GitHubEventPath", $eventPath) `
+        -WorkingDirectory $fixtureRoot -Label "Check submitted metadata and introduced history" -TimeoutMilliseconds 120000 -ReturnOutput
+    $output = ([string]$result.Stdout) + [Environment]::NewLine + ([string]$result.Stderr)
+    foreach ($label in @("pull request title", "pull request body", "pull request head branch", "introduced commit message $intermediate")) {
+        if ($output -notmatch [regex]::Escape($label + ": internal development wording 1")) {
+            throw "The hosted publication regression did not reject the expected field or revision: $label"
+        }
+    }
+    $event.pull_request.title = "Neutral title"
+    $event.pull_request.body = "Neutral description"
+    $event.pull_request.head.ref = "fix/selection"
+    $event.pull_request.base.sha = $intermediate
+    [System.IO.File]::WriteAllText($eventPath, ($event | ConvertTo-Json -Depth 8))
+    $clean = Invoke-HenkaNativeCapture -FilePath "powershell.exe" -Arguments @("-NoProfile", "-File", $fixtureGate, "-GitHubEventPath", $eventPath) `
+        -WorkingDirectory $fixtureRoot -Label "Check ordinary publication metadata" -TimeoutMilliseconds 120000
+    if ($clean.ExitCode -ne 0) { throw "Ordinary publication metadata was rejected." }
+    Write-Host "[pass] Hosted metadata regression rejected an intermediate revision and accepted a neutral publication."
+} finally {
+    if (Test-Path -LiteralPath $publicationRoot) { Remove-Item -LiteralPath $publicationRoot -Recurse -Force }
 }
 
 exit 0
