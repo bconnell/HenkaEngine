@@ -145,8 +145,30 @@ interpolation. The actual initial source camera must already be calibrated
 to the original rig seat (ordinary float representation tolerance only).
 Entry blending starts at that live root heading and pose. Without entry
 blending, key zero's heading must match the original orientation.
+The optional body attitude track specifies pitch (local +X) and roll
+(local +Z) in radians, separate from the optical camera:
+
+```text
+runtime_route.checkout.travel.rig.tilt.0=0,0
+runtime_route.checkout.travel.rig.tilt.1=0.04,-0.02
+```
+
+If any tilt is authored, exactly one tilt is required per existing path
+key, with the same native timing and interpolation. The root orientation
+is composed as world +Y heading, local +X pitch, local +Z roll (Y-X-Z).
+An entry blend may start from a calibrated nonzero initial attitude;
+an initial pitch singularity that prevents a unique heading is rejected
+rather than guessed. Without an entry blend, the full first body
+orientation must match. Missing, duplicate, nonfinite or noncanonical
+ordinals are rejected before admission. Omit all tilt fields for the
+existing yaw-only behavior.
+
 The optical yaw/pitch/roll can therefore look around independently while
 the rig and all its native child geometry move along the authored path.
+This is an authored body pose, not automatic ground fitting. A read-only
+rig point sample supplies the native world position, direction, rigid-root
+velocity and angular lever-arm velocity without publishing a scene pose.
+The sample is valid only under the live rig lease.
 
 The root and hierarchy must be canonical scene-owned 3D objects, with
 rendered child geometry. Physical colliders, controllers, authored
@@ -165,6 +187,37 @@ conflicts fail closed rather than clobber another owner. No source Scene
 Document, asset, or persistent actor transform is modified. A route with
 no rig declaration remains camera-only.
 
+### Independent body presentation adjustment
+
+Use this separate track when an authored body adjustment must not refit
+the existing translation or heading. For example, calibrated ground
+contact can supply vertical displacement and a body attitude:
+
+```text
+runtime_route.checkout.travel.rig.adjustment.0=0,0,0,0
+runtime_route.checkout.travel.rig.adjustment.1=0.5,0.004,0.03,-0.01
+runtime_route.checkout.travel.rig.adjustment.2=2,0,0,0
+```
+
+Each value is elapsed seconds, vertical world displacement in scene units,
+local +X pitch and local +Z roll in radians. Its times are independent of
+camera key ordinals but start at zero and end at the exact authored route
+duration; they are strictly increasing. Entry blending starts with zero
+adjustment at the live pose; without an entry blend the first adjustment
+must be zero. Do not combine a complete tilt track with the independent
+adjustment, since that would ambiguously define body attitude.
+
+This track is sampled by the same native continuous path sampler. The
+base rigid-root horizontal trajectory and analytic derivatives remain
+unchanged; only the explicit vertical displacement and attitude are added.
+The driver camera is derived from that same corrected seat and its
+relative optical orientation. The native camera path player prepares
+the filtered pose once, then commits that exact sample after the
+coordinated rig update; it retains camera ownership, elapsed time and
+the live lens. A point-motion sample includes the full angular velocity
+and exact corrected root translation. The track is an authored cinematic
+presentation, not automatic collision, suspension or ground fitting.
+
 ### Existing spotlights attached to a cinematic rig
 
 Optionally reference existing authored, enabled spotlight slots (inline
@@ -180,7 +233,7 @@ x/y/z. Author the actual light positions and directions to match the
 rig's original pose; the runtime validates the calibration without
 snapping, and the complete authored descriptor must match the live Play
 slot. Direction is normalized when parsing and then rotated with the
-actor's world heading, not camera look. Position uses the actual root
+actor's full authored body orientation, not camera look. Position uses the actual root
 transform and scale. The route cannot create lights, enable a disabled
 light, change color, intensity, range or cones, or attach a missing slot
 or non-spotlight. Multiple slots share an allocation-free, pose-only

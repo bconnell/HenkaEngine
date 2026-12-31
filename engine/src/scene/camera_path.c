@@ -268,6 +268,11 @@ struct henka_camera_path_player
     henka_scene* scene;
     henka_camera original;
     henka_camera expected;
+    henka_camera_path_pose_filter filter;
+    const void* filter_context;
+    henka_camera_path_pose pending_pose;
+    double pending_elapsed;
+    bool pending;
     double elapsed;
     double duration;
     henka_camera_path_player_state state;
@@ -295,8 +300,31 @@ static henka_result active_camera(const henka_camera_path_player* player, henka_
     return HENKA_SUCCESS;
 }
 
-henka_result henka_camera_path_player_begin(const henka_camera_path* path,
-    henka_scene* scene, henka_camera_path_player** out_player)
+static henka_camera_path_pose camera_pose(henka_camera camera)
+{
+    return (henka_camera_path_pose){camera.position,camera.yaw_radians,camera.pitch_radians,camera.roll_radians};
+}
+static void set_pose(henka_camera* camera,henka_camera_path_pose pose)
+{
+    camera->position=pose.position;
+    camera->yaw_radians=pose.yaw_radians;
+    camera->pitch_radians=pose.pitch_radians;
+    camera->roll_radians=pose.roll_radians;
+}
+static henka_result filter_camera_pose(henka_camera_path_pose_filter filter,const void* context,
+    double elapsed,henka_camera* camera)
+{
+    if(filter==NULL)return HENKA_SUCCESS;
+    henka_camera_path_pose pose=camera_pose(*camera);
+    henka_result result=filter(context,elapsed,camera,&pose);
+    if(result!=HENKA_SUCCESS)return result;
+    henka_camera candidate=*camera;
+    set_pose(&candidate,pose);
+    if(!henka_camera_is_valid(&candidate))return HENKA_ERROR_INVALID_ARGUMENT;
+    *camera=candidate;return HENKA_SUCCESS;
+}
+static henka_result begin_player(const henka_camera_path* path,henka_scene* scene,
+    henka_camera_path_pose_filter filter,const void* context,henka_camera_path_player** out_player)
 {
     if (path == NULL || scene == NULL || out_player == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_camera original;
@@ -304,7 +332,17 @@ henka_result henka_camera_path_player_begin(const henka_camera_path* path,
     if (result != HENKA_SUCCESS) return result;
     henka_camera candidate = original;
     result = henka_camera_path_sample(path, 0, &candidate);
+    if(result==HENKA_SUCCESS)result=filter_camera_pose(filter,context,0,&candidate);
     if (result != HENKA_SUCCESS) return result;
+    if(filter)
+    {
+        henka_camera current={0};
+        result=henka_scene_get_camera(scene,&current);
+        if(result!=HENKA_SUCCESS)return result;
+        if(!same_pose(&current,&original))return HENKA_ERROR_INVALID_STATE;
+        set_pose(&current,camera_pose(candidate));
+        candidate=current;
+    }
     henka_camera_path_player* player = henka_malloc(sizeof(*player));
     if (player == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
     result = henka_scene_set_camera(scene, &candidate);
@@ -317,11 +355,29 @@ henka_result henka_camera_path_player_begin(const henka_camera_path* path,
     player->scene = scene;
     player->original = original;
     player->expected = candidate;
+    player->filter=filter;
+    player->filter_context=context;
+    player->pending=false;
+    player->pending_pose=(henka_camera_path_pose){0};
+    player->pending_elapsed=0;
     player->elapsed = 0;
     player->duration = path->keys[path->count - 1].seconds;
     player->state = player->duration == 0 ? HENKA_CAMERA_PATH_COMPLETED : HENKA_CAMERA_PATH_PLAYING;
     *out_player = player;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_camera_path_player_begin(const henka_camera_path* path,
+    henka_scene* scene,henka_camera_path_player** out_player)
+{
+    return begin_player(path,scene,NULL,NULL,out_player);
+}
+henka_result henka_camera_path_player_begin_filtered(const henka_camera_path* path,
+    henka_scene* scene,henka_camera_path_pose_filter filter,const void* context,
+    henka_camera_path_player** out_player)
+{
+    if(!filter)return HENKA_ERROR_INVALID_ARGUMENT;
+    return begin_player(path,scene,filter,context,out_player);
 }
 
 henka_result henka_camera_path_player_get(const henka_camera_path_player* player,
@@ -341,30 +397,72 @@ henka_result henka_camera_path_player_validate_pose(const henka_camera_path_play
     return active_camera(player,&camera);
 }
 
-henka_result henka_camera_path_player_advance(henka_camera_path_player* player, double delta_seconds)
+henka_result henka_camera_path_player_prepare_advance(henka_camera_path_player* player,
+    double delta_seconds,henka_camera* out_camera,double* out_elapsed)
 {
-    if (player == NULL || !isfinite(delta_seconds) || delta_seconds < 0)
+    if(player==NULL||!out_camera||!out_elapsed||!isfinite(delta_seconds)||delta_seconds<0)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (player->state != HENKA_CAMERA_PATH_PLAYING) return HENKA_ERROR_INVALID_STATE;
+    if(player->state!=HENKA_CAMERA_PATH_PLAYING||player->pending)return HENKA_ERROR_INVALID_STATE;
     henka_camera candidate;
-    henka_result result = active_camera(player, &candidate);
-    if (result != HENKA_SUCCESS) return result;
-    const double remaining = player->duration - player->elapsed;
-    const double elapsed = delta_seconds >= remaining ? player->duration : player->elapsed + delta_seconds;
-    result = henka_camera_path_sample(player->path, elapsed, &candidate);
-    if (result != HENKA_SUCCESS) return result;
-    result = henka_scene_set_camera(player->scene, &candidate);
-    if (result != HENKA_SUCCESS) return result;
-    player->expected = candidate;
-    player->elapsed = elapsed;
-    if (elapsed == player->duration) player->state = HENKA_CAMERA_PATH_COMPLETED;
+    henka_result result=active_camera(player,&candidate);
+    if(result!=HENKA_SUCCESS)return result;
+    const double remaining=player->duration-player->elapsed;
+    const double elapsed=delta_seconds>=remaining?player->duration:player->elapsed+delta_seconds;
+    result=henka_camera_path_sample(player->path,elapsed,&candidate);
+    if(result==HENKA_SUCCESS)result=filter_camera_pose(player->filter,player->filter_context,elapsed,&candidate);
+    if(result!=HENKA_SUCCESS)return result;
+    if(player->filter)
+    {
+        henka_camera current={0};
+        result=active_camera(player,&current);
+        if(result!=HENKA_SUCCESS)return result;
+        set_pose(&current,camera_pose(candidate));
+        if(!henka_camera_is_valid(&current))return HENKA_ERROR_INVALID_ARGUMENT;
+        candidate=current;
+    }
+    player->pending_pose=camera_pose(candidate);
+    player->pending_elapsed=elapsed;
+    player->pending=true;
+    *out_camera=candidate;*out_elapsed=elapsed;
     return HENKA_SUCCESS;
+}
+henka_result henka_camera_path_player_commit_advance(henka_camera_path_player* player)
+{
+    if(!player)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(player->state!=HENKA_CAMERA_PATH_PLAYING||!player->pending)return HENKA_ERROR_INVALID_STATE;
+    henka_camera candidate={0};
+    henka_result result=active_camera(player,&candidate);
+    if(result!=HENKA_SUCCESS)return result;
+    set_pose(&candidate,player->pending_pose);
+    result=henka_scene_set_camera(player->scene,&candidate);
+    if(result!=HENKA_SUCCESS)return result;
+    player->expected=candidate;
+    player->elapsed=player->pending_elapsed;
+    player->pending=false;
+    if(player->elapsed==player->duration)player->state=HENKA_CAMERA_PATH_COMPLETED;
+    return HENKA_SUCCESS;
+}
+henka_result henka_camera_path_player_discard_advance(henka_camera_path_player* player)
+{
+    if(!player)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!player->pending)return HENKA_ERROR_INVALID_STATE;
+    player->pending=false;
+    return HENKA_SUCCESS;
+}
+henka_result henka_camera_path_player_advance(henka_camera_path_player* player,double delta_seconds)
+{
+    henka_camera candidate={0};double elapsed=0;
+    henka_result result=henka_camera_path_player_prepare_advance(player,delta_seconds,&candidate,&elapsed);
+    if(result!=HENKA_SUCCESS)return result;
+    result=henka_camera_path_player_commit_advance(player);
+    if(result!=HENKA_SUCCESS)(void)henka_camera_path_player_discard_advance(player);
+    return result;
 }
 
 henka_result henka_camera_path_player_pause(henka_camera_path_player* player, bool paused)
 {
     if (player == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (player->state != HENKA_CAMERA_PATH_PLAYING && player->state != HENKA_CAMERA_PATH_PAUSED)
+    if (player->pending || (player->state != HENKA_CAMERA_PATH_PLAYING && player->state != HENKA_CAMERA_PATH_PAUSED))
         return HENKA_ERROR_INVALID_STATE;
     henka_camera current;
     const henka_result result = active_camera(player, &current);
@@ -385,6 +483,7 @@ henka_result henka_camera_path_player_cancel(henka_camera_path_player* player)
     candidate.roll_radians = player->original.roll_radians;
     result = henka_scene_set_camera(player->scene, &candidate);
     if (result != HENKA_SUCCESS) return result;
+    player->pending=false;
     player->state = HENKA_CAMERA_PATH_CANCELLED;
     return HENKA_SUCCESS;
 }
@@ -403,6 +502,7 @@ henka_result henka_camera_path_player_commit(henka_camera_path_player* player)
 henka_result henka_camera_path_player_abandon(henka_camera_path_player* player)
 {
     if (!player_active(player)) return HENKA_ERROR_INVALID_STATE;
+    player->pending=false;
     player->state = HENKA_CAMERA_PATH_ABANDONED;
     return HENKA_SUCCESS;
 }

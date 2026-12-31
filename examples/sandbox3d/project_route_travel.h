@@ -7,6 +7,8 @@
 
 typedef struct sandbox3d_route_travel_key sandbox3d_route_travel_key;
 typedef struct sandbox3d_route_rig_heading sandbox3d_route_rig_heading;
+typedef struct sandbox3d_route_rig_tilt sandbox3d_route_rig_tilt;
+typedef struct sandbox3d_route_rig_adjustment sandbox3d_route_rig_adjustment;
 typedef struct sandbox3d_route_rig_light sandbox3d_route_rig_light;
 /* A visual-only rotation about an authored pivot. Both periodic motion
  * and path-speed indication share one declaration and ownership lease. */
@@ -40,6 +42,10 @@ typedef struct sandbox3d_route_travel
     henka_vec3 rig_offset;
     sandbox3d_route_rig_heading* rig_headings;
     size_t rig_heading_count,rig_heading_capacity;
+    sandbox3d_route_rig_tilt* rig_tilts;
+    size_t rig_tilt_count,rig_tilt_capacity;
+    sandbox3d_route_rig_adjustment* rig_adjustments;
+    size_t rig_adjustment_count,rig_adjustment_capacity;
     sandbox3d_route_rig_light* rig_lights;
     size_t rig_light_count,rig_light_capacity;
     sandbox3d_route_rig_articulation* rig_articulations;
@@ -49,6 +55,8 @@ typedef struct sandbox3d_route_travel
 /* Handles condition_scope=scene|project and
  * travel.key.<ordinal>=seconds,x,y,z,yaw,pitch,roll,linear|ease|continuous, and
  * travel.entry_seconds=<positive decimal> for a continuous live entry.
+ * Optional complete travel.rig.tilt.<ordinal>=pitch,roll declares local +X
+ * pitch and +Z roll, composed after world +Y heading. Legacy paths omit it.
  * travel.rig.articulation.<document-id>=axis-x,axis-y,axis-z,sweep-radians,period-seconds
  * declares an independently mounted visual joint, starting at authored rest.
  * travel.rig.speed_indicator.<document-id>=axis-x,axis-y,axis-z,sweep-radians,full-scale-units-per-second
@@ -76,8 +84,24 @@ henka_result sandbox3d_route_travel_compile(const sandbox3d_route_travel* declar
 henka_result sandbox3d_route_travel_compile_entry(const sandbox3d_route_travel* declaration,
     const henka_camera* live_camera,henka_camera_path** out_path);
 
+typedef struct sandbox3d_route_motion_vec3 { double x,y,z; } sandbox3d_route_motion_vec3;
+typedef struct sandbox3d_route_point_motion
+{
+    henka_vec3 position,direction;
+    sandbox3d_route_motion_vec3 root_velocity,point_velocity,angular_velocity;
+    double root_speed,yaw_radians_per_second;
+} sandbox3d_route_point_motion;
+/* Sample an arbitrary rigid-root local point and axis at the same absolute
+ * heading path time as the visual rig. Position is the actual transformed
+ * point; velocity includes the angular lever arm. No allocations or scene
+ * publication. On failure the output is unchanged. */
+henka_result sandbox3d_route_path_point_motion(const henka_camera_path* heading,
+    henka_transform initial,henka_vec3 seat_offset,henka_vec3 local_point,henka_vec3 local_axis,
+    double elapsed,sandbox3d_route_point_motion* out);
+
 /* Optional visual rig: canonical root, root-local seat offset and one
- * independent world +Y rotation heading per existing path key. The same
+ * independent world +Y rotation heading per existing path key, optionally
+ * with a complete local pitch/roll track composed as Y-X-Z. The same
  * native sampler supplies heading timing; no physical movement authority. */
 /* Optional existing enabled spotlight slots. Exact authored/Play
  * descriptor identity is required before the live pose lease begins. */
@@ -92,6 +116,13 @@ henka_result sandbox3d_route_visual_rig_begin_articulated(const sandbox3d_route_
     henka_scene* scene,henka_entity root,const henka_entity* joints,size_t joint_count,
     const henka_camera* live_camera,sandbox3d_route_visual_rig** out);
 henka_result sandbox3d_route_visual_rig_validate(const sandbox3d_route_visual_rig* rig);
+/* Read-only fixed-time sample of the actual admitted visual-rig path.
+ * Validates the live ownership lease without publishing a pose. */
+henka_result sandbox3d_route_visual_rig_sample_point_motion(const sandbox3d_route_visual_rig* rig,
+    henka_vec3 local_point,henka_vec3 local_axis,double elapsed,sandbox3d_route_point_motion* out);
+bool sandbox3d_route_visual_rig_has_adjustment(const sandbox3d_route_visual_rig* rig);
+henka_result sandbox3d_route_visual_rig_filter_camera(const void* context,double elapsed,
+    const henka_camera* base,henka_camera_path_pose* out);
 henka_result sandbox3d_route_visual_rig_apply(sandbox3d_route_visual_rig* rig,
     const henka_camera* camera,double elapsed);
 /* Restores exact original root pose only while the complete lease still
