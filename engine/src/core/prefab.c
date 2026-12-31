@@ -2642,6 +2642,24 @@ static bool henka_prefab_instance_membership_matches(
     return true;
 }
 
+/* Matching source IDs alone cannot establish matching hierarchy. A source
+ * edit can move an existing member without changing the mapping order.
+ * Preserve the root's external placement; compare only internal links. */
+static bool henka_prefab_instance_hierarchy_matches(const henka_prefab_instance* instance)
+{
+    if (instance->root_index != instance->prefab->root_index) return false;
+    for (size_t i=0U;i<instance->entity_count;++i)
+    {
+        if (i==instance->root_index) continue;
+        const size_t desired=instance->prefab->entries[i].parent_index;
+        henka_entity parent=HENKA_INVALID_ENTITY;
+        if (desired>=instance->entity_count ||
+            henka_scene_get_entity_parent(instance->target_scene,instance->entities[i],&parent)!=HENKA_SUCCESS ||
+            parent!=instance->entities[desired]) return false;
+    }
+    return true;
+}
+
 static henka_result henka_prefab_instance_reconcile_membership(
     henka_prefab_instance* instance)
 {
@@ -3178,7 +3196,9 @@ henka_result henka_prefab_instance_refresh(henka_prefab_instance* instance)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (!henka_prefab_instance_membership_matches(instance))
+    if (!henka_prefab_instance_membership_matches(instance) ||
+        (instance->prefab_revision != prefab_revision &&
+            !henka_prefab_instance_hierarchy_matches(instance)))
     {
         return henka_prefab_instance_reconcile_membership(instance);
     }

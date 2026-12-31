@@ -405,7 +405,8 @@ remain open.
   hierarchy, and applies names, tags, visibility, renderer enablement, flags,
   bounds, interaction, and material state through the normal scene APIs.
 - Explicit decorative interaction proxies are remapped to the corresponding
-  instance parent on capture, placement, duplication and refresh. Capturing a
+  instance parent on capture, placement, duplication and refresh, including
+  source reparenting that leaves the member identities unchanged. Capturing a
   proxy without its pinned parent fails without producing a partial prefab.
   Assets requiring delegation use prefab format version 2; ordinary assets
   retain version 1 and both versions can be read. Parent chains must reach

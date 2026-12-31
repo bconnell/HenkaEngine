@@ -165,7 +165,8 @@ henka_result henka_prefab_instance_get_material_override(
 /* Reapplies the current source snapshot to the live mapped entities. The
  * source prefab is borrowed and must outlive the instance. Stable source IDs
  * reconcile surviving Scene identities across source additions, removals, and
- * source-order changes before supported source state is reapplied.
+ * source-order changes and internal reparenting before supported source
+ * state is reapplied.
  * Supported inline-presentation values and non-overridden borrowed material
  * asset state refresh atomically; local transform
  * overrides remain in place and their source baselines are updated. Local
