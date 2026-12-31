@@ -17,8 +17,9 @@ typedef uint64_t henka_prefab_source_id;
 #define HENKA_INVALID_PREFAB_SOURCE_ID ((henka_prefab_source_id)0)
 
 /* Prefab membership follows the current scene identity, file representation,
- * and allocation constraints rather than a fixed product quota. */
-#define HENKA_PREFAB_ASSET_FORMAT_VERSION 1U
+ * and allocation constraints rather than a fixed product quota.
+ * Files without interaction delegation remain readable by version 1 players. */
+#define HENKA_PREFAB_ASSET_FORMAT_VERSION 2U
 #define HENKA_PREFAB_MAX_ASSET_PATH_BYTES ((size_t)4096U)
 
 /* Captures the selected entity and its active descendants in deterministic
@@ -28,7 +29,9 @@ typedef uint64_t henka_prefab_source_id;
  * existing owners and must outlive the prefab and any instances created from
  * it. Logical selection
  * owners inside the captured subtree are remapped during instantiation;
- * external owners are not retained as cross-instance references. */
+ * external owners are not retained as cross-instance references.
+ * Interaction proxies are remapped to their direct parent. A pinned
+ * parent outside the subtree makes capture fail with INVALID_STATE. */
 henka_result henka_prefab_create_from_scene(
     const henka_scene* source_scene,
     henka_entity root_entity,

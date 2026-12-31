@@ -39,8 +39,78 @@ static void henka_test_sprite_prefab_capture_guard(void)
     HENKA_TEST_ASSERT(henka_prefab_create_from_scene(scene,root,&prefab) == HENKA_ERROR_INVALID_STATE);
     HENKA_TEST_ASSERT(prefab == NULL);
     HENKA_TEST_ASSERT(henka_scene_set_entity_sprite2d(scene,child,NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction_proxy_parent(scene,child,root)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_create_from_scene(scene,child,&prefab)==HENKA_ERROR_INVALID_STATE);
+    HENKA_TEST_ASSERT(prefab==NULL);
     HENKA_TEST_ASSERT(henka_prefab_create_from_scene(scene,root,&prefab) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(prefab != NULL);
+    henka_prefab_destroy(prefab);
+    henka_scene_destroy(scene);
+}
+
+static void henka_test_prefab_interaction_links(void)
+{
+    henka_scene* scene = NULL;
+    henka_prefab* prefab = NULL;
+    henka_prefab_instance* instance = NULL;
+    henka_prefab_instance* copy = NULL;
+    henka_entity mapped, owner, copy_child, copy_owner, actual;
+    henka_prefab_source_id child_id;
+    size_t index;
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    const henka_entity child = henka_scene_create_entity(scene);
+    const henka_entity root = henka_scene_create_entity(scene);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene, child, root,
+        HENKA_SCENE_PARENT_KEEP_LOCAL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction_proxy_parent(scene, child, root) == HENKA_SUCCESS);
+    const henka_bounds bounds={{0,0,0},{0.25f,0.25f,0.25f}};
+    HENKA_TEST_ASSERT(henka_scene_set_entity_local_bounds(scene,child,bounds)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction(scene,root,
+        &(henka_interaction_desc){true,6,"Inspect assembly"})==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_create_from_scene(scene, root, &prefab) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_find_source_index(prefab, child, &index) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_get_source_id_at(prefab,index,&child_id)==HENKA_SUCCESS);
+    henka_transform position=henka_transform_identity();
+    position.position.z=3;
+    HENKA_TEST_ASSERT(henka_prefab_instantiate_with_instance(prefab, scene,
+        position, &instance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_entity_at(instance, index, &mapped) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_root_entity(instance, &owner) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_interaction_proxy_parent(scene, mapped, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == owner && owner != root);
+    const henka_ray ray={{0,0,1},{0,0,1}};
+    HENKA_TEST_ASSERT(henka_scene_query_interaction(scene,ray,HENKA_INVALID_ENTITY,
+        ray.origin,&actual)==HENKA_INTERACTION_RESULT_UNAVAILABLE && actual==HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_scene_can_interact(scene,owner,ray.origin)==HENKA_INTERACTION_RESULT_AVAILABLE);
+    HENKA_TEST_ASSERT(henka_prefab_instance_duplicate(instance, &copy) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_entity_at(copy, index, &copy_child) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_root_entity(copy, &copy_owner) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_interaction_proxy_parent(scene, copy_child, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == copy_owner && actual != owner && actual != root);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction_proxy_parent(scene, child, HENKA_INVALID_ENTITY) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_refresh_from_scene(prefab, scene, root) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_refresh(instance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_interaction_proxy_parent(scene, mapped, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_interaction_proxy_parent(scene, copy_child, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == copy_owner);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction_proxy_parent(scene, child, root) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_refresh_from_scene(prefab, scene, root) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_refresh(instance) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_interaction_proxy_parent(scene, mapped, &actual) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(actual == owner);
+    const henka_entity new_parent=henka_scene_create_entity(scene);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene,new_parent,root,HENKA_SCENE_PARENT_KEEP_LOCAL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction_proxy_parent(scene,child,HENKA_INVALID_ENTITY)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_parent(scene,child,new_parent,HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_interaction_proxy_parent(scene,child,new_parent)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_refresh_from_scene(prefab,scene,root)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_refresh(instance)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_instance_get_entity_for_source_id(instance,child_id,&actual)==HENKA_SUCCESS && actual==mapped);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_interaction_proxy_parent(scene,mapped,&actual)==HENKA_SUCCESS && actual!=owner);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_parent(scene,mapped,&owner)==HENKA_SUCCESS && actual==owner);
+    henka_prefab_instance_destroy(copy);
+    henka_prefab_instance_destroy(instance);
     henka_prefab_destroy(prefab);
     henka_scene_destroy(scene);
 }
@@ -1550,6 +1620,11 @@ static void henka_test_prefab_instance_refresh_updates_source_mesh(void)
             HENKA_SUCCESS ||
         henka_scene_set_entity_mesh(source, source_child, initial_mesh) !=
             HENKA_SUCCESS ||
+        henka_scene_set_entity_local_bounds(source,source_child,
+            (henka_bounds){{0,0,0},{0.5f,0.5f,0.5f}})!=HENKA_SUCCESS ||
+        henka_scene_set_entity_interaction(source,source_root,
+            &(henka_interaction_desc){true,6,"Inspect assembly"}) != HENKA_SUCCESS ||
+        henka_scene_set_entity_interaction_proxy_parent(source,source_child,source_root) != HENKA_SUCCESS ||
         henka_prefab_create_from_scene(source, source_root, &prefab) !=
             HENKA_SUCCESS ||
         henka_prefab_get_source_id_at(
@@ -1567,6 +1642,16 @@ static void henka_test_prefab_instance_refresh_updates_source_mesh(void)
         passed = false;
         goto cleanup;
     }
+    henka_entity instance_root=HENKA_INVALID_ENTITY, hit=HENKA_INVALID_ENTITY;
+    const henka_ray ray={{0,0,-2},{0,0,1}};
+    if (henka_prefab_instance_get_root_entity(instance,&instance_root)!=HENKA_SUCCESS ||
+        henka_scene_query_interaction(target,ray,HENKA_INVALID_ENTITY,ray.origin,&hit)!=
+            HENKA_INTERACTION_RESULT_AVAILABLE || hit!=instance_root)
+    {
+        passed=false;
+        goto cleanup;
+    }
+
     authored_override = henka_transform_identity();
     authored_override.position = (henka_vec3){4.0f, 5.0f, 6.0f};
     if (henka_scene_set_entity_local_transform(
@@ -1959,6 +2044,7 @@ static void henka_test_prefab_expandable_membership(void)
             henka_scene_set_entity_parent(source, last, root, HENKA_SCENE_PARENT_KEEP_LOCAL) != HENKA_SUCCESS)
             goto cleanup;
     }
+    if (henka_scene_set_entity_interaction_proxy_parent(source,last,root)!=HENKA_SUCCESS) goto cleanup;
     if (henka_prefab_create_from_scene(source, root, &prefab) != HENKA_SUCCESS ||
         henka_prefab_get_entity_count(prefab) != count ||
         henka_prefab_find_source_index(prefab, last, &last_index) != HENKA_SUCCESS ||
@@ -1975,10 +2061,20 @@ static void henka_test_prefab_expandable_membership(void)
         henka_prefab_instance_get_root_entity(instance, &root) != HENKA_SUCCESS ||
         henka_scene_get_entity_parent(target, mapped, &parent) != HENKA_SUCCESS || parent != root)
         goto cleanup;
+    if (henka_scene_get_entity_interaction_proxy_parent(target,mapped,&parent)!=HENKA_SUCCESS ||
+        parent!=root) goto cleanup;
     /* A malicious declared count without corresponding records cannot trigger
      * a full prefab allocation. Duplicate IDs fail before dependency loads. */
     if (henka_settings_create(&settings) != HENKA_SUCCESS ||
         henka_settings_load_file(settings, path) != HENKA_SUCCESS ||
+        henka_settings_get_int(settings, "prefab.format_version", 0) != 2 ||
+        henka_settings_set_string(settings, "entry.1.parent_index", "2") != HENKA_SUCCESS ||
+        henka_settings_set_string(settings, "entry.2.parent_index", "1") != HENKA_SUCCESS ||
+        henka_settings_save_file(settings, path) != HENKA_SUCCESS ||
+        henka_prefab_load_file(NULL, NULL, project_root, relative_path, &rejected) != HENKA_ERROR_INVALID_ARGUMENT ||
+        rejected != NULL ||
+        henka_settings_set_string(settings, "entry.1.parent_index", "0") != HENKA_SUCCESS ||
+        henka_settings_set_string(settings, "entry.2.parent_index", "0") != HENKA_SUCCESS ||
         henka_settings_set_int(settings, "prefab.entity_count", 2000000) != HENKA_SUCCESS ||
         henka_settings_save_file(settings, path) != HENKA_SUCCESS ||
         henka_prefab_load_file(NULL, NULL, project_root, relative_path, &rejected) == HENKA_SUCCESS ||
@@ -2125,6 +2221,18 @@ static void henka_test_prefab_asset_persistence(void)
 
     HENKA_TEST_ASSERT(henka_settings_create(&settings) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_load_file(settings, file_path) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_get_int(settings,"prefab.format_version",0)==1);
+    HENKA_TEST_ASSERT(henka_settings_set_int(
+        settings, "prefab.root_index", 1) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_save_file(settings,file_path)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_load_file(NULL,inline_shader,project_root,relative_path,&rejected)
+        ==HENKA_ERROR_INVALID_ARGUMENT && rejected==NULL);
+    HENKA_TEST_ASSERT(henka_settings_set_int(settings,"prefab.root_index",0)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_set_string(settings,"entry.1.parent_index","1")==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_settings_save_file(settings,file_path)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_prefab_load_file(NULL,inline_shader,project_root,relative_path,&rejected)
+        ==HENKA_ERROR_INVALID_ARGUMENT && rejected==NULL);
+    HENKA_TEST_ASSERT(henka_settings_set_string(settings,"entry.1.parent_index","0")==HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_set_int(
         settings, "prefab.format_version", 999) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_settings_save_file(settings, file_path) == HENKA_SUCCESS);
@@ -3463,6 +3571,7 @@ void henka_test_scene(void)
     henka_scene_destroy(scene);
 
     henka_test_sprite_prefab_capture_guard();
+    henka_test_prefab_interaction_links();
     henka_test_scene_capacity_growth();
     henka_test_scene_revision_exhaustion();
     henka_test_scene_hierarchy();

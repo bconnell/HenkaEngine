@@ -404,6 +404,12 @@ remain open.
   independent production scene entities, preserves local transforms and
   hierarchy, and applies names, tags, visibility, renderer enablement, flags,
   bounds, interaction, and material state through the normal scene APIs.
+- Explicit decorative interaction proxies are remapped to the corresponding
+  instance parent on capture, placement, duplication and refresh. Capturing a
+  proxy without its pinned parent fails without producing a partial prefab.
+  Assets requiring delegation use prefab format version 2; ordinary assets
+  retain version 1 and both versions can be read. Parent chains must reach
+  the declared root before dependency resolution.
 - `henka_prefab_instantiate_under_parent` composes the captured root beneath a
   live scene entity using a caller-supplied local transform. Stale or invalid
   parent handles fail before allocation, and later hierarchy failures roll back
