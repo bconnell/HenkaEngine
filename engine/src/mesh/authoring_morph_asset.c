@@ -219,7 +219,7 @@ static henka_result morph_read_asset(FILE* file,henka_authoring_morph_set** out_
     henka_authoring_morph_selection** out_values,size_t* out_count)
 {
     char magic[4];
-    uint32_t version,declared;
+    uint32_t version=0U,declared=0U;
     if (fread(magic,1U,4U,file)!=4U || memcmp(magic,"HMRP",4U)!=0 ||
         !read_u32(file,&version) || version!=1U)
         return HENKA_ERROR_ASSET_SOURCE;
