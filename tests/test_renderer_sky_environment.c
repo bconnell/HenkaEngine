@@ -443,6 +443,21 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
     {
         goto cleanup;
     }
+    /* At three degrees the cloud base is farther than eight texture
+     * periods. Full coverage must still attenuate the visible sky. */
+    failure = "distant cloud layer near horizon";
+    camera.pitch_radians = 3.0f * HENKA_DEG_TO_RAD;
+    environment.clouds.coverage = 0.0f;
+    if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||
+        henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, translated, &ibl_ready))
+        goto cleanup;
+    environment.clouds.coverage = 1.0f;
+    if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+        !render_sky_sample(engine->renderer, scene, sample, &ibl_ready) ||
+        translated[2] <= sample[2] + 10U)
+        goto cleanup;
+    camera.pitch_radians = 1.2f;
     failure = "camera above cloud layer";
     camera.position.y = 1000.0f;
     if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS ||

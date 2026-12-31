@@ -762,37 +762,68 @@ float cloudDensityAt(vec3 p, vec4 shape, vec4 motion)
     float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));
     return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;
 }
-bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span)
+float cloudPlanetRadius() { return environmentAtmosphereOptics.w * 1000.0; }
+float cloudExtinction()
+{
+    vec4 p = environmentAtmosphere;
+    return (p.x + p.y * (0.65 + 0.35 * p.w)) * p.z / max(environmentAtmosphereOptics.z * 1000.0, 1.0);
+}
+// Cloud distances are in metres. Atmosphere radii and scale heights are in km.
+// Use a local tangent frame and rationalized sphere roots to retain the
+// small altitude differences at planetary scale.
+float cloudAltitude(vec3 origin, vec3 ray, float t)
+{
+    float r = cloudPlanetRadius() + origin.y;
+    float change = t * (2.0 * r * ray.y + t);
+    return origin.y + change / max(sqrt(max(r * r + change, 0.0)) + r, 1.0);
+}
+vec3 cloudSamplePoint(vec3 origin, vec3 ray, float t)
+{
+    vec3 p = origin + ray * t;
+    p.y = cloudAltitude(origin, ray, t);
+    return p;
+}
+bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, out vec2 span)
 {
     span = vec2(0.0);
     if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return false;
-    float limit = max(motion.x, shape.w) * 8.0;
-    if (abs(ray.y) < 0.0001)
-    {
-        if (origin.y <= shape.z || origin.y >= shape.z + shape.w) return false;
-        span = vec2(0.0, limit);
-        return true;
-    }
-    float a = (shape.z - origin.y) / ray.y;
-    float b = (shape.z + shape.w - origin.y) / ray.y;
-    span = vec2(max(min(a,b), 0.0), min(max(a,b), limit));
+    float radius = cloudPlanetRadius();
+    float r = radius + origin.y;
+    float top = shape.z + shape.w;
+    float b = r * ray.y;
+    if (r <= 0.0 || radius + top <= 0.0) return false;
+    // Do not sample the far hemisphere through the ground.
+    if (origin.y < shape.z && b < 0.0) return false;
+    if (origin.y >= top && b >= 0.0) return false;
+    float outer = (top - origin.y) * (radius + top + r);
+    float disc = b * b + outer;
+    if (disc <= 0.0) return false;
+    float root = sqrt(disc);
+    span.y = b >= 0.0 ? outer / (root + b) : root - b;
+    if (origin.y > top) span.x = -outer / (root - b);
+    float inner = (shape.z - origin.y) * (radius + shape.z + r);
+    float innerDisc = b * b + inner;
+    if (origin.y < shape.z)
+        span.x = inner / (sqrt(innerDisc) + b);
+    else if (b < 0.0 && innerDisc >= 0.0 && radius + shape.z > 0.0)
+        span.y = -inner / (sqrt(innerDisc) - b);
     return span.y > span.x;
 }
 float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)
 {
     vec2 span;
-    if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;
+    if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, span)) return 1.0;
     float ds = (span.y - span.x) / 3.0;
     float tau = 0.0;
     for (int i = 0; i < 3; ++i)
-        tau += cloudDensityAt(origin + ray * (span.x + (float(i) + 0.5) * ds), shape, motion);
+        tau += cloudDensityAt(cloudSamplePoint(origin, ray, span.x + (float(i) + 0.5) * ds), shape, motion);
     return exp(-clamp(tau * ds / max(shape.w, 1.0), 0.0, 16.0));
 }
 vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)
 {
     vec2 span;
-    if (!cloudInterval(origin, ray, shape, motion, span)) return sky;
+    if (!cloudInterval(origin, ray, shape, span)) return sky;
     float ds = (span.y - span.x) / float(steps);
     float trans = 1.0;
     vec3 light = vec3(0.0);
@@ -806,7 +837,7 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     for (int i = 0; i < 12; ++i)
     {
         if (i >= steps || trans < 0.002) break;
-        vec3 p = origin + ray * (span.x + (float(i) + 0.5) * ds);
+        vec3 p = cloudSamplePoint(origin, ray, span.x + (float(i) + 0.5) * ds);
         float density = cloudDensityAt(p, shape, motion);
         float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));
         if (a > 0.0001)
@@ -818,7 +849,9 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
             trans *= 1.0 - a;
         }
     }
-    return max(sky * trans + light, vec3(0.0));
+    // Foreground air attenuates cloud contrast over long slant paths.
+    float visibility = exp(-min(cloudExtinction() * span.x, 32.0));
+    return max(mix(sky, sky * trans + light, visibility), vec3(0.0));
 }
 
 float starHash(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
