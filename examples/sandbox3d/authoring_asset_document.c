@@ -851,51 +851,21 @@ static henka_result sandbox3d_authoring_asset_load_material_file(
 
 static henka_result sandbox3d_authoring_asset_validate_material(
     const sandbox3d_authoring_asset_document* document,
+    const char* project_root,
     const henka_material* material)
 {
-    const henka_texture* textures[7];
-    henka_asset_manager* assets;
-    size_t index;
-
-    if (document == NULL || document->engine == NULL || material == NULL ||
-        material->terrain_layers_enabled || henka_material_validate(material) != HENKA_SUCCESS)
-    {
+    if (document == NULL || document->engine == NULL || material == NULL)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-
-    assets = henka_engine_get_asset_manager(document->engine);
-    textures[0] = material->base_color_texture;
-    textures[1] = material->normal_texture;
-    textures[2] = material->metallic_roughness_texture;
-    textures[3] = material->occlusion_texture;
-    textures[4] = material->emissive_texture;
-    textures[5] = material->transmission_texture;
-    textures[6] = material->thickness_texture;
-    for (index = 0U; index < 7U; ++index)
-    {
-        henka_asset_metadata metadata;
-        char* confined_source = NULL;
-        henka_result result;
-
-        if (textures[index] == NULL)
-        {
-            continue;
-        }
-        memset(&metadata, 0, sizeof(metadata));
-        result = henka_assets_get_texture_metadata(assets, textures[index], &metadata);
-        if (result != HENKA_SUCCESS || metadata.source_path == NULL ||
-            metadata.source_path[0] == '\0' || !metadata.reload_supported || metadata.fallback)
-        {
-            return HENKA_ERROR_ASSET_SOURCE;
-        }
-        result = henka_path_resolve_confined("", metadata.source_path, &confined_source);
-        henka_free(confined_source);
-        if (result != HENKA_SUCCESS)
-        {
-            return result;
-        }
-    }
-    return HENKA_SUCCESS;
+    henka_asset_manager* assets = henka_engine_get_asset_manager(document->engine);
+    henka_result result = henka_assets_validate_project_material_texture_sources(
+        assets, project_root, material);
+    /* Preflight the same canonical codec that commits the material.
+     * This avoids a second, incomplete list of portable texture slots. */
+    henka_settings* settings = NULL;
+    if (result == HENKA_SUCCESS)
+        result = henka_assets_encode_native_material_settings(assets, material, &settings);
+    henka_settings_destroy(settings);
+    return result;
 }
 
 static henka_result sandbox3d_authoring_asset_validate_part_for_save(
@@ -978,7 +948,7 @@ static henka_result sandbox3d_authoring_asset_validate_part_for_save(
     if (result == HENKA_SUCCESS)
     {
         result = sandbox3d_authoring_asset_validate_material(
-            document, &material);
+            document, project_root, &material);
     }
     return result;
 }
