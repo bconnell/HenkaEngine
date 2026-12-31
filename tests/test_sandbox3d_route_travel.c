@@ -308,6 +308,14 @@ int main(void)
         VERIFY(r==HENKA_ERROR_OUT_OF_MEMORY && !rig && henka_memory_get_allocation_count()==rig_baseline);
     }
     VERIFY(rig_ready);
+    const henka_vec3 emission_point={1,0,0},emission_axis={0,0,1};
+    sandbox3d_route_point_motion planned={0};
+    const uint64_t pre_sample_revision=henka_scene_get_render_revision(scene);
+    const size_t pre_sample_allocations=henka_memory_get_allocation_count();
+    VERIFY(sandbox3d_route_visual_rig_sample_point_motion(rig,emission_point,emission_axis,2.5,&planned)==HENKA_SUCCESS);
+    VERIFY(henka_scene_get_render_revision(scene)==pre_sample_revision &&
+        henka_memory_get_allocation_count()==pre_sample_allocations);
+    VERIFY(planned.root_speed==0 && fabsf(planned.direction.x-1.0f)<0.00001f);
     VERIFY(sandbox3d_route_visual_rig_apply(rig,&seat,0.0)==HENKA_SUCCESS);
     seat.position=(henka_vec3){2,1,3};seat.yaw_radians=0.7f;
     VERIFY(sandbox3d_route_visual_rig_apply(rig,&seat,2.5)==HENKA_SUCCESS);
@@ -316,6 +324,9 @@ int main(void)
         henka_scene_get_entity_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS);
     VERIFY(fabsf(actual_root.position.x-1.5f)<0.00001f && fabsf(actual_root.position.z-3.25f)<0.00001f &&
         fabsf(actual_child.position.x-1.5f)<0.00001f && fabsf(actual_child.position.z-2.25f)<0.00001f);
+    VERIFY(fabsf(planned.position.x-actual_child.position.x)<0.00001f &&
+        fabsf(planned.position.y-actual_child.position.y)<0.00001f &&
+        fabsf(planned.position.z-actual_child.position.z)<0.00001f);
     VERIFY(henka_scene_get_light(scene,0U,&seen_light)==HENKA_SUCCESS &&
         fabsf(seen_light.position.x-1.2f)<0.00001f && fabsf(seen_light.position.z-3.75f)<0.00001f &&
         fabsf(seen_light.direction.x+1.0f)<0.00001f && seen_light.intensity==original_lights[0].intensity);
@@ -346,6 +357,10 @@ int main(void)
     VERIFY(sandbox3d_route_visual_rig_begin(&rig_desc,scene,rig_root,&seat,&rig)==HENKA_SUCCESS);
     child_pose.position.x=2.0f;
     VERIFY(henka_scene_set_entity_local_transform(scene,rig_child,child_pose)==HENKA_SUCCESS);
+    const sandbox3d_route_point_motion untouched=planned;
+    VERIFY(sandbox3d_route_visual_rig_sample_point_motion(rig,emission_point,emission_axis,1.0,&planned)==HENKA_ERROR_INVALID_STATE &&
+        planned.position.x==untouched.position.x && planned.position.y==untouched.position.y &&
+        planned.position.z==untouched.position.z && planned.root_speed==untouched.root_speed);
     VERIFY(sandbox3d_route_visual_rig_validate(rig)==HENKA_ERROR_INVALID_STATE &&
         sandbox3d_route_visual_rig_restore(rig)==HENKA_ERROR_INVALID_STATE);
     VERIFY(henka_scene_get_entity_local_transform(scene,rig_child,&actual_child)==HENKA_SUCCESS && actual_child.position.x==2.0f);

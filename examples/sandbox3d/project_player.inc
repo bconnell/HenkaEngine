@@ -800,7 +800,13 @@ static henka_result sandbox3d_project_player_begin_travel(henka_engine* engine,
     if(result==HENKA_SUCCESS && player->travel_rig && !sandbox3d_project_player_rig_revision_capacity(scene,&route->travel,false))
         result=HENKA_ERROR_LIMIT;
     if(result==HENKA_SUCCESS)result=henka_time_monotonic_now_ns(&player->travel_sample);
-    if(result==HENKA_SUCCESS)result=henka_camera_path_player_begin(player->travel_path,scene,&player->travel_player);
+    if(result==HENKA_SUCCESS)
+    {
+        if(sandbox3d_route_visual_rig_has_adjustment(player->travel_rig))
+            result=henka_camera_path_player_begin_filtered(player->travel_path,scene,
+                sandbox3d_route_visual_rig_filter_camera,player->travel_rig,&player->travel_player);
+        else result=henka_camera_path_player_begin(player->travel_path,scene,&player->travel_player);
+    }
     if(result!=HENKA_SUCCESS)
     {
         const henka_result released=sandbox3d_project_player_release_travel(player);
@@ -863,22 +869,44 @@ static henka_result sandbox3d_project_player_travel_frame(henka_engine* engine,
         result=HENKA_ERROR_LIMIT;
     if(result==HENKA_SUCCESS)result=henka_camera_path_player_get(player->travel_player,&state,&path_elapsed,&duration);
     const bool articulated=route->travel.rig_articulation_count!=0U;
-    if(result==HENKA_SUCCESS && articulated)
+    const bool adjusted=sandbox3d_route_visual_rig_has_adjustment(player->travel_rig);
+    if(result==HENKA_SUCCESS && adjusted)
     {
-        /* Sample exactly the next native camera pose first. The rig batch
-         * can reject before changing the camera; the subsequent camera
-         * advance is already validated and does not allocate. */
-        const double remaining=duration-path_elapsed;
-        const double next=state==HENKA_CAMERA_PATH_PLAYING?
-            (seconds>=remaining?duration:path_elapsed+seconds):path_elapsed;
-        result=henka_camera_path_sample(player->travel_path,next,&camera);
-        if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,next);
+        if(state==HENKA_CAMERA_PATH_PLAYING)
+        {
+            /* Resolve the correction exactly once while both leases still
+             * own their current pose. Publish the coordinated rig first,
+             * and commit the already-validated camera under its lease. */
+            double next=0.0;
+            result=henka_camera_path_player_prepare_advance(player->travel_player,seconds,&camera,&next);
+            if(result==HENKA_SUCCESS)
+            {
+                result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,next);
+                if(result==HENKA_SUCCESS)result=henka_camera_path_player_commit_advance(player->travel_player);
+                if(result!=HENKA_SUCCESS)(void)henka_camera_path_player_discard_advance(player->travel_player);
+            }
+        }
+        else result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,path_elapsed);
     }
-    if(result==HENKA_SUCCESS && state==HENKA_CAMERA_PATH_PLAYING)
-        result=henka_camera_path_player_advance(player->travel_player,seconds);
+    else
+    {
+        if(result==HENKA_SUCCESS && articulated)
+        {
+            /* Sample exactly the next native camera pose first. The rig batch
+             * can reject before changing the camera; the subsequent camera
+             * advance is already validated and does not allocate. */
+            const double remaining=duration-path_elapsed;
+            const double next=state==HENKA_CAMERA_PATH_PLAYING?
+                (seconds>=remaining?duration:path_elapsed+seconds):path_elapsed;
+            result=henka_camera_path_sample(player->travel_path,next,&camera);
+            if(result==HENKA_SUCCESS)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,next);
+        }
+        if(result==HENKA_SUCCESS && state==HENKA_CAMERA_PATH_PLAYING)
+            result=henka_camera_path_player_advance(player->travel_player,seconds);
+    }
     if(result==HENKA_SUCCESS)result=henka_camera_path_player_get(player->travel_player,&state,&path_elapsed,&duration);
     if(result==HENKA_SUCCESS)result=henka_scene_get_camera(scene,&camera);
-    if(result==HENKA_SUCCESS && !articulated)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,path_elapsed);
+    if(result==HENKA_SUCCESS && !adjusted && !articulated)result=sandbox3d_route_visual_rig_apply(player->travel_rig,&camera,path_elapsed);
     if(result!=HENKA_SUCCESS)return result;
     if(width>0 && height>0)
     {

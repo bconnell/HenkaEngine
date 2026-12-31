@@ -81,6 +81,28 @@ typedef enum henka_camera_path_player_state
  * complete. A caller should suppress ordinary camera movement while playing,
  * paused or complete, and leave the existing application input authority in
  * charge of Escape/cancel. This API never advances project routes. */
+typedef struct henka_camera_path_pose
+{
+    henka_vec3 position;
+    float yaw_radians,pitch_radians,roll_radians;
+} henka_camera_path_pose;
+/* Optional pure deterministic presentation transform. The immutable
+ * context must outlive the player. Only the pose can change, never lens,
+ * movement settings, path clock or scene authority. */
+typedef henka_result (*henka_camera_path_pose_filter)(const void* context,double elapsed,
+    const henka_camera* base,henka_camera_path_pose* out);
+henka_result henka_camera_path_player_begin_filtered(const henka_camera_path* path,
+    henka_scene* scene,henka_camera_path_pose_filter filter,const void* context,
+    henka_camera_path_player** out_player);
+/* Prepare one pose without publishing or advancing time. The owner can
+ * preflight/update coordinated visual state, then commit the exact
+ * prepared pose without reevaluating a filter. The live camera pose is
+ * checked again at commit and its current lens remains authoritative. */
+henka_result henka_camera_path_player_prepare_advance(henka_camera_path_player* player,
+    double delta_seconds,henka_camera* out_camera,double* out_elapsed);
+henka_result henka_camera_path_player_commit_advance(henka_camera_path_player* player);
+henka_result henka_camera_path_player_discard_advance(henka_camera_path_player* player);
+
 henka_result henka_camera_path_player_begin(const henka_camera_path* path,
     henka_scene* scene, henka_camera_path_player** out_player);
 henka_result henka_camera_path_player_get(const henka_camera_path_player* player,
