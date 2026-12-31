@@ -505,6 +505,42 @@ static bool henka_test_platform_display_scale_matches_content_size(
         fabs((double)framebuffer_height - expected_height) <= 1.0;
 }
 
+static bool henka_test_platform_wheel_route(
+    henka_engine* engine, henka_window_id tool_id, SDL_WindowID native_id)
+{
+    henka_platform_frame_state frame = {0};
+    henka_tool_window_state state = {0};
+    SDL_Event event = {0};
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.windowID = native_id;
+    event.wheel.mouse_x = 121.5f;
+    event.wheel.mouse_y = 65.25f;
+    event.wheel.y = 0.5f;
+    if (!SDL_PushEvent(&event) ||
+        henka_platform_poll_events(engine->platform, &engine->input, &frame) != HENKA_SUCCESS ||
+        !henka_platform_get_tool_window_state(engine->platform, tool_id, &state) ||
+        state.mouse_position.x != 121.5f || state.mouse_position.y != 65.25f ||
+        state.mouse_wheel_delta.y != 0.5f) return false;
+
+    /* A click and focus change in one poll must not leave a stale press or scroll. */
+    if (!SDL_PushEvent(&event)) return false;
+    event = (SDL_Event){0};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.windowID = native_id;
+    event.button.button = SDL_BUTTON_LEFT;
+    if (!SDL_PushEvent(&event)) return false;
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    if (!SDL_PushEvent(&event)) return false;
+    event = (SDL_Event){0};
+    event.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    event.window.windowID = native_id;
+    return SDL_PushEvent(&event) &&
+        henka_platform_poll_events(engine->platform, &engine->input, &frame) == HENKA_SUCCESS &&
+        henka_platform_get_tool_window_state(engine->platform, tool_id, &state) &&
+        !state.mouse_left_down && !state.mouse_left_pressed && state.mouse_left_released &&
+        state.mouse_wheel_delta.y == 0.0f;
+}
+
 static bool henka_test_platform_display_scale_contract(void)
 {
     henka_engine_config config;
@@ -608,6 +644,8 @@ static bool henka_test_platform_display_scale_contract(void)
         goto cleanup;
     }
 
+    if (!henka_test_platform_wheel_route(engine, tool_window_id, tool_state.native_window_id))
+        goto cleanup;
     close_fixture.window_id = tool_window_id;
     close_fixture.native_window_id = tool_state.native_window_id;
     close_fixture.observe_close_request = true;
@@ -697,6 +735,16 @@ static bool henka_test_platform_shift_accessibility(void)
     windows = SDL_GetWindows(&count);
     if (!windows || count != 1) goto cleanup;
     window = SDL_GetWindowID(windows[0]);
+    SDL_Event wheel = {0};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.windowID = window;
+    wheel.wheel.mouse_x = 42.5f;
+    wheel.wheel.mouse_y = 95.25f;
+    wheel.wheel.x = -0.25f;
+    if (!SDL_PushEvent(&wheel) ||
+        henka_platform_poll_events(engine->platform, &engine->input, &frame) != HENKA_SUCCESS ||
+        engine->input.mouse_position.x != 42.5f || engine->input.mouse_position.y != 95.25f ||
+        engine->input.mouse_wheel_delta.x != -0.25f) goto cleanup;
     if (henka_input_key_find_by_name("Right Shift") != HENKA_KEY_RIGHT_SHIFT ||
         !henka_test_platform_key_event(engine, window,
             SDLK_RSHIFT, SDL_SCANCODE_RSHIFT, SDL_EVENT_KEY_DOWN) ||

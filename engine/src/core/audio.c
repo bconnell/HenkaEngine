@@ -19,6 +19,10 @@
 #define HENKA_AUDIO_MIN_SAMPLE_RATE 8000U
 #define HENKA_AUDIO_MAX_SAMPLE_RATE 192000U
 #define HENKA_AUDIO_MAX_GAIN 8.0f
+/* Every binary32 pitch in [0.25, 4] is a multiple of 2^-25. At up to
+ * 192 kHz a full step uses fewer than 45 bits. Keep the source frame
+ * separate so clock precision is independent of stream duration. */
+#define HENKA_AUDIO_PHASE_SCALE (UINT64_C(1) << 25)
 #define HENKA_AUDIO_MIN_PITCH 0.25f
 #define HENKA_AUDIO_MAX_PITCH 4.0f
 #define HENKA_AUDIO_FILE_HEADER_BYTES 12U
@@ -35,7 +39,8 @@ typedef struct henka_audio_voice_slot
     const henka_audio_clip* clip;
     henka_audio_stream* stream;
     henka_audio_voice_desc desc;
-    double source_position;
+    size_t source_position;
+    uint64_t source_phase;
     bool paused;
     size_t stream_window_start;
     size_t stream_window_frame_count;
@@ -724,7 +729,8 @@ static void henka_audio_release_voice(
     slot->entity = HENKA_INVALID_ENTITY;
     slot->clip = NULL;
     slot->stream = NULL;
-    slot->source_position = 0.0;
+    slot->source_position = 0U;
+    slot->source_phase = 0U;
     slot->paused = false;
     slot->stream_window_start = 0U;
     slot->stream_window_frame_count = 0U;
@@ -1445,7 +1451,8 @@ henka_result henka_audio_voice_play(
         slot->clip = clip;
         slot->stream = NULL;
         slot->desc = effective_desc;
-        slot->source_position = 0.0;
+        slot->source_position = 0U;
+        slot->source_phase = 0U;
         slot->paused = false;
         slot->stream_window_start = 0U;
         slot->stream_window_frame_count = 0U;
@@ -1501,7 +1508,8 @@ henka_result henka_audio_voice_play_stream(
         slot->clip = NULL;
         slot->stream = stream;
         slot->desc = effective_desc;
-        slot->source_position = 0.0;
+        slot->source_position = 0U;
+        slot->source_phase = 0U;
         slot->paused = false;
         slot->stream_window_start = 0U;
         slot->stream_window_frame_count = 0U;
@@ -1562,7 +1570,8 @@ henka_result henka_audio_voice_restart(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    slot->source_position = 0.0;
+    slot->source_position = 0U;
+    slot->source_phase = 0U;
     slot->paused = false;
     return HENKA_SUCCESS;
 }
@@ -1583,7 +1592,8 @@ henka_result henka_audio_voice_seek(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    slot->source_position = (double)source_frame;
+    slot->source_position = source_frame;
+    slot->source_phase = 0U;
     slot->stream_window_frame_count = 0U;
     return HENKA_SUCCESS;
 }
@@ -1693,7 +1703,7 @@ henka_result henka_audio_voice_get_info(
         slot->entity,
         slot->clip,
         slot->stream,
-        slot->source_position < 0.0 ? 0U : (size_t)slot->source_position,
+        slot->source_position,
         slot->desc.gain,
         slot->desc.pitch,
         slot->active,
@@ -2419,7 +2429,6 @@ henka_result henka_audio_system_mix(
         float left_gain;
         float right_gain;
         float bus_gain;
-        float step;
         size_t source_frame_count;
         uint32_t source_sample_rate;
         size_t frame_index;
@@ -2455,15 +2464,20 @@ henka_result henka_audio_system_mix(
         source_sample_rate = slot->clip != NULL
             ? slot->clip->sample_rate
             : slot->stream->sample_rate;
-        step = ((float)source_sample_rate /
-            (float)system->output_sample_rate) * slot->desc.pitch;
-        if (!henka_audio_float_is_valid(bus_gain) ||
-            !henka_audio_float_is_valid(step) || step <= 0.0f)
+        if (!henka_audio_float_is_valid(bus_gain) || source_frame_count == 0U || source_sample_rate == 0U ||
+            !henka_audio_float_is_valid(slot->desc.pitch) ||
+            slot->desc.pitch < HENKA_AUDIO_MIN_PITCH || slot->desc.pitch > HENKA_AUDIO_MAX_PITCH)
         {
             henka_audio_release_voice(system, slot);
             ++system->stale_voice_count;
             continue;
         }
+        const uint64_t period = HENKA_AUDIO_PHASE_SCALE * system->output_sample_rate;
+        const uint64_t step = (uint64_t)((double)slot->desc.pitch * (double)HENKA_AUDIO_PHASE_SCALE)
+            * source_sample_rate;
+        const size_t whole = (size_t)(step / period);
+        const uint64_t remainder = step % period;
+        const double inverse_period = 1.0 / (double)period;
         for (frame_index = 0U; frame_index < frame_count && slot->active; ++frame_index)
         {
             size_t source_frame;
@@ -2475,18 +2489,17 @@ henka_result henka_audio_system_mix(
             float next_sample_right;
             float mixed_left;
             float mixed_right;
-            if (slot->source_position >= (double)source_frame_count)
+            if (slot->source_position >= source_frame_count)
             {
                 if (!slot->desc.looping)
                 {
                     henka_audio_release_voice(system, slot);
                     break;
                 }
-                slot->source_position = fmod(
-                    slot->source_position, (double)source_frame_count);
+                slot->source_position %= source_frame_count;
             }
-            source_frame = (size_t)slot->source_position;
-            fraction = (float)(slot->source_position - (double)source_frame);
+            source_frame = slot->source_position;
+            fraction = (float)((double)slot->source_phase * inverse_period);
             next_frame = source_frame + 1U < source_frame_count
                 ? source_frame + 1U
                 : slot->desc.looping ? 0U : source_frame;
@@ -2530,12 +2543,20 @@ henka_result henka_audio_system_mix(
                 henka_audio_clamp(mixed_left, -1.0f, 1.0f);
             output_interleaved[frame_index * HENKA_AUDIO_OUTPUT_CHANNELS + 1U] =
                 henka_audio_clamp(mixed_right, -1.0f, 1.0f);
-            slot->source_position += (double)step;
-            if (!slot->desc.looping &&
-                slot->source_position >= (double)source_frame_count)
+            size_t advance = whole;
+            slot->source_phase += remainder;
+            if (slot->source_phase >= period)
             {
-                henka_audio_release_voice(system, slot);
+                slot->source_phase -= period;
+                ++advance;
             }
+            const size_t remaining = source_frame_count - source_frame;
+            if (advance < remaining)
+                slot->source_position += advance;
+            else if (slot->desc.looping)
+                slot->source_position = (advance - remaining) % source_frame_count;
+            else
+                henka_audio_release_voice(system, slot);
         }
     }
     if (system->mixed_frame_count > UINT64_MAX - (uint64_t)frame_count)

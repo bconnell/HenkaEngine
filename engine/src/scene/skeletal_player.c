@@ -55,9 +55,9 @@ henka_result henka_skeletal_player_sample(const henka_skeletal_player* player,he
     if (!player->incoming)
         return henka_skeletal_clip_sample(player->active,player->active_phase,
             player->active_mode,out);
-    const float weight=(float)((double)player->fade_elapsed/(double)player->fade_duration);
     return henka_skeletal_sample_pair_owned(player->active,player->active_phase,player->active_mode,
-        player->incoming,player->incoming_phase,player->incoming_mode,weight,out);
+        player->incoming,player->incoming_phase,player->incoming_mode,
+        player->fade_elapsed,player->fade_duration,out);
 }
 
 static henka_result player_publish(henka_skeletal_player* player,

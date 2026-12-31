@@ -75,6 +75,8 @@ typedef struct henka_controller2d_config {
     henka_vec2 half;
     float speed, acceleration, gravity, jump_speed, terminal_speed;
     uint32_t mask;
+    /* Subsequent fixed ticks after leaving support or pressing jump;
+     * zero disables the corresponding grace window. */
     uint32_t coyote_ticks, buffer_ticks;
 } henka_controller2d_config;
 /* Validate authored controller settings without advancing simulation. */
