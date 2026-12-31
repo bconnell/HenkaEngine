@@ -8,7 +8,8 @@ typedef struct henka_camera_path henka_camera_path;
 typedef enum henka_camera_path_curve
 {
     HENKA_CAMERA_PATH_LINEAR = 0,
-    HENKA_CAMERA_PATH_EASE_IN_OUT
+    HENKA_CAMERA_PATH_EASE_IN_OUT,
+    HENKA_CAMERA_PATH_CONTINUOUS
 } henka_camera_path_curve;
 
 typedef struct henka_camera_path_key
@@ -30,11 +31,15 @@ henka_result henka_camera_path_create(const henka_camera_path_key* keys,
 void henka_camera_path_destroy(henka_camera_path* path);
 
 /* Samples absolute elapsed seconds (clamped at the endpoints); nonfinite
- * times fail. Position follows the straight segment with the selected timing
- * curve; yaw/roll follow shortest angular arcs, pitch interpolates directly.
+ * times fail. Linear/ease position follows a straight segment with the selected
+ * timing curve; yaw/roll use shortest angular arcs and pitch is direct.
  * At a corner, linear timing has a velocity discontinuity; easing stops at
  * each key. Angles at keys are exact, and intermediate orientations are
- * continuous modulo full turns. Projection and movement settings remain
+ * continuous modulo full turns. Continuous segments use shape-preserving
+ * cubic Hermite interpolation with shared velocity at adjacent continuous
+ * keys, zero at endpoints and ease boundaries. A mixed linear boundary can
+ * still have a velocity discontinuity. Each coordinate stays in its key
+ * interval (angular channels use their shortest arc). Projection and movement settings remain
  * unchanged. The camera is never changed on failure. No sample allocations. */
 henka_result henka_camera_path_sample(const henka_camera_path* path,
     double seconds, henka_camera* camera);

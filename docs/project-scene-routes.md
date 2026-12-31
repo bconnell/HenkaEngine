@@ -97,7 +97,13 @@ keys, arrival remains immediate after eligible F. With travel keys, the
 native camera path requires at least two distinct positions, strictly
 increasing times from zero and contiguous canonical zero-based ordinals.
 Each value is seconds, world x/y/z, yaw/pitch/roll in radians, and
-`linear` or `ease`. Optional positive `entry_seconds` blends continuously
+`linear`, `ease`, or `continuous`. The opt-in continuous cubic uses shared
+velocity at adjacent continuous keys, stops at endpoints and ease boundaries,
+and preserves each coordinate within its authored segment bounds. Angular
+channels use the shortest arc. Mixed linear boundaries can still have velocity
+discontinuities. Existing linear and ease routes retain their exact behavior.
+This interpolation does not certify road clearance or acceleration limits;
+vehicle authors must validate actual trajectories. Optional positive `entry_seconds` blends continuously
 from the actual source camera pose to key zero; without it the start pose
 must already match exactly. No arbitrary key count is imposed beyond
 representation and allocation limits.
@@ -238,7 +244,7 @@ runtime_route.checkout.travel.rig.speed_indicator.22=0,0,1,-4.71238898,35.7632
 
 The last field is the authored full-scale speed in scene units per second;
 the signed sweep must be nonzero and no greater than one full revolution.
-The path sampler analytically differentiates the same linear/ease timing
+The path sampler analytically differentiates the same linear/ease/continuous timing
 and shortest-arc heading as the camera and rig. It subtracts angular
 seat-offset velocity from camera translation to derive rigid-root motion
 rather than measuring frame-to-frame camera displacement. The needle

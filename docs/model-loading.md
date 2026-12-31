@@ -211,6 +211,19 @@ Supported material data includes:
 
 Texture semantic validation remains centralized in `henka_material_validate`.
 
+### Live mesh streams
+
+The native mesh stream API allocates two caller-sized native triangle buffers.
+Explicit orthonormal vertex frames, colors, UVs and topology are validated before
+submitting into the inactive buffer; a rejected or failed upload preserves the
+previous drawable mesh. Successful submissions publish only the admitted draw
+range and reuse the same GPU allocations. Zero/zero submissions publish no
+drawable mesh. The current mesh is a borrowed mesh identity: reattach the result
+after each successful submission, detach the scene before destroying the stream,
+and do not destroy borrowed buffers directly. This is a runtime geometry path
+for particles, trails and live authoring, not a persisted asset format or a
+complete particle system.
+
 ### Manager-owned material assets
 
 `henka_assets_load_gltf_material_asset` caches a material by canonical glTF source identity and returns a stable manager-owned asset.

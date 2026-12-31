@@ -47,7 +47,7 @@ typedef struct sandbox3d_route_travel
 } sandbox3d_route_travel;
 
 /* Handles condition_scope=scene|project and
- * travel.key.<ordinal>=seconds,x,y,z,yaw,pitch,roll,linear|ease, and
+ * travel.key.<ordinal>=seconds,x,y,z,yaw,pitch,roll,linear|ease|continuous, and
  * travel.entry_seconds=<positive decimal> for a continuous live entry.
  * travel.rig.articulation.<document-id>=axis-x,axis-y,axis-z,sweep-radians,period-seconds
  * declares an independently mounted visual joint, starting at authored rest.

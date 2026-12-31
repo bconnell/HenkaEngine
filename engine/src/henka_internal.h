@@ -487,6 +487,7 @@ struct henka_mesh
 {
     struct henka_renderer* renderer;
     bool asset_manager_owned;
+    bool stream_owned;
     uint32_t part_count;
     henka_mesh_part parts[HENKA_MESH_MAX_PRIMITIVE_PARTS];
     /* These fields mirror part zero for existing terrain/authoring callers.
@@ -691,6 +692,12 @@ henka_result henka_renderer_create_mesh_from_data(
     int index_count,
     henka_mesh_primitive primitive,
     struct henka_mesh** out_mesh);
+henka_result henka_renderer_create_stream_mesh(
+    struct henka_renderer* renderer, const henka_vertex* vertices, int vertex_capacity,
+    const unsigned int* indices, int index_capacity, struct henka_mesh** out_mesh);
+henka_result henka_renderer_update_stream_mesh(struct henka_mesh* mesh,
+    const henka_vertex* vertices, int vertex_count,
+    const unsigned int* indices, int index_count);
 void henka_renderer_destroy_mesh(struct henka_mesh* mesh);
 henka_result henka_renderer_set_terrain_weights(
     struct henka_mesh* mesh,
@@ -923,6 +930,12 @@ henka_result henka_opengl_renderer_create_mesh_from_data(
     int index_count,
     henka_mesh_primitive primitive,
     struct henka_mesh** out_mesh);
+henka_result henka_opengl_renderer_create_stream_mesh(
+    struct henka_renderer* renderer, const henka_vertex* vertices, int vertex_capacity,
+    const unsigned int* indices, int index_capacity, struct henka_mesh** out_mesh);
+henka_result henka_opengl_renderer_update_stream_mesh(struct henka_mesh* mesh,
+    const henka_vertex* vertices, int vertex_count,
+    const unsigned int* indices, int index_count);
 void henka_opengl_renderer_destroy_mesh(struct henka_mesh* mesh);
 henka_result henka_opengl_renderer_set_terrain_weights(
     struct henka_mesh* mesh,
