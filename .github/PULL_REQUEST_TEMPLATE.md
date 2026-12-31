@@ -12,6 +12,25 @@ What is included in this pull request?
 
 Describe any behavior that users, developers, or testers can see.
 
+## Capability closure checklist
+
+For each affected capability, record the matrix row, exact candidate and evidence.
+Mark an item verified only with evidence; if unchanged or not applicable, explain
+why. Keep applicable open items visible as limitations, not completed work.
+
+- [ ] Core implementation, public contracts and dependencies reviewed
+- [ ] Editor, runtime/Play and external-project integration reviewed
+- [ ] Asset and persistence lifecycle, undo/redo and recovery reviewed
+- [ ] Applicable Action API, programmatic harness/MCP, CLI or headless interface updated and exercised
+- [ ] Actual behavior and visual/physical fidelity verified where claimed
+- [ ] Focused and dependent regression evidence recorded; existing required gates retained
+- [ ] Completion matrix, applicable capability status, help and harness docs kept current
+- [ ] Exact tested packaging, compatibility and remaining acceptance gaps recorded if affected
+
+See the [active capability closure checklist](../docs/engine-completion-matrix.md#active-capability-closure-checklist).
+Use the existing test cadence; reserve targeted local checks for hardware-dependent
+or human visual acceptance.
+
 ## Validation
 
 List the commands or checks that were run.

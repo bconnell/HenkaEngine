@@ -35,6 +35,10 @@ uniform vec3 lightColor;
 uniform float lightIntensity;
 uniform vec3 ambientColor;
 uniform bool useLighting;
+#ifdef HENKA_PARTICLE_SCATTER_VARIANT
+uniform bool useParticleScattering;
+uniform int particleEnvironmentSampleCount;
+#endif
 uniform bool useEnvironment;
 uniform vec3 environmentGroundColor;
 uniform vec3 environmentHorizonColor;
@@ -1183,6 +1187,36 @@ void main()
     vec3 f0 = mix(clamp(specularColor, vec3(0.0), vec3(1.0)) *
         dielectricF0 * saturate(specularFactor), albedo, surfaceMetallic);
     vec3 color = vec3(0.0);
+#ifdef HENKA_PARTICLE_SCATTER_VARIANT
+    /* Explicit material opt-in; ordinary lit or transparent vertex color
+     * surfaces retain their existing shared shader path. Particle radiance
+     * uses a normalized isotropic phase instead of the surface BRDF. */
+    bool scatterMode = useParticleScattering && useLighting && useVertexColor && alphaMode == 2;
+    vec3 scatterIncident = max(ambientColor,vec3(0.0));
+    const float isotropicPhase = 1.0/(4.0*PI);
+    if(scatterMode && useEnvironment)
+    {
+        if(environmentMode==0)
+        {
+            // Exact solid-angle mean of the native gradient smoothsteps.
+            scatterIncident += max(environmentIntensity,0.0)*max(
+                0.26*environmentGroundColor+0.48*environmentHorizonColor+0.26*environmentZenithColor,vec3(0.0));
+        }
+        else
+        {
+            // Same six-direction quadrature, evaluated through one
+            // shared environment sampler without six inlined sky programs.
+            vec3 summed = vec3(0.0);
+            for(int i=0;i<particleEnvironmentSampleCount;++i)
+            {
+                vec3 sampleDirection=vec3(0.0);
+                sampleDirection[i/2]=(i%2)==0?1.0:-1.0;
+                summed+=sampleEnvironment(sampleDirection);
+            }
+            scatterIncident += summed/float(particleEnvironmentSampleCount);
+        }
+    }
+#endif
 
     if (iblDiagnosticMode == IBL_DIAGNOSTIC_NORMAL_COLOR)
     {
@@ -1259,6 +1293,9 @@ void main()
             baseLayerTransmission *= max(sheenTransmission, vec3(0.0));
         }
         float shadow = shadowSourceMoon ? 1.0 : shadowFactor(normal, lightDir);
+#ifdef HENKA_PARTICLE_SCATTER_VARIANT
+        if(scatterMode)scatterIncident += radiance*shadow*isotropicPhase;
+#endif
         color += (diffuse + specular) * baseLayerTransmission * radiance * nDotL * shadow;
         color += albedo * surfaceSubsurfaceColor * surfaceSubsurface *
             subsurfaceDirectProfile(normal, lightDir, viewDirection, surfaceThickness, surfaceCurvature) * radiance * shadow;
@@ -1283,6 +1320,9 @@ void main()
                     environmentCloudShape, environmentCloudMotion), environmentCloudMotion.w);
             if (shadowSourceMoon)
                 moonRadiance *= shadowFactor(normal, moonLightDir);
+#ifdef HENKA_PARTICLE_SCATTER_VARIANT
+            if(scatterMode)scatterIncident += moonRadiance*isotropicPhase;
+#endif
             float moonNDotL = saturate(dot(normal, moonLightDir));
             vec3 moonHalfVector = safeNormalize(viewDirection + moonLightDir, normal);
             float moonNDotH = saturate(dot(normal, moonHalfVector));
@@ -1494,6 +1534,9 @@ void main()
                 pointShadowFactor(normal, localLightDirection, pointReceiverPlane) :
                 (outerType.z > 0.5 ?
                     localShadowFactor(normal, localLightDirection) : 1.0);
+#ifdef HENKA_PARTICLE_SCATTER_VARIANT
+            if(scatterMode)scatterIncident += localRadiance*localShadow*isotropicPhase;
+#endif
             float localMicrofacetResponse = min(
                 localDistribution * localVisibility,
                 8.0);
@@ -1513,6 +1556,10 @@ void main()
     {
         color = albedo;
     }
+
+#ifdef HENKA_PARTICLE_SCATTER_VARIANT
+    if(scatterMode)color=clamp(albedo,0.0,1.0)*scatterIncident;
+#endif
 
     vec3 emissive = min(max(emissiveColor, vec3(0.0)), vec3(1.0)) * clamp(emissiveStrength, 0.0, 100.0);
     if (useEmissiveTexture)

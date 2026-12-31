@@ -21,7 +21,11 @@ authority.
 | Save and reload workflow | Planned | Authoring and persistence systems |
 
 The initial adapter is intentionally small. A tool is added only when the
-same operation is available through a supported Henka product path.
+same operation is available through a supported Henka product path. As applicable
+production capabilities are completed, review and extend this surface through
+the [active capability closure checklist](engine-completion-matrix.md#active-capability-closure-checklist).
+Do not advertise operations until their canonical product path and actual
+harness caller workflow are verified.
 
 ## Protocol boundary
 

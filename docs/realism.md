@@ -608,3 +608,32 @@ Current reference coverage includes:
 5. Extend local reflection-probe placement, capture policy, and indirect-diffuse integration. Bounded two-probe overlap and roughness-aware SSR remain current foundations. Planar, hierarchical, off-screen, and production probe-grid reflection remain future work.
 6. Retain rasterization as the broad hardware baseline while future renderer backends prepare for optional hardware ray tracing.
 7. Evaluate a path-traced reference renderer later as a visual ground-truth tool for renderer development.
+
+### Explicit particle single scattering
+
+The native material type `HENKA_MATERIAL_TYPE_PARTICLE_SCATTER` is a
+depth-tested, alpha-blended, vertex-colored particle presentation mode.
+`henka_material_particle_scatter_default()` selects its supported flags.
+It uses the same native material shader source and scene/environment/local-light
+and shadow inputs as ordinary surfaces. Material shader contract version 2
+explicitly compiles its particle-scattering variant; default version 1
+retains the existing ordinary shader path. That variant uses an isotropic,
+normalized single-scattering response. A shader missing the explicit
+capability is rejected for this material type. Ordinary materials,
+including blended vertex-color surfaces, do not opt in.
+
+The particle renderer is not a volumetric fluid solver. The caller owns
+particle simulation, optical coefficients, world-space mesh generation,
+sort, and temporal lifetime. The shared shader approximates ambient
+incident radiance with an analytic gradient mean or six-direction
+environment quadrature. It applies scene lighting and native shadow
+sampling to the particle response, with no emissive shortcut. An
+opaque shadow-casting surface proxy, surface transmission, metallic,
+subsurface, emissive, terrain or non-base-color texture modes are
+incompatible and rejected. Native material and scene-document codecs preserve this explicit material type;
+native material loading requires a compatible shader template. Older readers
+that do not recognize the type reject it. Ordinary materials retain their existing type
+values and shader contract.
+
+This is a rendering primitive; it does not by itself create, simulate,
+persist or play a particular vehicle's exhaust, smoke or sound.

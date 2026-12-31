@@ -2986,8 +2986,43 @@ done:
     return ok&&henka_memory_get_allocation_count()==baseline;
 }
 
+static bool test_scene_document_particle_scatter(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    const char* path="scene-particle-scatter-roundtrip.hscene";
+    henka_scene_document *d=NULL,*copy=NULL;
+    assert(henka_scene_document_create(&d)==HENKA_SUCCESS);
+    assert(henka_scene_document_create(&copy)==HENKA_SUCCESS);
+    henka_scene_document_object object=henka_scene_document_object_default();
+    object.renderer.material_override=true;
+    object.renderer.material_type=HENKA_MATERIAL_TYPE_PARTICLE_SCATTER;
+    object.renderer.alpha_mode=HENKA_MATERIAL_ALPHA_BLENDED;
+    object.renderer.double_sided=true;
+    object.renderer.cast_shadows=false;
+    object.renderer.specular_factor=0.0f;
+    henka_scene_document_id id=0;
+    assert(henka_scene_document_add_object(d,&object,&id)==HENKA_SUCCESS);
+    assert(henka_scene_document_get_object(d,id,&object)==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(d,".",path)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(copy,".",path)==HENKA_SUCCESS);
+    bool equal=false;
+    assert(henka_scene_document_content_equal(d,copy,&equal)==HENKA_SUCCESS&&equal);
+    henka_scene_document_object invalid=object;
+    invalid.renderer.cast_shadows=true;
+    assert(henka_scene_document_set_object(d,&invalid)!=HENKA_SUCCESS);
+    invalid=object;invalid.renderer.emissive_strength=1.0f;
+    assert(henka_scene_document_set_object(d,&invalid)!=HENKA_SUCCESS);
+    invalid=object;invalid.renderer.material_type=HENKA_MATERIAL_TYPE_PROCEDURAL_RESERVED;
+    assert(henka_scene_document_set_object(d,&invalid)!=HENKA_SUCCESS);
+    assert(henka_scene_document_content_equal(d,copy,&equal)==HENKA_SUCCESS&&equal);
+    henka_scene_document_destroy(copy);henka_scene_document_destroy(d);
+    assert(remove(path)==0 && henka_memory_get_allocation_count()==baseline);
+    return true;
+}
+
 int main(void)
 {
+    if(!test_scene_document_particle_scatter())return 1;
     if(!test_scene_document_dynamic_inventory())return 1;
     if(!test_scene_document_oriented_box())return 1;
     if(!test_scene_document_hinged_door())return 1;

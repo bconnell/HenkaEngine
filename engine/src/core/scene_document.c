@@ -893,7 +893,8 @@ static henka_result henka_scene_document_validate_object(
     renderer = &object->renderer;
     if (henka_scene_document_validate_path(renderer->material_path, true) != HENKA_SUCCESS ||
         renderer->material_type < HENKA_MATERIAL_TYPE_LIT ||
-        renderer->material_type > HENKA_MATERIAL_TYPE_VERTEX_COLOR ||
+        (renderer->material_type > HENKA_MATERIAL_TYPE_VERTEX_COLOR &&
+            renderer->material_type != HENKA_MATERIAL_TYPE_PARTICLE_SCATTER) ||
         renderer->base_color_uv_set < 0 || renderer->base_color_uv_set > 1 ||
         renderer->normal_uv_set < 0 || renderer->normal_uv_set > 1 ||
         renderer->metallic_roughness_uv_set < 0 ||
@@ -952,6 +953,18 @@ static henka_result henka_scene_document_validate_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+
+    if(renderer->material_type==HENKA_MATERIAL_TYPE_PARTICLE_SCATTER &&
+        (!renderer->use_lighting || !renderer->depth_test || !renderer->double_sided ||
+         renderer->cast_shadows || renderer->alpha_mode!=HENKA_MATERIAL_ALPHA_BLENDED ||
+         renderer->metallic!=0.0f || renderer->specular_factor!=0.0f ||
+         renderer->emissive_strength!=0.0f || renderer->transmission!=0.0f ||
+         renderer->thickness!=0.0f || renderer->subsurface!=0.0f || renderer->clearcoat!=0.0f ||
+         renderer->sheen_color.x!=0.0f || renderer->sheen_color.y!=0.0f || renderer->sheen_color.z!=0.0f ||
+         renderer->normal_texture_path[0] || renderer->metallic_roughness_texture_path[0] ||
+         renderer->occlusion_texture_path[0] || renderer->emissive_texture_path[0] ||
+         renderer->transmission_texture_path[0] || renderer->thickness_texture_path[0]))
+        return HENKA_ERROR_INVALID_ARGUMENT;
 
     {
         if ((renderer->texture_descriptor_mask & ~renderer->texture_override_mask) != 0U ||

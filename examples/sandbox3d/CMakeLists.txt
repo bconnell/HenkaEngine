@@ -1,3 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/route_exhaust_sources.cmake")
+
 add_executable(henka_sandbox3d
     document_transition.c
     editor_automation_frame_capture.c
@@ -48,6 +50,8 @@ add_executable(henka_sandbox3d
     project_routes.c
     project_screen_runtime.c
     project_route_travel.c
+    ${HENKA_ROUTE_EXHAUST_MODEL_SOURCES}
+    ${HENKA_ROUTE_EXHAUST_RENDER_SOURCES}
     mcp_server.c
     audio_runtime.c
     script_editor_model.c

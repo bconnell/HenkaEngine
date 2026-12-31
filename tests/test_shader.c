@@ -20,6 +20,11 @@ void henka_test_shader(void)
     HENKA_TEST_ASSERT(
         henka_shader_contract_desc_validate(&material) == HENKA_SUCCESS);
 
+    henka_shader_contract_desc particle=material;
+    particle.version=2U;
+    HENKA_TEST_ASSERT(henka_shader_contract_desc_validate(&particle)==HENKA_SUCCESS);
+    particle.type=HENKA_SHADER_CONTRACT_MINIMAL_GEOMETRY;
+    HENKA_TEST_ASSERT(henka_shader_contract_desc_validate(&particle)==HENKA_ERROR_INVALID_ARGUMENT);
     invalid = material;
     invalid.version = 0U;
     HENKA_TEST_ASSERT(

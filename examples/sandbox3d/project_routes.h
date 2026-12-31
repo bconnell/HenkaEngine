@@ -6,6 +6,7 @@
 #include <henka/script_state.h>
 #include <henka/scene_behavior_runtime.h>
 #include "project_route_travel.h"
+#include "route_exhaust_profile.h"
 #include "door_state_binding.h"
 #include "billiards_binding.h"
 #include "air_hockey_binding.h"
@@ -136,6 +137,8 @@ typedef struct sandbox3d_runtime_route
     sandbox3d_route_cutoff* cutoffs;
     size_t cutoff_count;
     sandbox3d_route_travel travel;
+    char exhaust_profile_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    route_exhaust_profile* exhaust;
 } sandbox3d_runtime_route;
 
 typedef struct sandbox3d_project_routes
@@ -144,6 +147,8 @@ typedef struct sandbox3d_project_routes
     sandbox3d_runtime_route* routes;
     size_t scene_count,route_count,startup;
     bool project_state_enabled;
+    const route_exhaust_profile** exhaust_vehicles; /* unique reserved thermal identities */
+    size_t exhaust_vehicle_count;
 } sandbox3d_project_routes;
 
 /* Manifest has already passed the existing unique settings/schema reader.
@@ -152,6 +157,9 @@ typedef struct sandbox3d_project_routes
 henka_result sandbox3d_project_routes_load(const char* project_root,const henka_settings* manifest,
     const char* canonical_startup,sandbox3d_project_routes** out_routes);
 void sandbox3d_project_routes_destroy(sandbox3d_project_routes* routes);
+henka_result sandbox3d_project_routes_validate_exhaust_state(const sandbox3d_project_routes*,
+    const henka_script_state_store*);
+
 /* Read-only project route admission, including every required Boolean.
  * Missing, false or mismatched state never permits transition. */
 henka_result sandbox3d_project_route_project_allowed(const sandbox3d_runtime_route* route,

@@ -16,7 +16,7 @@ Henka Engine is in an early foundation phase. Contributions should favor clarity
 ## Suggested workflow
 
 1. Create a branch for the change.
-2. Identify the impacted implementation, documentation and dependent contracts. Build affected targets when source changes require it.
+2. Identify the impacted implementation, documentation and dependent contracts. Use the [active capability closure checklist](docs/engine-completion-matrix.md#active-capability-closure-checklist) to track every applicable surface, including the programmatic harness. Build affected targets when source changes require it.
 3. Run focused local regressions for the changed boundary. Reuse existing evidence only where relevant source, configuration, dependencies, environment and acceptance contract are unchanged. Broaden validation for shared architecture and cumulative integration/release. Do not skip required gates or repeat successful unrelated jobs merely to diagnose a failure.
 4. Run the sandbox if the change affects startup, platform, input, or rendering.
 5. Keep commits descriptive and scoped to the change.

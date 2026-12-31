@@ -187,9 +187,31 @@ unsigned 64-bit monotonic-nanosecond total using one host-time value. Only
 the HCP3 project payload accepts this type: HKS1 magic with conditional
 version 2, the original 40-byte record layout, low and high 32-bit payload
 words and zero remaining payload/reserved words. HKS1 version 1 remains
-canonical when no host-time value exists. Local editor files, HCP1 and
+canonical when neither native host type exists. Local editor files, HCP1 and
 all scene-local checkpoint payloads reject host-time values; this is not
 a new script type or grant. Old readers reject nested version 2 rather
 than silently misreading it. A standalone owner additionally validates
 that every restored host-time identity exactly matches a declared
 exclusive scene clock before admitting playback.
+
+### Native finite physical scalar record
+
+The native State API can also hold an exact finite IEEE binary64 scalar
+under an explicit identity and key. This is a codec and storage primitive,
+not a gameplay controller. For example, a future thermal controller can
+carry a temperature between scenes without quantizing it to float32 or
+misusing the monotonic residence type. Values may decrease as well as
+increase. The scalar stores the low and high 32-bit representation words
+within the existing 40-byte record without altering the public value
+union's alignment. NaN and infinity are rejected. Signed zero is preserved.
+
+Only the opted-in HCP3 project payload admits the scalar: nested HKS1
+version 3 is canonical when at least one native float64 record exists;
+host-time records may coexist. HKS1 version 2 remains canonical for
+host-time-only state; version 1 remains canonical for ordinary values.
+Older readers reject version 3. Ordinary State files, checkpoints,
+scene-local snapshots, and script grants cannot expose native scalars.
+An existing native key cannot change to another value type by ordinary
+set. The standalone player refuses restored native float64 records that do
+not match a declared owning native physical-state identity. The codec
+does not grant script access or itself define a temperature model.

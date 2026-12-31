@@ -29,6 +29,35 @@ The scope column is part of each status. A future backend, advanced mode, or
 larger workflow outside that scope does not lower the current status. A gap
 inside the declared scope does lower it.
 
+## Active capability closure checklist
+
+Complete this checklist for each changed capability alongside its existing
+matrix row and pull request. Record the affected capability, exact candidate
+identity and evidence reference. For every applicable surface, record
+**updated and verified**, **unchanged (with dependency evidence)**,
+**not applicable (with reason)**, or **open (with the missing work)**.
+An open applicable surface remains a visible closure gap; implementation or
+unit-test success alone does not close it.
+
+| Surface | Required review and update when affected |
+| --- | --- |
+| Core and public contract | Canonical implementation, public API, dependencies, input/error contracts, resource ownership and bounded execution. |
+| Editor and production runtime | Real editor, normal Play, runtime and external-project paths; user controls, selection and interaction where applicable. |
+| Asset and state lifecycle | Authoring, save/reopen, migration, undo/redo, import/export, recovery and ownership of persisted data where applicable. |
+| Programmatic harness | Existing Action API, local semantic harness/MCP, CLI or supported headless interface, and discoverable capability schemas; expose applicable completed operations through canonical paths and validate the actual caller workflow. No duplicate state authority or arbitrary host access. |
+| Behavior and fidelity | Representative executable interaction and rendered/perceptual evidence for claims that depend on appearance, physics, audio or timing. |
+| Validation | Focused regression and negative cases, affected dependent boundaries, existing required integration and package gates; evidence must match the exact candidate. Reuse unaffected evidence only under the existing identity rules. |
+| Documentation | Update the affected row here, applicable capability status, API/help, examples and harness documentation; keep unsupported or unverified behavior explicit. |
+| Delivery and handoff | Exact tested package/provenance if affected, compatibility, clean shutdown/recovery, and remaining acceptance limitations. |
+
+Keep the existing testing cadence in [building and validation](building.md#tests).
+Use hosted/included checks first and occasional targeted local hardware or
+human visual checks where the result depends on a real device or perception.
+Do not add a repetitive full local run solely because a checklist is updated.
+Existing required gates remain mandatory; a checklist is a dependency and
+evidence ledger, not a substitute for execution. Review open items after each
+candidate and carry forward unresolved gaps rather than resetting their status.
+
 ## Current closure blockers
 
 These are material open items that prevent full product completion:
@@ -70,7 +99,7 @@ These are material open items that prevent full product completion:
 | Networking and dedicated server | Renderer-free runtime consumer, fixed ticks, loopback, terrain authority, snapshots, reconnect/late-join selection, persistence, and graceful shutdown | `engine/src/network/`; `network.h`; dedicated-server, terrain, and external-server tests/scripts | External server template and packaged server checks exercise the supported boundary | **Foundation** | Authentication, scale, broader residency orchestration, and multiplayer soak remain open. |
 | Packaging and external projects | Windows Sandbox/server packaging, provenance, startup contract, external game/server templates, and bounded public-consumer smoke paths | `package_*`, `check_packaged_*`, external-template scripts; `PACKAGE_INFO.txt` contract; exact-candidate package/test gates | Package records commit/source/config/toolchain/hash; external projects consume public boundaries without Sandbox source | **Foundation** | Broader project/editor serialization, release distribution, platform expansion, and full external authoring workflows remain open. |
 | Diagnostics and validation | CTest executable regressions, repository/public-content/integrity gates, package provenance, application-local automation, and visual-evidence capture | `tests/`, `scripts/check_*`, `scripts/test_*`, `scripts/materialize_exact_candidate_windows.ps1`; exact publication validation | Exact candidate can be materialized from Git object state and tested independently; human visual QA remains authoritative for perceptual claims | **Available within Windows validation scope** | More complete semantic visual coverage and broader non-Windows validation remain open. |
-| MCP and semantic automation | Current Sandbox MCP/stdio and application-local semantic action scope used for deterministic QA and inspection | `examples/sandbox3d/mcp_server.c`, MCP headers/tests, MCP scripts | Current scope is executable and testable; no new MCP surface is implied by this matrix | **Foundation (frozen)** | Freeze remains in force until the 3D completion audit identifies a necessary product gap. |
+| MCP and semantic automation | Current Sandbox MCP/stdio and application-local semantic action scope used for deterministic QA and inspection | `examples/sandbox3d/mcp_server.c`, MCP headers/tests, MCP scripts; [MCP QA harness](mcp-qa-harness.md) | Eight advertised tools cover observation, selection, face extrusion, history and exit; save, reload and framebuffer capture are not exposed by the adapter | **Foundation** | Track parity with completed applicable production capabilities. Prioritize bounded capture, save and reload through their existing canonical paths, then authoring and runtime operations needed by real workflows. Do not create a second state authority. |
 | 2.5D | Camera presets, orthographic framing/zoom, stable vertical basis, and Sandbox persistence | Camera APIs/tests and Sandbox camera tools | Current camera foundation is usable in the 3D editor | **Foundation** | First-class 2.5D remains deferred until the current general 3D and first-class 2D completion boundaries have closed. |
 | 2D | Bounded XY transforms/camera, scene-owned sprite rendering, sparse tile layers and tileset metadata, terrain variants, cardinal tile navigation, fixed-tick animation graphs, swept planar controllers, convex physics/joints, and HSCN v28 planar authoring fields | Public 2D runtime/persistence APIs, sprite renderer, tilemap/navigation/animation/controller/physics targets and registered regression tests | HSCN v28 supports sprite/group/tile/player/controller/camera/parallax/lighting/particle/animation/2D-physics bindings; H2PW v4; preview, workbench, and Play executables remain opt-in | **Foundation** | Integrated standard-editor 2D authoring and normal Game Authoring Play, generalized 2D/3D composition, authored navigation agents and dynamic avoidance, broader production physics/behavior/audio orchestration, and complete visual/external-package acceptance remain open. |
 | Animation and character production | Expandable skeletal hierarchy, rest pose and skin binding, transactional weight editing, sparse clips, player sampling and crossfades, numeric and viewport authoring foundations | `skeleton.h`, `skin_binding.h`, `skeletal_animation.h`, `skeletal_player.h`; `tests/test_skeleton.c`, `test_skin_binding.c`, `test_skeletal_animation.c`, `test_skeletal_player.c`, and scene-connected object authoring tests | HSKN binding and separate clip files support explicit save/import; native authoring previews publish through the scene mesh/bounds authority without baking rest geometry | **Foundation** | Complete graphical character authoring, integrated asset-library/Scene Document persistence, general Game Authoring Play and packaged character production acceptance remain open. |
@@ -81,7 +110,8 @@ The registered regression suites establish their exercised boundaries, not
 unqualified production completion. Existing tests must be extended when
 implemented features meet at a new production boundary. Missing implementation
 is a feature-closure requirement, not an assertion that can be satisfied by
-a test fixture alone. Developer tooling expansion is outside this section.
+a test fixture alone. Programmatic access to an applicable completed product
+capability is reviewed alongside that capability using the active checklist.
 
 The following verification work stays with the owning subsystem in the
 existing completion campaign. Source additions in this candidate require

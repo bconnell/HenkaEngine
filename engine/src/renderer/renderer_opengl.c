@@ -1617,7 +1617,8 @@ static bool henka_populate_shader_location_table(
     size_t index;
 
     if (program == 0U || out_shader_data == NULL || names == NULL ||
-        SDL_GL_GetCurrentContext() == NULL || contract_version != 1U)
+        SDL_GL_GetCurrentContext() == NULL ||
+        (contract_version != 1U && !(contract_type==HENKA_SHADER_CONTRACT_MATERIAL && contract_version==2U)))
     {
         return false;
     }
@@ -1719,23 +1720,31 @@ static bool henka_opengl_validate_extended_light_block(henka_opengl_renderer_sta
     return true;
 }
 static bool henka_opengl_compile_material_fragment(GLuint shader,const char* source,
-    const char* label,henka_opengl_renderer_state* state,bool* out_extended)
+    const char* label,henka_opengl_renderer_state* state,bool scatter,bool* out_extended)
 {
     const char* marker="#ifndef HENKA_EXTENDED_LIGHT_CAPACITY";
     *out_extended=false;
-    if(!state||!state->extended_light_capacity||!strstr(source,marker))
-        return henka_compile_shader(shader,source,label);
+    const bool extended=state&&state->extended_light_capacity&&strstr(source,marker)!=NULL;
+    if(scatter&&!strstr(source,"#ifdef HENKA_PARTICLE_SCATTER_VARIANT"))return false;
+    if(!extended&&!scatter)return henka_compile_shader(shader,source,label);
     const char* line=strchr(source,'\n');
     if(!line||strncmp(source,"#version",8)!=0)return false;
     const size_t prefix_len=(size_t)(line-source)+1U;
     if(prefix_len>=128U)return false;
     char prefix[128],define[96];
     memcpy(prefix,source,prefix_len);prefix[prefix_len]='\0';
-    int written=snprintf(define,sizeof(define),"#define HENKA_EXTENDED_LIGHT_CAPACITY %zu\n",state->extended_light_capacity);
-    if(written<=0||(size_t)written>=sizeof(define))return false;
-    const char* parts[]={prefix,define,line+1};
-    if(!henka_compile_shader_parts(shader,parts,3,label))return false;
-    *out_extended=true;return true;
+    const char* parts[4]={prefix,NULL,NULL,NULL};
+    GLsizei count=1;
+    if(extended)
+    {
+        int written=snprintf(define,sizeof(define),"#define HENKA_EXTENDED_LIGHT_CAPACITY %zu\n",state->extended_light_capacity);
+        if(written<=0||(size_t)written>=sizeof(define))return false;
+        parts[count++]=define;
+    }
+    if(scatter)parts[count++]="#define HENKA_PARTICLE_SCATTER_VARIANT 1\n";
+    parts[count++]=line+1;
+    if(!henka_compile_shader_parts(shader,parts,count,label))return false;
+    *out_extended=extended;return true;
 }
 
 static bool henka_validate_shader_contract(
@@ -1788,7 +1797,7 @@ static bool henka_validate_shader_contract(
     if (program == 0U || out_shader_data == NULL ||
         contract_type < HENKA_SHADER_CONTRACT_MINIMAL_GEOMETRY ||
         contract_type > HENKA_SHADER_CONTRACT_MATERIAL ||
-        contract_version != 1U)
+        (contract_version != 1U && !(contract_type==HENKA_SHADER_CONTRACT_MATERIAL && contract_version==2U)))
     {
         return false;
     }
@@ -1808,6 +1817,7 @@ static void henka_add_optional_shader_locations(
 {
     static const char* optional_names[] =
     {
+        "useParticleScattering", "particleEnvironmentSampleCount",
         "iblIrradianceMap", "iblPrefilterMap", "iblBrdfLut", "iblPrefilterMaxLod",
         "iblDiagnosticPrefilterLod", "useIBL",
         "iblDiagnosticMode", "useDynamicIBL", "shadowSourceMoon", "environmentMoonAngularRadius", "environmentAtmosphereOptics", "environmentCloudShape",
@@ -8753,8 +8763,13 @@ henka_result henka_opengl_renderer_draw_scene(
             program,
             "useVertexColor",
             !helper_entity &&
-                entity->material.type == HENKA_MATERIAL_TYPE_VERTEX_COLOR &&
+                (entity->material.type == HENKA_MATERIAL_TYPE_VERTEX_COLOR ||
+                 entity->material.type == HENKA_MATERIAL_TYPE_PARTICLE_SCATTER) &&
                 policy.use_material_base_color);
+        henka_set_uniform_bool(program,"useParticleScattering",
+            !helper_entity && !editor_surface && policy.use_material_base_color &&
+            entity->material.type==HENKA_MATERIAL_TYPE_PARTICLE_SCATTER && use_lighting);
+        henka_set_uniform_int(program,"particleEnvironmentSampleCount",6);
         henka_set_uniform_bool(
             program,
             "useLighting",
@@ -11938,7 +11953,8 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     vertex_shader = g_gl.CreateShader(GL_VERTEX_SHADER);
     fragment_shader = g_gl.CreateShader(GL_FRAGMENT_SHADER);
     if (!henka_compile_shader(vertex_shader, vertex_source, vertex_path) ||
-        !henka_opengl_compile_material_fragment(fragment_shader,fragment_source,fragment_path,state,&extended))
+        !henka_opengl_compile_material_fragment(fragment_shader,fragment_source,fragment_path,state,
+            contract->type==HENKA_SHADER_CONTRACT_MATERIAL && contract->version==2U,&extended))
     {
         g_gl.DeleteShader(vertex_shader);
         g_gl.DeleteShader(fragment_shader);
@@ -11980,7 +11996,20 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
         henka_free(vertex_source);henka_free(fragment_source);return HENKA_ERROR_RENDERER;
     }
     henka_add_optional_shader_locations(program, &location_data);
+    const bool scatter_contract=contract->type==HENKA_SHADER_CONTRACT_MATERIAL && contract->version==2U;
+    if(scatter_contract &&
+        (henka_opengl_shader_uniform_location(program,&location_data,"useParticleScattering")<0 ||
+         henka_opengl_shader_uniform_location(program,&location_data,"particleEnvironmentSampleCount")<0))
+    {
+        HENKA_LOG_ERROR("Explicit particle material shader contract rejected for '%s'",fragment_path);
+        g_gl.DeleteProgram(program);g_gl.DeleteShader(vertex_shader);g_gl.DeleteShader(fragment_shader);
+        henka_free(vertex_source);henka_free(fragment_source);return HENKA_ERROR_RENDERER;
+    }
     source_hash = henka_shader_source_hash(vertex_source, fragment_source);
+    if(scatter_contract)
+    {
+        source_hash^=UINT64_C(0x02);source_hash*=UINT64_C(1099511628211);
+    }
 
     g_gl.DeleteShader(vertex_shader);
     g_gl.DeleteShader(fragment_shader);
@@ -12001,6 +12030,7 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     shader_data->source_hash = source_hash;
     shader_data->generation = 1U;
     shader->renderer = renderer;
+    shader->supports_particle_scattering=scatter_contract;
     shader->backend_data = shader_data;
 
     *out_shader = shader;

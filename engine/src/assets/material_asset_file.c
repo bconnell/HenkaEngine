@@ -903,7 +903,8 @@ henka_result henka_material_asset_settings_decode(
         !henka_material_file_get_bool(settings, "material.double_sided", &double_sided) ||
         !henka_material_file_get_bool(settings, "material.cast_shadows", &cast_shadows) ||
         !henka_material_file_get_bool(settings, "material.receive_shadows", &receive_shadows) ||
-        type < (int)HENKA_MATERIAL_TYPE_LIT || type > (int)HENKA_MATERIAL_TYPE_VERTEX_COLOR ||
+        type < (int)HENKA_MATERIAL_TYPE_LIT ||
+        (type > (int)HENKA_MATERIAL_TYPE_VERTEX_COLOR && type != (int)HENKA_MATERIAL_TYPE_PARTICLE_SCATTER) ||
         alpha_mode < (int)HENKA_MATERIAL_ALPHA_OPAQUE || alpha_mode > (int)HENKA_MATERIAL_ALPHA_BLENDED ||
         base_color_uv_set < 0 || base_color_uv_set > 1 || normal_uv_set < 0 || normal_uv_set > 1 ||
         metallic_roughness_uv_set < 0 || metallic_roughness_uv_set > 1 ||

@@ -951,6 +951,80 @@ static void test_project_scoped_progress(void)
         henka_script_state_store_destroy(copy);copy=NULL;
     }
     checkpoint_test_write(path,a,n);
+    /* The physical host state must preserve an exact binary64 value rather
+     * than quantizing temperatures or borrowing the monotonic time type. */
+    const double wall_c=67.56821932129785;
+    assert(henka_script_state_store_set_host_float64(global,id,8U,wall_c)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get_host_float64_count(global)==1U);
+    double restored_wall=0.0;
+    assert(henka_script_state_store_get_host_float64(global,id,8U,&restored_wall,&present)==HENKA_SUCCESS &&
+        present && memcmp(&wall_c,&restored_wall,sizeof wall_c)==0);
+    assert(henka_script_state_store_set_host_float64(global,id,8U,NAN)!=HENKA_SUCCESS);
+    assert(henka_script_state_store_set_host_float64(global,id,8U,INFINITY)!=HENKA_SUCCESS);
+    assert(henka_script_state_store_set(global,id,8U,item)==HENKA_ERROR_INVALID_STATE);
+    assert(henka_script_state_store_set_host_time_ns(global,id,8U,0U)==HENKA_ERROR_INVALID_STATE);
+    assert(henka_script_state_store_set_host_float64(global,id,7U,wall_c)==HENKA_ERROR_INVALID_STATE);
+    assert(henka_script_state_store_set_host_float64(global,id,9U,-0.0)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    assert(henka_script_state_store_set_host_float64(global,id,8U,-17.25)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set_host_float64(global,id,8U,wall_c)==HENKA_SUCCESS);
+    henka_memory_test_disable_failures();
+    assert(henka_script_state_store_save_file(global,root,"forbidden.hstate")!=HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_save(global,root,"forbidden","shop-project","shop.hscene")!=HENKA_SUCCESS);
+    assert(henka_script_progress_put_scene(world,"shop.hscene",global)!=HENKA_SUCCESS);
+    assert(henka_script_progress_replace_existing_scene(world,"shop.hscene",global)!=HENKA_SUCCESS);
+    assert(henka_script_progress_put_project_state(world,global)==HENKA_SUCCESS);
+    assert(henka_script_progress_save(world,root,"campaign","shop-project",NULL)==HENKA_SUCCESS);
+    n=checkpoint_test_read(path,a,sizeof(a));assert(!memcmp(a,"HCP3",4));
+    assert(checkpoint_test_u32(a+timed_payload+4U)==3U && checkpoint_test_u32(a+timed_payload+8U)==3U);
+    const size_t thermal_record=timed_payload+16U+40U;
+    assert(checkpoint_test_u32(a+thermal_record+20U)==(uint32_t)HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64);
+    assert(henka_script_progress_load(loaded,root,"campaign","shop-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_project_state(loaded,&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get_host_float64(copy,id,8U,&restored_wall,&present)==HENKA_SUCCESS&&present&&
+        memcmp(&wall_c,&restored_wall,sizeof wall_c)==0);
+    assert(henka_script_state_store_get_host_float64(copy,id,9U,&restored_wall,&present)==HENKA_SUCCESS&&present&&
+        restored_wall==0.0&&signbit(restored_wall));
+    assert(henka_script_state_store_get_host_time_ns(copy,id,7U,&actual,&present)==HENKA_SUCCESS&&present&&actual==residence);
+    henka_script_state_store_destroy(copy);copy=NULL;
+    assert(henka_script_progress_save(loaded,root,"campaign","shop-project",NULL)==HENKA_SUCCESS);
+    assert(checkpoint_test_read(path,b,sizeof(b))==n&&!memcmp(a,b,n));
+    for(unsigned defect=0U;defect<4U;++defect)
+    {
+        memcpy(b,a,n);
+        if(defect==0U)checkpoint_test_set_u32(b+timed_payload+4U,2U);
+        if(defect==1U){checkpoint_test_set_u32(b+thermal_record+28U,UINT32_C(0x7ff00000));checkpoint_test_set_u32(b+thermal_record+24U,0U);}
+        if(defect==2U)checkpoint_test_set_u32(b+thermal_record+32U,1U);
+        if(defect==3U){
+            checkpoint_test_set_u32(b+thermal_record+20U,HENKA_SCRIPT_STATE_VALUE_I32);
+            checkpoint_test_set_u32(b+thermal_record+40U+20U,HENKA_SCRIPT_STATE_VALUE_I32);
+        }
+        checkpoint_test_crc_v2(b,n);checkpoint_test_write(path,b,n);
+        assert(henka_script_progress_load(loaded,root,"campaign","shop-project",NULL,&present)!=HENKA_SUCCESS&&!present);
+        assert(henka_script_progress_clone_project_state(loaded,&copy,&present)==HENKA_SUCCESS&&present);
+        assert(henka_script_state_store_get_host_float64(copy,id,8U,&restored_wall,&present)==HENKA_SUCCESS&&present&&
+            memcmp(&wall_c,&restored_wall,sizeof wall_c)==0);
+        henka_script_state_store_destroy(copy);copy=NULL;
+    }
+    checkpoint_test_write(path,a,n);
+    /* A float64-only project payload must remain unavailable to scene
+     * snapshots even when there are no residence records to trip admission. */
+    assert(henka_script_state_store_remove(global,id,7U)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get_host_time_count(global)==0U);
+    assert(henka_script_state_store_save_file(global,root,"forbidden.hstate")!=HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_save(global,root,"forbidden","shop-project","shop.hscene")!=HENKA_SUCCESS);
+    assert(henka_script_progress_put_scene(world,"shop.hscene",global)!=HENKA_SUCCESS);
+    assert(henka_script_progress_replace_existing_scene(world,"shop.hscene",global)!=HENKA_SUCCESS);
+    assert(henka_script_progress_put_project_state(world,global)==HENKA_SUCCESS);
+    assert(henka_script_progress_save(world,root,"campaign","shop-project",NULL)==HENKA_SUCCESS);
+    n=checkpoint_test_read(path,a,sizeof(a));assert(checkpoint_test_u32(a+timed_payload+4U)==3U);
+    assert(henka_script_progress_load(loaded,root,"campaign","shop-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_project_state(loaded,&copy,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get_host_float64(copy,id,8U,&restored_wall,&present)==HENKA_SUCCESS&&present&&
+        memcmp(&wall_c,&restored_wall,sizeof wall_c)==0);
+    assert(henka_script_state_store_get_host_time_count(copy)==0U &&
+        henka_script_state_store_get_host_float64_count(copy)==2U);
+    henka_script_state_store_destroy(copy);copy=NULL;
     henka_script_progress_destroy(legacy);henka_script_progress_destroy(world);
     henka_script_progress_destroy(loaded);henka_script_progress_destroy(ordinary);
     henka_script_state_store_destroy(scene);henka_script_state_store_destroy(global);
