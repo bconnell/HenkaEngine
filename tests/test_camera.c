@@ -377,6 +377,19 @@ void henka_test_camera(void)
             1.0f,
             0.0001f);
 
+        /* A short lag must retain the target's fractional coordinates when
+         * the camera returns from a distant shot. */
+        followed_camera.position.x = 65536.0f;
+        HENKA_TEST_ASSERT(henka_scene_set_camera(follow_scene, &followed_camera) == HENKA_SUCCESS);
+        target_transform.position.x = 0.001f;
+        HENKA_TEST_ASSERT(henka_scene_set_entity_transform(
+            follow_scene, follow_target, target_transform) == HENKA_SUCCESS);
+        follow_desc.position_lag_seconds = 0.001;
+        HENKA_TEST_ASSERT(henka_camera_follow_scene_entity(
+            follow_scene, follow_target, &follow_desc, 0.1) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_scene_get_camera(follow_scene, &followed_camera) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(followed_camera.position.x, target_transform.position.x, 0.000001f);
+
         target_transform.position.x = 15.0f;
         HENKA_TEST_ASSERT(henka_scene_set_entity_transform(
             follow_scene, follow_target, target_transform) == HENKA_SUCCESS);

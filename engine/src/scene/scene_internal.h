@@ -15,6 +15,23 @@
  * addresses into the reallocatable entity table. */
 #include "local_light_collection.h"
 
+/* Shared action preview and scene commit. Only publish the resulting
+ * world transform after all hierarchy and revision checks succeed. */
+henka_result henka_scene_change_entity_transform(
+    henka_scene* scene,
+    henka_entity entity,
+    henka_transform transform,
+    bool dry_run,
+    henka_transform* out_world);
+
+henka_result henka_scene_change_entity_parent(
+    henka_scene* scene,
+    henka_entity entity,
+    henka_entity parent,
+    henka_scene_parenting_mode mode,
+    bool dry_run,
+    henka_transform* out_world);
+
 typedef struct henka_scene_children
 {
     henka_entity first;

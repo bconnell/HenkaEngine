@@ -9,6 +9,7 @@
 #include <henka/prefab.h>
 
 #include "checked.h"
+#include "../scene/scene_internal.h"
 
 typedef struct henka_action_default_transform_record
 {
@@ -835,7 +836,10 @@ henka_result henka_action_execute(
                 henka_action_remove_default_transform(context, request->params.entity.entity);
                 remove_member(context, request->params.entity.entity);
             }
-            result.selected_entity = henka_action_context_get_selected_entity(context);
+            if (request->dry_run && result.selected_entity == result.affected_entity)
+                result.selected_entity = HENKA_INVALID_ENTITY;
+            else
+                result.selected_entity = henka_action_context_get_selected_entity(context);
             henka_action_set_message(&result, request->dry_run ? "Validated object deletion." : "Deleted object.");
             break;
 
@@ -1021,42 +1025,26 @@ henka_result henka_action_execute(
             result.before_parent = before_parent;
             result.has_before_transform = true;
             result.before_transform = before_world;
+            operation_result = henka_scene_change_entity_parent(
+                context->scene, entity, parent, request->params.set_parent.mode,
+                request->dry_run, &after_world);
+            if (operation_result != HENKA_SUCCESS)
+            {
+                result.status = operation_result == HENKA_ERROR_INVALID_ARGUMENT
+                    ? HENKA_ACTION_STATUS_INVALID_PARENTING
+                    : henka_action_status_from_result(operation_result);
+                result.engine_result = operation_result;
+                result.success = false;
+                henka_action_set_message(&result, "Parenting operation was rejected without changing the scene.");
+                break;
+            }
             result.has_after_parent = true;
             result.after_parent = parent;
+            result.has_after_transform = true;
+            result.after_transform = after_world;
             result.status = HENKA_ACTION_STATUS_OK;
             result.engine_result = HENKA_SUCCESS;
             result.success = true;
-            if (!request->dry_run)
-            {
-                operation_result = henka_scene_set_entity_parent(
-                    context->scene,
-                    entity,
-                    parent,
-                    request->params.set_parent.mode);
-                if (operation_result != HENKA_SUCCESS)
-                {
-                    result.status = operation_result == HENKA_ERROR_INVALID_ARGUMENT
-                        ? HENKA_ACTION_STATUS_INVALID_PARENTING
-                        : henka_action_status_from_result(operation_result);
-                    result.engine_result = operation_result;
-                    result.success = false;
-                    result.has_after_parent = false;
-                    henka_action_set_message(&result, "Parenting operation was rejected without changing the scene.");
-                    break;
-                }
-                if (henka_scene_get_entity_parent(context->scene, entity, &result.after_parent) != HENKA_SUCCESS ||
-                    henka_scene_get_entity_world_transform(context->scene, entity, &after_world) != HENKA_SUCCESS)
-                {
-                    result.status = HENKA_ACTION_STATUS_INVALID_ENTITY;
-                    result.engine_result = HENKA_ERROR_UNKNOWN;
-                    result.success = false;
-                    result.has_after_parent = false;
-                    henka_action_set_message(&result, "Parenting operation committed but its result could not be read.");
-                    break;
-                }
-                result.has_after_transform = true;
-                result.after_transform = after_world;
-            }
             henka_action_set_message(
                 &result,
                 request->dry_run ? "Validated parent change." : "Parent changed.");
@@ -1338,26 +1326,21 @@ henka_result henka_action_execute(
                     goto mutation_done;
                 }
 
-                result.has_after_transform = true;
-                result.after_transform = next_transform;
-                result.status = HENKA_ACTION_STATUS_OK;
-                result.engine_result = HENKA_SUCCESS;
-                result.success = true;
-                if (!request->dry_run)
+                result.engine_result = henka_scene_change_entity_transform(
+                    context->scene, entity, next_transform, request->dry_run, &result.after_transform);
+                result.status = henka_action_status_from_result(result.engine_result);
+                result.success = result.engine_result == HENKA_SUCCESS;
+                result.has_after_transform = result.success;
+                if (!result.success)
                 {
-                    result.engine_result = henka_scene_set_entity_transform(context->scene, entity, next_transform);
-                    result.status = henka_action_status_from_result(result.engine_result);
-                    result.success = result.engine_result == HENKA_SUCCESS;
-                    if (result.success)
-                    {
-                        henka_scene_get_entity_transform(context->scene, entity, &result.after_transform);
-                    }
+                    henka_action_set_message(&result, "The scene rejected the transform.");
+                    goto mutation_done;
                 }
-                if (result.success && request->command == HENKA_ACTION_COMMAND_RESET_TRANSFORM)
+                if (request->command == HENKA_ACTION_COMMAND_RESET_TRANSFORM)
                 {
                     henka_action_set_message(&result, request->dry_run ? "Validated transform reset." : "Object transform reset.");
                 }
-                else if (result.success)
+                else
                 {
                     henka_action_set_message(&result, request->dry_run ? "Validated transform action." : "Object transform updated.");
                 }
@@ -1378,7 +1361,13 @@ mutation_done:
                     result.success = result.engine_result == HENKA_SUCCESS;
                     if (!visible && result.success) remove_member(context, entity);
                 }
-                result.selected_entity = henka_action_context_get_selected_entity(context);
+                /* Hiding clears membership. Showing a hidden inspector row
+                 * changes its eligibility revision, but a repeated show does not. */
+                if (request->dry_run && result.selected_entity == entity &&
+                    (!visible || !henka_scene_is_entity_visible(context->scene, entity)))
+                    result.selected_entity = HENKA_INVALID_ENTITY;
+                else
+                    result.selected_entity = henka_action_context_get_selected_entity(context);
                 henka_action_set_message(&result, visible ? "Object shown." : "Object hidden.");
             }
             else if (request->command == HENKA_ACTION_COMMAND_FOCUS_CAMERA_ON_OBJECT)
@@ -1402,7 +1391,8 @@ mutation_done:
                 result.status = HENKA_ACTION_STATUS_OK;
                 result.engine_result = HENKA_SUCCESS;
                 result.success = true;
-                if (!request->dry_run && !henka_camera_focus_on_bounds(context->camera, bounds))
+                henka_camera candidate = *context->camera;
+                if (!henka_camera_focus_on_bounds(&candidate, bounds))
                 {
                     result.status = HENKA_ACTION_STATUS_UNSUPPORTED;
                     result.engine_result = HENKA_ERROR_UNKNOWN;
@@ -1410,6 +1400,8 @@ mutation_done:
                     henka_action_set_message(&result, "Camera focus failed.");
                     break;
                 }
+                if (!request->dry_run)
+                    *context->camera = candidate;
                 henka_action_set_message(&result, request->dry_run ? "Validated camera focus." : "Camera focused on object.");
             }
             break;

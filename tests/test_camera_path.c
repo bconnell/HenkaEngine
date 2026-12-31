@@ -17,6 +17,7 @@ int main(void)
     henka_camera_path* path = NULL;
     henka_camera_path* single = NULL;
     henka_camera_path* extreme = NULL;
+    henka_camera_path* wrapped = NULL;
     henka_camera_path_player* player = NULL;
     henka_camera_path_player_state state;
     double elapsed=0,duration=0;
@@ -81,6 +82,21 @@ int main(void)
         {DBL_MIN/100.0,{1000.0f,0,0},0,0,0,HENKA_CAMERA_PATH_LINEAR}};
     VERIFY(henka_camera_path_create(extreme_keys,2U,&extreme)==HENKA_SUCCESS);
     VERIFY(henka_camera_path_sample_motion(extreme,DBL_MIN/200.0,&motion)==HENKA_ERROR_NUMERIC_RANGE&&motion.x==123);
+    /* Equivalent orientations must not introduce a turn or angular velocity,
+     * even if a key contains many accumulated revolutions. */
+    const float principal = atan2f(sinf(FLT_MAX), cosf(FLT_MAX));
+    const henka_camera_path_key revolutions[] = {
+        {0, {0,0,0}, FLT_MAX, 0, -principal, HENKA_CAMERA_PATH_LINEAR},
+        {1, {0,0,0}, principal, 0, -FLT_MAX, HENKA_CAMERA_PATH_LINEAR}};
+    henka_camera probe = c;
+    VERIFY(henka_camera_path_create(revolutions, 2, &wrapped) == HENKA_SUCCESS);
+    VERIFY(henka_camera_path_sample(wrapped, 0.5, &probe) == HENKA_SUCCESS);
+    VERIFY(CLOSE(probe.yaw_radians, principal) && CLOSE(probe.roll_radians, -principal));
+    VERIFY(henka_camera_path_sample_motion(wrapped, 0.5, &motion) == HENKA_SUCCESS);
+    VERIFY(CLOSE(motion.yaw_radians_per_second, 0) && CLOSE(motion.roll_radians_per_second, 0));
+    VERIFY(henka_camera_path_sample(wrapped, 1, &probe) == HENKA_SUCCESS);
+    VERIFY(probe.roll_radians == -FLT_MAX);
+
     keys[1].seconds=0;
     VERIFY(henka_camera_path_create(keys,4,&path)==HENKA_ERROR_INVALID_ARGUMENT);
     keys[1].seconds=2; keys[2].pitch_radians=4;
@@ -158,6 +174,7 @@ cleanup:
     henka_camera_path_destroy(path);
     henka_camera_path_destroy(single);
     henka_camera_path_destroy(extreme);
+    henka_camera_path_destroy(wrapped);
     if (henka_memory_get_allocation_count()!=baseline) ok=false;
     if (ok) puts("camera path headless PASS");
     return ok?0:1;

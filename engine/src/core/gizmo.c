@@ -7,16 +7,23 @@
 #include <henka/math.h>
 #include <henka/workspace.h>
 
-static float henka_gizmo_absf(float value)
+static bool henka_gizmo_finite_point(henka_vec2 point)
 {
-    return value < 0.0f ? -value : value;
+    return isfinite(point.x) && isfinite(point.y);
 }
 
-static float henka_gizmo_distance_sq_2d(henka_vec2 left, henka_vec2 right)
+static bool henka_gizmo_model_counts_valid(const henka_gizmo_model* model)
 {
-    const float dx = left.x - right.x;
-    const float dy = left.y - right.y;
-    return dx * dx + dy * dy;
+    if (model == NULL || !model->valid || model->handle_count > HENKA_GIZMO_MAX_HANDLES)
+        return false;
+    for (size_t i = 0; i < model->handle_count; ++i)
+    {
+        const henka_gizmo_handle_model* handle = &model->handles[i];
+        if (handle->type == HENKA_GIZMO_HANDLE_ROTATE_RING &&
+            handle->point_count > HENKA_GIZMO_RING_SAMPLES)
+            return false;
+    }
+    return true;
 }
 
 static henka_vec2 henka_gizmo_vec2_subtract(henka_vec2 left, henka_vec2 right)
@@ -137,6 +144,28 @@ static void henka_gizmo_append_overlay_primitive(
     overlay->primitives[overlay->primitive_count++] = primitive;
 }
 
+/* Subtract in double before measuring. Two finite world coordinates
+ * can be farther apart than a float can represent. */
+static double henka_gizmo_radial_offset(henka_vec3 point, henka_vec3 origin, henka_vec3* unit)
+{
+    const double x = (double)point.x - origin.x;
+    const double y = (double)point.y - origin.y;
+    const double z = (double)point.z - origin.z;
+    const double radius = sqrt(x * x + y * y + z * z);
+    if (unit != NULL && isfinite(radius) && radius > 0.0)
+        *unit = (henka_vec3){(float)(x / radius), (float)(y / radius), (float)(z / radius)};
+    return radius;
+}
+
+/* Directions carry orientation only. The general vector normalizer
+ * intentionally leaves very small vectors unchanged. */
+static henka_vec3 henka_gizmo_unit_direction(henka_vec3 direction)
+{
+    henka_vec3 unit = {0};
+    henka_gizmo_radial_offset(direction, (henka_vec3){0}, &unit);
+    return unit;
+}
+
 static henka_result henka_gizmo_build_axis_drag_plane(
     henka_vec3 origin,
     henka_vec3 axis_direction,
@@ -152,8 +181,10 @@ static henka_result henka_gizmo_build_axis_drag_plane(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    axis_direction = henka_vec3_normalize(axis_direction);
-    camera_forward = henka_vec3_normalize(camera_forward);
+    axis_direction = henka_gizmo_unit_direction(axis_direction);
+    camera_forward = henka_gizmo_unit_direction(camera_forward);
+    if (henka_vec3_length(camera_forward) == 0.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
     side = henka_vec3_cross(camera_forward, axis_direction);
     if (henka_vec3_length(side) <= 0.0001f)
     {
@@ -303,6 +334,22 @@ henka_result henka_gizmo_snap_scale(float value, float increment, float minimum_
     return result;
 }
 
+static bool henka_gizmo_finite_vec3(henka_vec3 v)
+{
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+
+static double henka_gizmo_dot(henka_vec3 a, henka_vec3 b)
+{
+    return (double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z;
+}
+
+static bool henka_gizmo_valid_ray(henka_ray ray)
+{
+    return henka_gizmo_finite_vec3(ray.origin) && henka_gizmo_finite_vec3(ray.direction) &&
+        henka_gizmo_dot(ray.direction, ray.direction) > 0.0;
+}
+
 henka_result henka_gizmo_intersect_ray_plane(
     henka_ray ray,
     henka_vec3 plane_origin,
@@ -310,29 +357,30 @@ henka_result henka_gizmo_intersect_ray_plane(
     henka_vec3* out_point,
     float* out_distance)
 {
-    float denominator;
-    float distance;
-
-    if (out_point == NULL || out_distance == NULL)
-    {
+    if (out_point == NULL || out_distance == NULL || !henka_gizmo_valid_ray(ray) ||
+        !henka_gizmo_finite_vec3(plane_origin) || !henka_gizmo_finite_vec3(plane_normal))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    plane_normal = henka_vec3_normalize(plane_normal);
-    denominator = henka_vec3_dot(plane_normal, ray.direction);
-    if (henka_gizmo_absf(denominator) <= 0.0001f)
-    {
+    /* Test the angle, independent of the scales of both input vectors. */
+    const double denominator = henka_gizmo_dot(plane_normal, ray.direction);
+    const double magnitude = sqrt(henka_gizmo_dot(plane_normal, plane_normal) *
+        henka_gizmo_dot(ray.direction, ray.direction));
+    if (fabs(denominator) <= 0.0001 * magnitude)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    distance = henka_vec3_dot(henka_vec3_subtract(plane_origin, ray.origin), plane_normal) / denominator;
-    if (distance < 0.0f)
-    {
+    const double distance = (((double)plane_origin.x - ray.origin.x) * plane_normal.x +
+        ((double)plane_origin.y - ray.origin.y) * plane_normal.y +
+        ((double)plane_origin.z - ray.origin.z) * plane_normal.z) / denominator;
+    if (distance < 0.0)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    const double x = ray.origin.x + distance * ray.direction.x;
+    const double y = ray.origin.y + distance * ray.direction.y;
+    const double z = ray.origin.z + distance * ray.direction.z;
+    if (distance > FLT_MAX || fabs(x) > FLT_MAX || fabs(y) > FLT_MAX || fabs(z) > FLT_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
 
-    *out_distance = distance;
-    *out_point = henka_vec3_add(ray.origin, henka_vec3_scale(ray.direction, distance));
+    *out_distance = (float)distance;
+    *out_point = (henka_vec3){(float)x, (float)y, (float)z};
     return HENKA_SUCCESS;
 }
 
@@ -348,7 +396,9 @@ henka_result henka_gizmo_hit_test_axis(
     henka_gizmo_axis best_axis;
     henka_gizmo_axis axis;
 
-    if (out_axis == NULL || out_distance == NULL || axis_length <= 0.0f || axis_radius <= 0.0f)
+    if (out_axis == NULL || out_distance == NULL || !henka_gizmo_valid_ray(ray) ||
+        !henka_gizmo_finite_vec3(origin) || !isfinite(axis_length) || !isfinite(axis_radius) ||
+        axis_length <= 0.0f || axis_radius <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -361,10 +411,7 @@ henka_result henka_gizmo_hit_test_axis(
         henka_vec3 plane_origin;
         henka_vec3 plane_normal;
         henka_vec3 hit_point;
-        henka_vec3 closest_point;
         float plane_distance;
-        float axis_distance;
-        float along_axis;
 
         if (henka_gizmo_get_axis_direction(axis, &axis_direction) != HENKA_SUCCESS)
         {
@@ -381,20 +428,20 @@ henka_result henka_gizmo_hit_test_axis(
             continue;
         }
 
-        along_axis = henka_vec3_dot(henka_vec3_subtract(hit_point, origin), axis_direction);
-        if (along_axis < 0.0f || along_axis > axis_length)
-        {
+        const double x = (double)hit_point.x - origin.x;
+        const double y = (double)hit_point.y - origin.y;
+        const double z = (double)hit_point.z - origin.z;
+        const double along = x * axis_direction.x + y * axis_direction.y + z * axis_direction.z;
+        if (along < 0.0 || along > axis_length)
             continue;
-        }
 
-        closest_point = henka_vec3_add(origin, henka_vec3_scale(axis_direction, along_axis));
-        axis_distance = henka_vec3_length(henka_vec3_subtract(hit_point, closest_point));
-        if (axis_distance > axis_radius)
-        {
+        const double dx = x - along * axis_direction.x;
+        const double dy = y - along * axis_direction.y;
+        const double dz = z - along * axis_direction.z;
+        if (dx * dx + dy * dy + dz * dz > (double)axis_radius * axis_radius)
             continue;
-        }
 
-        if (plane_distance < best_distance)
+        if (best_axis == HENKA_GIZMO_AXIS_NONE || plane_distance < best_distance)
         {
             best_distance = plane_distance;
             best_axis = axis;
@@ -423,7 +470,9 @@ henka_result henka_gizmo_hit_test_rotation_rings(
     henka_gizmo_axis best_axis;
     henka_gizmo_axis axis;
 
-    if (out_axis == NULL || out_distance == NULL || ring_radius <= 0.0f || ring_thickness <= 0.0f)
+    if (out_axis == NULL || out_distance == NULL || !henka_gizmo_valid_ray(ray) ||
+        !henka_gizmo_finite_vec3(origin) || !isfinite(ring_radius) || !isfinite(ring_thickness) ||
+        ring_radius <= 0.0f || ring_thickness <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -435,8 +484,6 @@ henka_result henka_gizmo_hit_test_rotation_rings(
         henka_vec3 axis_direction;
         henka_vec3 hit_point;
         float distance;
-        float radial_distance;
-        float ring_distance;
 
         if (henka_gizmo_get_axis_direction(axis, &axis_direction) != HENKA_SUCCESS)
         {
@@ -448,14 +495,14 @@ henka_result henka_gizmo_hit_test_rotation_rings(
             continue;
         }
 
-        radial_distance = henka_vec3_length(henka_vec3_subtract(hit_point, origin));
-        ring_distance = henka_gizmo_absf(radial_distance - ring_radius);
+        const double radial_distance = henka_gizmo_radial_offset(hit_point, origin, NULL);
+        const double ring_distance = fabs(radial_distance - ring_radius);
         if (ring_distance > ring_thickness)
         {
             continue;
         }
 
-        if (distance < best_distance)
+        if (best_axis == HENKA_GIZMO_AXIS_NONE || distance < best_distance)
         {
             best_distance = distance;
             best_axis = axis;
@@ -478,31 +525,27 @@ henka_result henka_gizmo_hit_test_uniform_handle(
     float radius,
     float* out_distance)
 {
-    henka_vec3 offset;
-    float projection;
-    henka_vec3 closest_point;
-    float closest_distance;
-
-    if (out_distance == NULL || radius <= 0.0f)
-    {
+    if (out_distance == NULL || !isfinite(radius) || radius <= 0.0f ||
+        !henka_gizmo_finite_vec3(origin) || !henka_gizmo_valid_ray(ray))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    offset = henka_vec3_subtract(origin, ray.origin);
-    projection = henka_vec3_dot(offset, ray.direction);
-    if (projection < 0.0f)
-    {
+    const double x = (double)origin.x - ray.origin.x;
+    const double y = (double)origin.y - ray.origin.y;
+    const double z = (double)origin.z - ray.origin.z;
+    const henka_vec3 d = ray.direction;
+    const double projection = (x * d.x + y * d.y + z * d.z) / henka_gizmo_dot(d, d);
+    if (projection < 0.0)
         return HENKA_ERROR_UNKNOWN;
-    }
 
-    closest_point = henka_vec3_add(ray.origin, henka_vec3_scale(ray.direction, projection));
-    closest_distance = henka_vec3_length(henka_vec3_subtract(origin, closest_point));
-    if (closest_distance > radius)
-    {
+    const double dx = x - projection * d.x;
+    const double dy = y - projection * d.y;
+    const double dz = z - projection * d.z;
+    if (dx * dx + dy * dy + dz * dz > (double)radius * radius)
         return HENKA_ERROR_UNKNOWN;
-    }
+    if (projection > FLT_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
 
-    *out_distance = projection;
+    *out_distance = (float)projection;
     return HENKA_SUCCESS;
 }
 
@@ -531,13 +574,24 @@ henka_result henka_gizmo_project_axis_delta(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (henka_gizmo_intersect_ray_plane(start_ray, plane_origin, plane_normal, &start_point, &start_distance) != HENKA_SUCCESS ||
-        henka_gizmo_intersect_ray_plane(current_ray, plane_origin, plane_normal, &current_point, &current_distance) != HENKA_SUCCESS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    henka_result result = henka_gizmo_intersect_ray_plane(
+        start_ray, plane_origin, plane_normal, &start_point, &start_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
+    result = henka_gizmo_intersect_ray_plane(
+        current_ray, plane_origin, plane_normal, &current_point, &current_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
 
-    *out_delta = henka_vec3_dot(henka_vec3_subtract(current_point, start_point), henka_vec3_normalize(axis_direction));
+    /* Project before narrowing. Perpendicular components may span more
+     * than FLT_MAX even when the requested displacement is small. */
+    const henka_vec3 axis = henka_gizmo_unit_direction(axis_direction);
+    const double delta = ((double)current_point.x - start_point.x) * axis.x +
+        ((double)current_point.y - start_point.y) * axis.y +
+        ((double)current_point.z - start_point.z) * axis.z;
+    if (!isfinite(delta) || fabs(delta) > FLT_MAX)
+        return HENKA_ERROR_NUMERIC_RANGE;
+    *out_delta = (float)delta;
     return HENKA_SUCCESS;
 }
 
@@ -562,16 +616,18 @@ henka_result henka_gizmo_project_rotation_delta(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    axis_direction = henka_vec3_normalize(axis_direction);
-    if (henka_gizmo_intersect_ray_plane(start_ray, origin, axis_direction, &start_point, &start_distance) != HENKA_SUCCESS ||
-        henka_gizmo_intersect_ray_plane(current_ray, origin, axis_direction, &current_point, &current_distance) != HENKA_SUCCESS)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
+    axis_direction = henka_gizmo_unit_direction(axis_direction);
+    henka_result result = henka_gizmo_intersect_ray_plane(
+        start_ray, origin, axis_direction, &start_point, &start_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
+    result = henka_gizmo_intersect_ray_plane(
+        current_ray, origin, axis_direction, &current_point, &current_distance);
+    if (result != HENKA_SUCCESS)
+        return result;
 
-    start_vector = henka_vec3_normalize(henka_vec3_subtract(start_point, origin));
-    current_vector = henka_vec3_normalize(henka_vec3_subtract(current_point, origin));
-    if (henka_vec3_length(start_vector) <= 0.0001f || henka_vec3_length(current_vector) <= 0.0001f)
+    if (henka_gizmo_radial_offset(start_point, origin, &start_vector) <= 0.000001 ||
+        henka_gizmo_radial_offset(current_point, origin, &current_vector) <= 0.000001)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -597,50 +653,31 @@ henka_result henka_gizmo_hit_test_segment_2d(
     float tolerance,
     float* out_distance)
 {
-    const float segment_dx = end.x - start.x;
-    const float segment_dy = end.y - start.y;
-    const float segment_length_sq = segment_dx * segment_dx + segment_dy * segment_dy;
-    float closest_x;
-    float closest_y;
-    float distance;
-    float t;
-
-    if (out_distance == NULL || tolerance <= 0.0f)
-    {
+    if (out_distance == NULL || !isfinite(tolerance) || tolerance <= 0.0f ||
+        !henka_gizmo_finite_point(point) || !henka_gizmo_finite_point(start) ||
+        !henka_gizmo_finite_point(end))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    if (segment_length_sq <= 0.00001f)
-    {
-        distance = sqrtf(henka_gizmo_distance_sq_2d(point, start));
-        if (distance > tolerance)
-        {
-            return HENKA_ERROR_UNKNOWN;
-        }
+    /* Use the nearest endpoint outside the segment. The first case also
+     * handles coincident endpoints without collapsing short segments. */
+    const double dx = (double)end.x - start.x;
+    const double dy = (double)end.y - start.y;
+    const double ax = (double)point.x - start.x;
+    const double ay = (double)point.y - start.y;
+    const double bx = (double)point.x - end.x;
+    const double by = (double)point.y - end.y;
+    double distance;
+    if (ax * dx + ay * dy <= 0.0)
+        distance = sqrt(ax * ax + ay * ay);
+    else if (bx * dx + by * dy >= 0.0)
+        distance = sqrt(bx * bx + by * by);
+    else
+        distance = fabs(ax * dy - ay * dx) / sqrt(dx * dx + dy * dy);
 
-        *out_distance = distance;
-        return HENKA_SUCCESS;
-    }
-
-    t = ((point.x - start.x) * segment_dx + (point.y - start.y) * segment_dy) / segment_length_sq;
-    if (t < 0.0f)
-    {
-        t = 0.0f;
-    }
-    if (t > 1.0f)
-    {
-        t = 1.0f;
-    }
-
-    closest_x = start.x + segment_dx * t;
-    closest_y = start.y + segment_dy * t;
-    distance = sqrtf((point.x - closest_x) * (point.x - closest_x) + (point.y - closest_y) * (point.y - closest_y));
     if (distance > tolerance)
-    {
         return HENKA_ERROR_UNKNOWN;
-    }
 
-    *out_distance = distance;
+    *out_distance = (float)distance;
     return HENKA_SUCCESS;
 }
 
@@ -650,15 +687,17 @@ bool henka_gizmo_hit_test_rect_2d(
     henka_vec2 half_extents,
     float padding)
 {
-    if (half_extents.x < 0.0f || half_extents.y < 0.0f || padding < 0.0f)
+    if (!henka_gizmo_finite_point(point) || !henka_gizmo_finite_point(center) ||
+        !henka_gizmo_finite_point(half_extents) || !isfinite(padding) ||
+        half_extents.x < 0.0f || half_extents.y < 0.0f || padding < 0.0f)
     {
         return false;
     }
 
-    return point.x >= center.x - (half_extents.x + padding) &&
-        point.x <= center.x + (half_extents.x + padding) &&
-        point.y >= center.y - (half_extents.y + padding) &&
-        point.y <= center.y + (half_extents.y + padding);
+    return point.x >= center.x - ((double)half_extents.x + padding) &&
+        point.x <= center.x + ((double)half_extents.x + padding) &&
+        point.y >= center.y - ((double)half_extents.y + padding) &&
+        point.y <= center.y + ((double)half_extents.y + padding);
 }
 
 henka_result henka_gizmo_hit_test_polyline_2d(
@@ -669,9 +708,10 @@ henka_result henka_gizmo_hit_test_polyline_2d(
     float* out_distance)
 {
     float best_distance;
+    bool found = false;
     size_t index;
 
-    if (points == NULL || out_distance == NULL || point_count < 2U || tolerance <= 0.0f)
+    if (points == NULL || out_distance == NULL || point_count < 2U || !isfinite(tolerance) || tolerance <= 0.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -681,20 +721,33 @@ henka_result henka_gizmo_hit_test_polyline_2d(
     {
         float segment_distance;
 
-        if (henka_gizmo_hit_test_segment_2d(point, points[index], points[index + 1U], tolerance, &segment_distance) == HENKA_SUCCESS &&
-            segment_distance < best_distance)
+        const henka_result result = henka_gizmo_hit_test_segment_2d(
+            point, points[index], points[index + 1U], tolerance, &segment_distance);
+        if (result == HENKA_ERROR_INVALID_ARGUMENT)
+            return result;
+        if (result == HENKA_SUCCESS && (!found || segment_distance < best_distance))
         {
             best_distance = segment_distance;
+            found = true;
         }
     }
 
-    if (best_distance == FLT_MAX)
-    {
+    if (!found)
         return HENKA_ERROR_UNKNOWN;
-    }
 
     *out_distance = best_distance;
     return HENKA_SUCCESS;
+}
+
+static float henka_gizmo_axis_depth_change(const henka_camera* camera, henka_vec3 pivot, henka_vec3 tip)
+{
+    if (camera->projection_mode != HENKA_CAMERA_PROJECTION_PERSPECTIVE)
+        return 0.0f;
+    const henka_vec3 forward = henka_camera_get_forward(camera);
+    const double depth = henka_gizmo_dot(henka_vec3_subtract(pivot, camera->position), forward);
+    if (depth <= 0.0)
+        return 0.0f;
+    return (float)(henka_gizmo_dot(henka_vec3_subtract(tip, pivot), forward) / depth);
 }
 
 henka_result henka_gizmo_build_model(
@@ -713,7 +766,7 @@ henka_result henka_gizmo_build_model(
     if (camera == NULL ||
         out_model == NULL ||
         !henka_viewport_is_valid(viewport) ||
-        gizmo_size <= 0.0f)
+        !isfinite(gizmo_size) || gizmo_size <= 0.0f || !henka_gizmo_finite_point(mouse_framebuffer))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -757,6 +810,13 @@ henka_result henka_gizmo_build_model(
             henka_gizmo_handle_model line_handle;
             henka_gizmo_handle_model box_handle;
 
+            /* A view-aligned shaft has no usable drag direction. Its end
+             * box must not take priority over an actionable axis either. */
+            const float length = henka_gizmo_vec2_length(
+                henka_gizmo_vec2_subtract(screen_end, model.screen_center));
+            if (!isfinite(length) || length <= 1.0f)
+                continue;
+
             memset(&line_handle, 0, sizeof(line_handle));
             line_handle.visible = true;
             line_handle.mode = mode;
@@ -764,6 +824,7 @@ henka_result henka_gizmo_build_model(
             line_handle.type = HENKA_GIZMO_HANDLE_MOVE_AXIS;
             line_handle.world_start = target_transform.position;
             line_handle.world_end = world_end;
+            line_handle.axis_depth_change = henka_gizmo_axis_depth_change(camera, target_transform.position, world_end);
             line_handle.screen_start = model.screen_center;
             line_handle.screen_end = screen_end;
             line_handle.hit_tolerance = 10.0f;
@@ -781,6 +842,7 @@ henka_result henka_gizmo_build_model(
             box_handle.axis = axis;
             box_handle.type = HENKA_GIZMO_HANDLE_MOVE_BOX;
             box_handle.world_center = world_end;
+            box_handle.axis_depth_change = line_handle.axis_depth_change;
             /* A box is a complete move handle, even if the accompanying
              * line is hidden by viewport chrome. Keep its drag projection. */
             box_handle.screen_start = model.screen_center;
@@ -922,6 +984,7 @@ henka_result henka_gizmo_build_model(
             axis_handle.type = HENKA_GIZMO_HANDLE_SCALE_AXIS;
             axis_handle.world_start = target_transform.position;
             axis_handle.world_end = world_end;
+            axis_handle.axis_depth_change = henka_gizmo_axis_depth_change(camera, target_transform.position, world_end);
             axis_handle.screen_start = (henka_vec2){
                 model.screen_center.x + screen_direction.x * (model.dead_zone_radius + 4.0f),
                 model.screen_center.y + screen_direction.y * (model.dead_zone_radius + 4.0f)};
@@ -932,7 +995,8 @@ henka_result henka_gizmo_build_model(
     }
     else
     {
-        model.dead_zone_radius = 22.0f;
+        /* Preserve the projected ring extent when applying the minimum. */
+        model.dead_zone_radius = fmaxf(model.dead_zone_radius, 22.0f);
         for (index = 0U; index < model.handle_count; ++index)
         {
             const henka_gizmo_handle_model* handle = &model.handles[index];
@@ -951,6 +1015,12 @@ henka_result henka_gizmo_build_model(
     return HENKA_SUCCESS;
 }
 
+static bool henka_gizmo_at_rotation_pivot(const henka_gizmo_model* model)
+{
+    return model->mode == HENKA_GIZMO_MODE_ROTATE &&
+        model->mouse_local.x == model->screen_center.x && model->mouse_local.y == model->screen_center.y;
+}
+
 henka_result henka_gizmo_hit_test_model(
     const henka_gizmo_model* model,
     henka_gizmo_handle_hit* out_hit)
@@ -959,7 +1029,7 @@ henka_result henka_gizmo_hit_test_model(
     int best_priority = -1;
     size_t index;
 
-    if (model == NULL || out_hit == NULL || !model->valid)
+    if (out_hit == NULL || !henka_gizmo_model_counts_valid(model))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -969,6 +1039,10 @@ henka_result henka_gizmo_hit_test_model(
     out_hit->type = HENKA_GIZMO_HANDLE_NONE;
     out_hit->distance = FLT_MAX;
     out_hit->in_dead_zone = henka_gizmo_vec2_length(henka_gizmo_vec2_subtract(model->mouse_local, model->screen_center)) <= model->dead_zone_radius;
+
+    /* An edge-on ring may cover the pivot, where no angle exists. */
+    if (henka_gizmo_at_rotation_pivot(model))
+        return HENKA_SUCCESS;
 
     best_distance = FLT_MAX;
     for (index = 0U; index < model->handle_count; ++index)
@@ -1038,7 +1112,7 @@ henka_result henka_gizmo_build_overlay_model(
 {
     size_t index;
 
-    if (model == NULL || out_overlay == NULL || !model->valid)
+    if (out_overlay == NULL || !henka_gizmo_model_counts_valid(model))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1082,10 +1156,6 @@ henka_result henka_gizmo_build_overlay_model(
             case HENKA_GIZMO_HANDLE_ROTATE_RING:
                 primitive.type = HENKA_GIZMO_OVERLAY_PRIMITIVE_POLYLINE;
                 primitive.point_count = handle->point_count;
-                if (primitive.point_count > HENKA_GIZMO_RING_SAMPLES)
-                {
-                    primitive.point_count = HENKA_GIZMO_RING_SAMPLES;
-                }
                 memcpy(primitive.points, handle->points, primitive.point_count * sizeof(primitive.points[0]));
                 break;
 
@@ -1100,58 +1170,102 @@ henka_result henka_gizmo_build_overlay_model(
     return HENKA_SUCCESS;
 }
 
+/* Opposite samples have perspective divisors 1+d and 1-d. Their
+ * harmonic mean recovers the projected basis at the pivot, where both
+ * axes share the same depth. Orthographic samples already match. */
+static henka_vec2 henka_gizmo_ring_basis(
+    const henka_gizmo_handle_model* ring, henka_vec2 center, size_t index)
+{
+    const size_t opposite = index + (HENKA_GIZMO_RING_SAMPLES - 1U) / 2U;
+    const henka_vec2 a = henka_gizmo_vec2_subtract(ring->points[index], center);
+    const henka_vec2 b = henka_gizmo_vec2_subtract(center, ring->points[opposite]);
+    const double la = hypot(a.x, a.y);
+    const double lb = hypot(b.x, b.y);
+    if (!(la > 0.0 && lb > 0.0))
+        return (henka_vec2){0};
+    const double scale = 2.0 * lb / (la + lb);
+    return (henka_vec2){(float)(a.x * scale), (float)(a.y * scale)};
+}
+
+static float henka_gizmo_ring_angle(const henka_gizmo_drag_state* drag, henka_vec2 mouse)
+{
+    const double x = (double)mouse.x - drag->drag_center_screen.x;
+    const double y = (double)mouse.y - drag->drag_center_screen.y;
+    if (drag->drag_start_projection == 0.0f)
+        return atan2f(mouse.y - drag->drag_center_screen.y, mouse.x - drag->drag_center_screen.x);
+
+    /* In the first basis direction's frame the two columns are (1,0)
+     * and (parallel, perpendicular). Undo their shear and foreshortening. */
+    const henka_vec2 u = drag->drag_axis_screen_direction;
+    const double second = (u.x * y - u.y * x) / drag->drag_start_projection;
+    const double first = u.x * x + u.y * y - second * drag->drag_axis_screen_length;
+    return (float)atan2(second, first);
+}
+
 henka_result henka_gizmo_begin_drag(
     const henka_gizmo_model* model,
     const henka_gizmo_handle_hit* hit,
     henka_gizmo_drag_state* out_drag)
 {
-    size_t handle_index;
-    const henka_gizmo_handle_model* scale_axis_handle = NULL;
-    henka_vec2 scale_axis_direction = {0.0f, 0.0f};
-    float scale_axis_length = 0.0f;
-    float scale_start_projection = 0.0f;
+    const henka_gizmo_handle_model* selected = NULL;
+    henka_vec2 direction = {0};
+    float length = 0.0f;
+    float projection = 0.0f;
 
-    if (model == NULL || hit == NULL || out_drag == NULL || !model->valid || !hit->hit)
-    {
+    if (hit == NULL || out_drag == NULL || !hit->hit || !henka_gizmo_model_counts_valid(model) ||
+        !henka_gizmo_finite_point(model->mouse_local) || !henka_gizmo_finite_point(model->screen_center))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    }
 
-    if (hit->type == HENKA_GIZMO_HANDLE_SCALE_AXIS)
+    /* A hit may predate a mode or visibility change. Resolve the exact
+     * painted handle before modifying the caller's drag state. */
+    for (size_t i = 0; i < model->handle_count; ++i)
     {
-        henka_vec2 axis_delta;
+        const henka_gizmo_handle_model* handle = &model->handles[i];
+        if (handle->visible && handle->type == hit->type && handle->axis == hit->axis &&
+            handle->mode == model->mode)
+        {
+            selected = handle;
+            break;
+        }
+    }
+    if (selected == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
 
-        if (model->mode != HENKA_GIZMO_MODE_SCALE ||
-            hit->axis < HENKA_GIZMO_AXIS_X || hit->axis > HENKA_GIZMO_AXIS_Z)
-        {
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        for (handle_index = 0U; handle_index < model->handle_count; ++handle_index)
-        {
-            const henka_gizmo_handle_model* handle = &model->handles[handle_index];
-            if (handle->axis == hit->axis && handle->type == HENKA_GIZMO_HANDLE_SCALE_AXIS && handle->visible)
-            {
-                scale_axis_handle = handle;
-                break;
-            }
-        }
-        if (scale_axis_handle == NULL)
-        {
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
+    const bool move = hit->type == HENKA_GIZMO_HANDLE_MOVE_AXIS || hit->type == HENKA_GIZMO_HANDLE_MOVE_BOX;
+    const bool scale_axis = hit->type == HENKA_GIZMO_HANDLE_SCALE_AXIS;
+    const bool uniform = hit->type == HENKA_GIZMO_HANDLE_SCALE_UNIFORM;
+    if (!((move && model->mode == HENKA_GIZMO_MODE_MOVE) ||
+          ((scale_axis || uniform) && model->mode == HENKA_GIZMO_MODE_SCALE) ||
+          (hit->type == HENKA_GIZMO_HANDLE_ROTATE_RING && model->mode == HENKA_GIZMO_MODE_ROTATE)))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (uniform ? hit->axis != HENKA_GIZMO_AXIS_UNIFORM :
+        (hit->axis < HENKA_GIZMO_AXIS_X || hit->axis > HENKA_GIZMO_AXIS_Z))
+        return HENKA_ERROR_INVALID_ARGUMENT;
 
-        axis_delta = henka_gizmo_vec2_subtract(scale_axis_handle->screen_end, scale_axis_handle->screen_start);
-        scale_axis_length = henka_gizmo_vec2_length(axis_delta);
-        if (!isfinite(scale_axis_length) || scale_axis_length <= 1.0f)
-        {
+    /* A projected ring can cross the pivot when viewed edge on. */
+    if (henka_gizmo_at_rotation_pivot(model))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+
+    if (move || scale_axis)
+    {
+        const henka_vec2 axis_delta = henka_gizmo_vec2_subtract(selected->screen_end, selected->screen_start);
+        length = henka_gizmo_vec2_length(axis_delta);
+        if (!isfinite(length) || length <= 1.0f)
             return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        scale_axis_direction = henka_gizmo_vec2_normalize(axis_delta);
-        scale_start_projection = henka_gizmo_vec2_dot(
-            henka_gizmo_vec2_subtract(model->mouse_local, model->screen_center),
-            scale_axis_direction);
-        if (!isfinite(scale_start_projection) || scale_start_projection <= 1.0f)
-        {
+        direction = henka_gizmo_vec2_normalize(axis_delta);
+        if (!isfinite(selected->axis_depth_change) || selected->axis_depth_change <= -1.0f)
             return HENKA_ERROR_INVALID_ARGUMENT;
+        if (scale_axis)
+        {
+            /* The visible shaft omits the center box. Use the entire axis
+             * for perspective interpolation, including that hidden span. */
+            length = henka_gizmo_vec2_length(henka_gizmo_vec2_subtract(selected->screen_end, model->screen_center));
+            if (!isfinite(length) || length <= 1.0f)
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            projection = henka_gizmo_vec2_dot(
+                henka_gizmo_vec2_subtract(model->mouse_local, model->screen_center), direction);
+            if (!isfinite(projection) || projection <= 1.0f)
+                return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
 
@@ -1170,22 +1284,36 @@ henka_result henka_gizmo_begin_drag(
         out_drag->drag_start_mouse_local.y - out_drag->drag_center_screen.y,
         out_drag->drag_start_mouse_local.x - out_drag->drag_center_screen.x);
 
-    if (hit->type == HENKA_GIZMO_HANDLE_MOVE_AXIS || hit->type == HENKA_GIZMO_HANDLE_MOVE_BOX)
+    if (move || scale_axis)
     {
-        for (handle_index = 0U; handle_index < model->handle_count; ++handle_index)
+        out_drag->axis_depth_change = selected->axis_depth_change;
+        out_drag->drag_axis_screen_length = length;
+        out_drag->drag_axis_screen_direction = direction;
+        out_drag->drag_start_projection = projection;
+    }
+    else if (model->mode == HENKA_GIZMO_MODE_ROTATE &&
+        selected->point_count == HENKA_GIZMO_RING_SAMPLES)
+    {
+        const henka_vec2 a = henka_gizmo_ring_basis(selected, model->screen_center, 0U);
+        const henka_vec2 b = henka_gizmo_ring_basis(
+            selected, model->screen_center, (HENKA_GIZMO_RING_SAMPLES - 1U) / 4U);
+        const double aa = (double)a.x * a.x + (double)a.y * a.y;
+        const double bb = (double)b.x * b.x + (double)b.y * b.y;
+        const double cross = (double)a.x * b.y - (double)a.y * b.x;
+        /* Edge-on rings have no stable inverse. Keep the screen angle. */
+        if (fabs(cross) > 0.000001 * (aa + bb))
         {
-            const henka_gizmo_handle_model* handle = &model->handles[handle_index];
-            if (handle->axis == hit->axis &&
-                (handle->type == HENKA_GIZMO_HANDLE_MOVE_AXIS || handle->type == HENKA_GIZMO_HANDLE_MOVE_BOX))
-            {
-                henka_vec2 axis_delta = henka_gizmo_vec2_subtract(handle->screen_end, handle->screen_start);
-                out_drag->drag_axis_screen_length = henka_gizmo_vec2_length(axis_delta);
-                out_drag->drag_axis_screen_direction = henka_gizmo_vec2_normalize(axis_delta);
-                break;
-            }
+            /* The Y ring runs from X toward Z, opposite a positive Y turn.
+             * Store the second basis in units of the first for rotation. */
+            const double sign = hit->axis == HENKA_GIZMO_AXIS_Y ? -1.0 : 1.0;
+            const double length_a = sqrt(aa);
+            out_drag->drag_axis_screen_direction = (henka_vec2){(float)(a.x / length_a), (float)(a.y / length_a)};
+            out_drag->drag_axis_screen_length = (float)(sign * ((double)a.x * b.x + (double)a.y * b.y) / aa);
+            out_drag->drag_start_projection = (float)(sign * cross / aa);
+            out_drag->drag_start_angle = henka_gizmo_ring_angle(out_drag, model->mouse_local);
         }
     }
-    else if (hit->type == HENKA_GIZMO_HANDLE_SCALE_UNIFORM)
+    else if (uniform)
     {
         henka_vec2 start_from_center = henka_gizmo_vec2_subtract(out_drag->drag_start_mouse_local, out_drag->drag_center_screen);
 
@@ -1200,14 +1328,24 @@ henka_result henka_gizmo_begin_drag(
             out_drag->drag_start_projection = 14.0f;
         }
     }
-    else if (hit->type == HENKA_GIZMO_HANDLE_SCALE_AXIS)
-    {
-        out_drag->drag_axis_screen_length = scale_axis_length;
-        out_drag->drag_axis_screen_direction = scale_axis_direction;
-        out_drag->drag_start_projection = scale_start_projection;
-    }
 
     return HENKA_SUCCESS;
+}
+
+static bool henka_gizmo_finite_transform(henka_transform transform)
+{
+    return henka_gizmo_finite_vec3(transform.position) && henka_gizmo_finite_vec3(transform.scale) &&
+        isfinite(transform.rotation.x) && isfinite(transform.rotation.y) &&
+        isfinite(transform.rotation.z) && isfinite(transform.rotation.w);
+}
+
+/* For screen distance s along a projected axis of length L, the world
+ * fraction is s / (L + (L - s) * depth_change). Beyond the vanishing
+ * point no forward projection exists. */
+static double henka_gizmo_axis_denominator(const henka_gizmo_drag_state* drag, double s)
+{
+    const double length = drag->drag_axis_screen_length;
+    return length + (length - s) * drag->axis_depth_change;
 }
 
 henka_result henka_gizmo_apply_drag_to_transform(
@@ -1228,6 +1366,9 @@ henka_result henka_gizmo_apply_drag_to_transform(
     }
 
     transform = drag->drag_start_transform;
+    if (!henka_gizmo_finite_transform(transform))
+        return HENKA_ERROR_NUMERIC_RANGE;
+
     /* A press/release at the visible handle is not a transform. In
      * particular, uniform-scale's minimum reference radius must not turn a
      * zero-motion click into a destructive shrink or snap. */
@@ -1255,7 +1396,25 @@ henka_result henka_gizmo_apply_drag_to_transform(
             /* Orthogonal travel leaves the constrained coordinate unchanged.
              * Do not drag an off-grid origin onto the grid in that case. */
             if (delta == 0.0f) break;
-            delta *= drag->gizmo_size / drag->drag_axis_screen_length;
+            if (drag->axis_depth_change != 0.0f)
+            {
+                const double start = henka_gizmo_vec2_dot(henka_gizmo_vec2_subtract(
+                    drag->drag_start_mouse_local, drag->drag_center_screen), drag->drag_axis_screen_direction);
+                const double a = henka_gizmo_axis_denominator(drag, start);
+                const double b = henka_gizmo_axis_denominator(drag, start + delta);
+                if (!(a > 0.0 && b > 0.0))
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+                /* Difference of the two world fractions without cancellation. */
+                const double travel = (double)delta * drag->gizmo_size * drag->drag_axis_screen_length *
+                    (1.0 + drag->axis_depth_change) / (a * b);
+                if (!isfinite(travel) || fabs(travel) > FLT_MAX)
+                    return HENKA_ERROR_NUMERIC_RANGE;
+                delta = (float)travel;
+            }
+            else
+            {
+                delta *= drag->gizmo_size / drag->drag_axis_screen_length;
+            }
             transform.position = henka_vec3_add(drag->drag_start_transform.position, henka_vec3_scale(axis_direction, delta));
             if (snap_settings != NULL && snap_settings->enabled)
             {
@@ -1303,15 +1462,21 @@ henka_result henka_gizmo_apply_drag_to_transform(
                 return HENKA_ERROR_INVALID_ARGUMENT;
             }
 
-            current_angle = atan2f(
-                current_mouse_local.y - drag->drag_center_screen.y,
-                current_mouse_local.x - drag->drag_center_screen.x);
+            if (!isfinite(drag->drag_start_angle) || fabsf(drag->drag_start_angle) > HENKA_PI ||
+                !henka_gizmo_finite_point(drag->drag_center_screen) ||
+                (current_mouse_local.x == drag->drag_center_screen.x &&
+                 current_mouse_local.y == drag->drag_center_screen.y))
+                return HENKA_ERROR_INVALID_ARGUMENT;
+
+            current_angle = henka_gizmo_ring_angle(drag, current_mouse_local);
+            if (!isfinite(current_angle))
+                return HENKA_ERROR_INVALID_ARGUMENT;
             delta = current_angle - drag->drag_start_angle;
-            while (delta > HENKA_PI)
+            if (delta > HENKA_PI)
             {
                 delta -= HENKA_PI * 2.0f;
             }
-            while (delta < -HENKA_PI)
+            else if (delta < -HENKA_PI)
             {
                 delta += HENKA_PI * 2.0f;
             }
@@ -1323,6 +1488,10 @@ henka_result henka_gizmo_apply_drag_to_transform(
                     return snap_result;
                 }
             }
+            /* Radial travel and sub-step snaps must preserve the authored
+             * quaternion exactly. Even an identity multiply normalizes it. */
+            if (delta == 0.0f)
+                break;
             transform.rotation = henka_quat_multiply(henka_quat_from_axis_angle(axis_direction, delta), transform.rotation);
             break;
         }
@@ -1371,11 +1540,42 @@ henka_result henka_gizmo_apply_drag_to_transform(
              * radius is deliberately bounded for stable sensitivity; measure
              * displacement from the actual press, rather than treating
              * that artificial radius as the original pointer position. */
-            scale_factor = affected_scale == NULL
-                ? 1.0f + henka_gizmo_vec2_dot(
+            if (affected_scale == NULL)
+            {
+                float change = henka_gizmo_vec2_dot(
                     henka_gizmo_vec2_subtract(current_mouse_local, drag->drag_start_mouse_local),
-                    drag->drag_axis_screen_direction) / drag->drag_start_projection
-                : current_projection / drag->drag_start_projection;
+                    drag->drag_axis_screen_direction) / drag->drag_start_projection;
+                if (!isfinite(change))
+                    return HENKA_ERROR_INVALID_ARGUMENT;
+                /* Anchor uniform steps at the original size. Snapping the
+                 * multiplier itself can shrink an outward drag when the
+                 * increment does not divide one evenly. */
+                if (change != 0.0f && snap_settings != NULL && snap_settings->enabled)
+                {
+                    snap_result = henka_gizmo_snap_value(change, snap_settings->scale_snap_increment, &change);
+                    if (snap_result != HENKA_SUCCESS)
+                        return snap_result;
+                }
+                scale_factor = 1.0f + change;
+            }
+            else
+            {
+                if (drag->axis_depth_change != 0.0f)
+                {
+                    const double a = henka_gizmo_axis_denominator(drag, drag->drag_start_projection);
+                    const double b = henka_gizmo_axis_denominator(drag, current_projection);
+                    if (!(a > 0.0 && b > 0.0))
+                        return HENKA_ERROR_INVALID_ARGUMENT;
+                    const double factor = current_projection * a / (drag->drag_start_projection * b);
+                    if (!isfinite(factor) || fabs(factor) > FLT_MAX)
+                        return HENKA_ERROR_NUMERIC_RANGE;
+                    scale_factor = (float)factor;
+                }
+                else
+                {
+                    scale_factor = current_projection / drag->drag_start_projection;
+                }
+            }
             if (!isfinite(scale_factor))
             {
                 return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1390,53 +1590,23 @@ henka_result henka_gizmo_apply_drag_to_transform(
 
             if (affected_scale == NULL)
             {
-                transform.scale.x = drag->drag_start_transform.scale.x * scale_factor;
-                transform.scale.y = drag->drag_start_transform.scale.y * scale_factor;
-                transform.scale.z = drag->drag_start_transform.scale.z * scale_factor;
-            }
-            else
-            {
-                *affected_scale = original_axis_scale * scale_factor;
+                transform.scale = henka_vec3_scale(drag->drag_start_transform.scale, scale_factor);
+                break;
             }
 
+            *affected_scale = original_axis_scale * scale_factor;
             minimum_scale = (snap_settings != NULL && isfinite(snap_settings->minimum_scale) &&
                 snap_settings->minimum_scale > 0.0f) ? snap_settings->minimum_scale : 0.01f;
             if (snap_settings != NULL && snap_settings->enabled)
             {
-                if (affected_scale != NULL)
-                {
-                    const float scale_sign = signbit(original_axis_scale) ? -1.0f : 1.0f;
-                    snap_result = henka_gizmo_snap_scale(
-                        fabsf(*affected_scale),
-                        snap_settings->scale_snap_increment,
-                        minimum_scale,
-                        &snapped_value);
-                    if (snap_result != HENKA_SUCCESS)
-                    {
-                        return snap_result;
-                    }
-                    *affected_scale = scale_sign * snapped_value;
-                }
-                else
-                {
-                    /* Snap one common multiplier, not the X extent into
-                     * all three extents. Nonuniform and mirrored objects
-                     * retain their original proportions and handedness. */
-                    snap_result = henka_gizmo_snap_scale(
-                        scale_factor,
-                        snap_settings->scale_snap_increment,
-                        0.05f,
-                        &snapped_value);
-                    if (snap_result != HENKA_SUCCESS)
-                    {
-                        return snap_result;
-                    }
-
-                    transform.scale = henka_vec3_scale(
-                        drag->drag_start_transform.scale, snapped_value);
-                }
+                const float scale_sign = signbit(original_axis_scale) ? -1.0f : 1.0f;
+                snap_result = henka_gizmo_snap_scale(
+                    fabsf(*affected_scale), snap_settings->scale_snap_increment, minimum_scale, &snapped_value);
+                if (snap_result != HENKA_SUCCESS)
+                    return snap_result;
+                *affected_scale = scale_sign * snapped_value;
             }
-            else if (affected_scale != NULL && fabsf(*affected_scale) < minimum_scale)
+            else if (fabsf(*affected_scale) < minimum_scale)
             {
                 *affected_scale = signbit(original_axis_scale) ? -minimum_scale : minimum_scale;
             }
@@ -1448,14 +1618,8 @@ henka_result henka_gizmo_apply_drag_to_transform(
             return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (!isfinite(transform.position.x) || !isfinite(transform.position.y) || !isfinite(transform.position.z) ||
-        !isfinite(transform.rotation.x) || !isfinite(transform.rotation.y) ||
-        !isfinite(transform.rotation.z) || !isfinite(transform.rotation.w) ||
-        !isfinite(transform.scale.x) || !isfinite(transform.scale.y) || !isfinite(transform.scale.z))
-    {
+    if (!henka_gizmo_finite_transform(transform))
         return HENKA_ERROR_NUMERIC_RANGE;
-    }
-
     *out_transform = transform;
     return HENKA_SUCCESS;
 }
