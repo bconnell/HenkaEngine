@@ -4817,6 +4817,12 @@ static float henka_scene_wrap_environment_phase(double value, double period)
     return result >= (float)period ? 0.0f : result;
 }
 
+static void henka_scene_rebase_clouds(henka_scene* scene, henka_vec2 offset)
+{
+    if (scene->environment.clouds.offset.x != offset.x) scene->cloud_carry[0] = 0.0;
+    if (scene->environment.clouds.offset.y != offset.y) scene->cloud_carry[1] = 0.0;
+}
+
 henka_result henka_scene_set_environment(
     henka_scene* scene,
     henka_scene_environment_desc environment)
@@ -4987,6 +4993,9 @@ henka_result henka_scene_set_environment(
         return HENKA_ERROR_LIMIT;
     }
 
+    if (scene->environment.time_of_day_hours != environment.time_of_day_hours)
+        scene->day_carry = 0.0;
+    henka_scene_rebase_clouds(scene, environment.clouds.offset);
     scene->environment = environment;
     if (environment.sun.enabled)
     {
@@ -5163,6 +5172,17 @@ henka_result henka_scene_get_environment(
     return HENKA_SUCCESS;
 }
 
+/* Keep only the rounding error, including across a wrap to zero.
+ * Callers stage the carry until the scene accepts the visible update. */
+static float henka_scene_advance_phase(float phase, double delta, double period, double* carry)
+{
+    double wrapped = fmod(((double)phase + *carry) + delta, period);
+    if (wrapped < 0.0) wrapped += period;
+    const float rounded = (float)wrapped;
+    *carry = wrapped - (double)rounded;
+    return rounded >= (float)period ? 0.0f : rounded;
+}
+
 henka_result henka_scene_advance_environment_time(
     henka_scene* scene,
     float delta_seconds)
@@ -5183,21 +5203,25 @@ henka_result henka_scene_advance_environment_time(
     scaled_seconds = (double)delta_seconds * (double)environment.time_scale;
     if (scaled_seconds == 0.0)
         return HENKA_SUCCESS;
-    environment.time_of_day_hours = henka_scene_wrap_environment_phase(
-        (double)environment.time_of_day_hours +
-        scaled_seconds / (double)environment.day_length_seconds * 24.0, 24.0);
+    double day = scene->day_carry;
+    double x = scene->cloud_carry[0], y = scene->cloud_carry[1];
+    environment.time_of_day_hours = henka_scene_advance_phase(environment.time_of_day_hours,
+        scaled_seconds / (double)environment.day_length_seconds * 24.0, 24.0, &day);
     if (environment.clouds.enabled)
     {
-        environment.clouds.offset.x = henka_scene_wrap_environment_phase(
-            (double)environment.clouds.offset.x +
-            scaled_seconds * (double)environment.clouds.wind.x /
-                (double)environment.clouds.horizontal_scale, 256.0);
-        environment.clouds.offset.y = henka_scene_wrap_environment_phase(
-            (double)environment.clouds.offset.y +
-            scaled_seconds * (double)environment.clouds.wind.y /
-                (double)environment.clouds.horizontal_scale, 256.0);
+        environment.clouds.offset.x = henka_scene_advance_phase(environment.clouds.offset.x,
+            scaled_seconds * environment.clouds.wind.x / environment.clouds.horizontal_scale, 256.0, &x);
+        environment.clouds.offset.y = henka_scene_advance_phase(environment.clouds.offset.y,
+            scaled_seconds * environment.clouds.wind.y / environment.clouds.horizontal_scale, 256.0, &y);
     }
-    return henka_scene_set_environment(scene, environment);
+    const henka_result result = henka_scene_set_environment(scene, environment);
+    if (result == HENKA_SUCCESS)
+    {
+        scene->day_carry = day;
+        scene->cloud_carry[0] = x;
+        scene->cloud_carry[1] = y;
+    }
+    return result;
 }
 
 static bool henka_scene_precipitation_unit(float value)
@@ -5235,6 +5259,21 @@ static bool henka_scene_precipitation_equal(const henka_scene_precipitation_desc
         p->storm_strength==q->storm_strength && p->storm_phase==q->storm_phase;
 }
 
+static void henka_scene_rebase_offset(henka_vec3 before, henka_vec3 after, double carry[3])
+{
+    if (before.x != after.x) carry[0] = 0.0;
+    if (before.y != after.y) carry[1] = 0.0;
+    if (before.z != after.z) carry[2] = 0.0;
+}
+
+static void henka_scene_rebase_precipitation(henka_scene* scene, const henka_scene_precipitation_desc* next)
+{
+    const henka_scene_precipitation_desc* old = &scene->precipitation;
+    henka_scene_rebase_offset(old->rain_offset, next->rain_offset, scene->precipitation_carry.rain);
+    henka_scene_rebase_offset(old->snow_offset, next->snow_offset, scene->precipitation_carry.snow);
+    if (old->storm_phase != next->storm_phase) scene->precipitation_carry.storm = 0.0;
+}
+
 henka_result henka_scene_set_precipitation(
     henka_scene* scene, henka_scene_precipitation_desc precipitation)
 {
@@ -5243,6 +5282,7 @@ henka_result henka_scene_set_precipitation(
     if(henka_scene_precipitation_equal(&scene->precipitation,&precipitation)) return HENKA_SUCCESS;
     if (!henka_scene_render_revision_available(scene))
         return HENKA_ERROR_LIMIT;
+    henka_scene_rebase_precipitation(scene, &precipitation);
     scene->precipitation = precipitation;
     henka_scene_bump_render_revision(scene);
     return HENKA_SUCCESS;
@@ -5258,12 +5298,12 @@ henka_result henka_scene_get_precipitation(
 }
 
 static henka_vec3 henka_scene_precipitation_advance_offset(
-    henka_vec3 offset, henka_vec2 wind, double seconds, double fall_speed)
+    henka_vec3 offset, henka_vec2 wind, double seconds, double fall_speed, double carry[3])
 {
     return (henka_vec3){
-        henka_scene_wrap_environment_phase((double)offset.x + seconds * (double)wind.x, 256.0),
-        henka_scene_wrap_environment_phase((double)offset.y - seconds * fall_speed, 256.0),
-        henka_scene_wrap_environment_phase((double)offset.z + seconds * (double)wind.y, 256.0)};
+        henka_scene_advance_phase(offset.x, seconds * (double)wind.x, 256.0, &carry[0]),
+        henka_scene_advance_phase(offset.y, -seconds * fall_speed, 256.0, &carry[1]),
+        henka_scene_advance_phase(offset.z, seconds * (double)wind.y, 256.0, &carry[2])};
 }
 
 henka_result henka_scene_advance_precipitation(
@@ -5273,30 +5313,33 @@ henka_result henka_scene_advance_precipitation(
     if (scene == NULL || !isfinite(delta_seconds) ||
         delta_seconds < -86400.0f || delta_seconds > 86400.0f)
         return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_precipitation_carry carry = scene->precipitation_carry;
     candidate = scene->precipitation;
     if (delta_seconds == 0.0f ||
         (candidate.rain == 0.0f && candidate.snow == 0.0f && candidate.storm_strength == 0.0f))
         return HENKA_SUCCESS;
     if (candidate.rain > 0.0f)
         candidate.rain_offset = henka_scene_precipitation_advance_offset(
-            candidate.rain_offset, candidate.wind, (double)delta_seconds, HENKA_PRECIPITATION_RAIN_FALL_SPEED);
+            candidate.rain_offset, candidate.wind, (double)delta_seconds, HENKA_PRECIPITATION_RAIN_FALL_SPEED, carry.rain);
     if (candidate.snow > 0.0f)
         candidate.snow_offset = henka_scene_precipitation_advance_offset(
-            candidate.snow_offset, candidate.wind, (double)delta_seconds, HENKA_PRECIPITATION_SNOW_FALL_SPEED);
+            candidate.snow_offset, candidate.wind, (double)delta_seconds, HENKA_PRECIPITATION_SNOW_FALL_SPEED, carry.snow);
     if (candidate.storm_strength > 0.0f)
-        candidate.storm_phase = henka_scene_wrap_environment_phase(
-            (double)candidate.storm_phase + (double)delta_seconds, 16.0);
+        candidate.storm_phase = henka_scene_advance_phase(
+            candidate.storm_phase, delta_seconds, 16.0, &carry.storm);
     /* Advancing rain/snow offsets and flash phase affects presentation only.
      * Keep the general render revision contract but do not invalidate the
      * weather-free surface history or selection just for moving droplets.
      * Explicit authored weather edits retain the full content revision. */
     if (!henka_scene_precipitation_is_valid(&candidate))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (henka_scene_precipitation_equal(&scene->precipitation, &candidate))
-        return HENKA_SUCCESS;
-    if (!henka_scene_bump_camera_revision(scene))
-        return HENKA_ERROR_LIMIT;
-    scene->precipitation = candidate;
+    if (!henka_scene_precipitation_equal(&scene->precipitation, &candidate))
+    {
+        if (!henka_scene_bump_camera_revision(scene))
+            return HENKA_ERROR_LIMIT;
+        scene->precipitation = candidate;
+    }
+    scene->precipitation_carry = carry;
     return HENKA_SUCCESS;
 }
 
@@ -5375,10 +5418,15 @@ henka_result henka_scene_weather_sample(const henka_scene_weather_key* keys,
     { *out=left->state; return HENKA_SUCCESS; }
     right=lo<count ? &keys[lo] : &keys[0];
     right_tick=lo<count ? right->tick : loop_period;
-    fraction=(double)(tick-left->tick)/(double)(right_tick-left->tick);
+    /* Evaluate from the nearer endpoint so the final interior ticks
+     * never round up to a completed fade. Smoothstep is symmetric. */
+    const uint64_t elapsed=tick-left->tick, remaining=right_tick-tick;
+    const bool reverse=remaining<elapsed;
+    fraction=(double)(reverse?remaining:elapsed)/(double)(right_tick-left->tick);
     if (left->curve==HENKA_SCENE_WEATHER_SMOOTH)
         fraction=fraction*fraction*(3.0-2.0*fraction);
-    result=henka_scene_weather_interpolate(&left->state,&right->state,(float)fraction);
+    result=reverse ? henka_scene_weather_interpolate(&right->state,&left->state,(float)fraction) :
+        henka_scene_weather_interpolate(&left->state,&right->state,(float)fraction);
     if (!henka_scene_weather_state_valid(&result)) return HENKA_ERROR_NUMERIC_RANGE;
     *out=result; return HENKA_SUCCESS;
 }
@@ -5412,6 +5460,8 @@ henka_result henka_scene_apply_weather(henka_scene* scene,const henka_scene_weat
     if (!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
     /* All changed fields have already passed the same domain validators
      * as the individual setters. No solar or derived light state changes. */
+    henka_scene_rebase_clouds(scene, weather->clouds.offset);
+    henka_scene_rebase_precipitation(scene, &weather->precipitation);
     scene->environment.clouds=weather->clouds;
     scene->environment.aerial_perspective_density=weather->aerial_perspective_density;
     scene->precipitation=weather->precipitation;

@@ -102,6 +102,63 @@ int main(void)
             CHECK(near(sample.precipitation.rain,((float)i+0.5f)/255.0f));
         }
     }
+    /* Real-time evening clock at 120 Hz, slow positive and negative wind.
+     * Each individual frame is smaller than a float step at these phases. */
+    environment.mode=HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+    environment.time_of_day_enabled=true;
+    environment.day_length_seconds=86400.0f;
+    environment.time_of_day_hours=20.0f;
+    environment.clouds=henka_scene_cloud_default();
+    environment.clouds.enabled=true;
+    environment.clouds.offset=(henka_vec2){200.0f,200.0f};
+    environment.clouds.horizontal_scale=10000.0f;
+    environment.clouds.wind=(henka_vec2){1.0f,-1.0f};
+    OK(henka_scene_set_environment(scene,environment));
+    henka_scene_precipitation_desc rain={0},observed;
+    rain.rain=1.0f;
+    rain.snow=1.0f;
+    rain.wind=(henka_vec2){0.0001f,-0.0001f};
+    rain.rain_offset=rain.snow_offset=(henka_vec3){200.0f,0.0f,200.0f};
+    OK(henka_scene_set_precipitation(scene,rain));
+    for (int i=0;i<1200;++i)
+    {
+        OK(henka_scene_advance_environment_time(scene,1.0f/120.0f));
+        OK(henka_scene_advance_precipitation(scene,1.0f/120.0f));
+    }
+    OK(henka_scene_get_environment(scene,&after));
+    OK(henka_scene_get_precipitation(scene,&observed));
+    fprintf(stderr,"Evening %.9g clouds %.9g %.9g rain %.9g snow %.9g\n",
+        after.time_of_day_hours,after.clouds.offset.x,after.clouds.offset.y,observed.rain_offset.x,observed.snow_offset.z);
+    CHECK(after.time_of_day_hours==20.0f+10.0f/3600.0f);
+    CHECK(after.clouds.offset.x==200.001f && after.clouds.offset.y==199.999f);
+    CHECK(observed.rain_offset.x==200.001f && observed.snow_offset.z==199.999f);
+    OK(henka_scene_advance_environment_time(scene,-10.0f));
+    OK(henka_scene_get_environment(scene,&after));
+    CHECK(after.time_of_day_hours==20.0f && after.clouds.offset.x==200.0f);
+    /* Failed updates must not leak a fractional step into a later frame. */
+    revision=scene->render_revision;
+    scene->render_revision=UINT64_MAX;
+    const double day_before=scene->day_carry;
+    const double cloud_before=scene->cloud_carry[0];
+    const double rain_before=scene->precipitation_carry.rain[0];
+    CHECK(henka_scene_advance_environment_time(scene,0.0625f)==HENKA_ERROR_LIMIT);
+    CHECK(henka_scene_advance_precipitation(scene,0.0625f)==HENKA_ERROR_LIMIT);
+    CHECK(scene->day_carry==day_before && scene->cloud_carry[0]==cloud_before);
+    CHECK(scene->precipitation_carry.rain[0]==rain_before);
+    scene->render_revision=revision;
+    OK(henka_scene_advance_environment_time(scene,0.0625f));
+    OK(henka_scene_advance_precipitation(scene,0.0625f));
+    OK(henka_scene_get_weather(scene,&current));
+    current.clouds.offset.x=180.0f;
+    current.precipitation.rain_offset.x=180.0f;
+    OK(henka_scene_apply_weather(scene,&current));
+    CHECK(scene->cloud_carry[0]==0.0 && scene->precipitation_carry.rain[0]==0.0);
+    CHECK(scene->cloud_carry[1]!=0.0 && scene->precipitation_carry.snow[2]!=0.0);
+    keys[0].state.precipitation.rain=1.0f;
+    keys[1].state.precipitation.rain=0.0f;
+    keys[1].tick=UINT64_MAX;
+    OK(henka_scene_weather_sample(keys,2,0,UINT64_MAX-1U,&sample));
+    CHECK(sample.precipitation.rain>0.0f && sample.precipitation.rain<1e-18f);
     result=0;
 cleanup:
     if (scene) henka_scene_destroy(scene);
