@@ -25,6 +25,7 @@ typedef struct henka_prefab_entry
     henka_entity source_selection_owner;
     size_t parent_index;
     size_t selection_owner_index;
+    bool delegates_interaction;
     char* name;
     char* tag;
     char* material_name;
@@ -384,6 +385,18 @@ henka_result henka_prefab_create_from_scene(
             henka_prefab_destroy(prefab);
             henka_free(members);
             return result;
+        }
+        henka_entity proxy = HENKA_INVALID_ENTITY;
+        result = henka_scene_get_entity_interaction_proxy_parent(source_scene, entity, &proxy);
+        entry->delegates_interaction = proxy != HENKA_INVALID_ENTITY;
+        if (result != HENKA_SUCCESS || (entry->delegates_interaction &&
+            (entity == root_entity || proxy != entry->source_parent || interaction.enabled ||
+                henka_scene_is_entity_helper(source_scene, entity) ||
+                henka_scene_is_entity_helper(source_scene, proxy))))
+        {
+            henka_prefab_destroy(prefab);
+            henka_free(members);
+            return HENKA_ERROR_INVALID_STATE;
         }
         result = henka_prefab_duplicate_text(info.name, &entry->name);
         if (result != HENKA_SUCCESS)
@@ -995,7 +1008,7 @@ static henka_result henka_prefab_save_entry(
     const henka_prefab* prefab,
     const henka_asset_manager* asset_manager,
     henka_settings* settings,
-    size_t index)
+    size_t index, int version)
 {
     const henka_prefab_entry* entry;
     henka_asset_metadata metadata;
@@ -1075,6 +1088,8 @@ static henka_result henka_prefab_save_entry(
     HENKA_PREFAB_SAVE_ENTRY_FLOAT("bounds.extents.y", entry->local_bounds.extents.y);
     HENKA_PREFAB_SAVE_ENTRY_FLOAT("bounds.extents.z", entry->local_bounds.extents.z);
     HENKA_PREFAB_SAVE_ENTRY_BOOL("interaction.enabled", entry->interaction.enabled);
+    if (version >= 2)
+        HENKA_PREFAB_SAVE_ENTRY_BOOL("interaction.delegate_parent", entry->delegates_interaction);
     HENKA_PREFAB_SAVE_ENTRY_FLOAT("interaction.max_distance", entry->interaction.max_distance);
 #undef HENKA_PREFAB_SAVE_ENTRY_BOOL
 #undef HENKA_PREFAB_SAVE_ENTRY_FLOAT
@@ -1328,7 +1343,7 @@ static bool henka_prefab_load_entry(
     henka_asset_manager* asset_manager,
     henka_shader* inline_material_shader,
     const henka_settings* settings,
-    size_t index)
+    size_t index, int version)
 {
     henka_prefab_entry* entry;
     uint64_t value;
@@ -1403,6 +1418,9 @@ static bool henka_prefab_load_entry(
     HENKA_PREFAB_LOAD_ENTRY_FLOAT("bounds.extents.y", entry->local_bounds.extents.y);
     HENKA_PREFAB_LOAD_ENTRY_FLOAT("bounds.extents.z", entry->local_bounds.extents.z);
     HENKA_PREFAB_LOAD_ENTRY_BOOL("interaction.enabled", entry->interaction.enabled);
+    entry->delegates_interaction = false;
+    if (version >= 2)
+        HENKA_PREFAB_LOAD_ENTRY_BOOL("interaction.delegate_parent", entry->delegates_interaction);
     HENKA_PREFAB_LOAD_ENTRY_FLOAT("interaction.max_distance", entry->interaction.max_distance);
 #undef HENKA_PREFAB_LOAD_ENTRY_BOOL
 #undef HENKA_PREFAB_LOAD_ENTRY_FLOAT
@@ -1544,6 +1562,9 @@ henka_result henka_prefab_save_file(
         henka_free(identity_path);
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    int version = 1;
+    for (index = 0U; index < prefab->entity_count; ++index)
+        if (prefab->entries[index].delegates_interaction) version = (int)HENKA_PREFAB_ASSET_FORMAT_VERSION;
     result = henka_path_resolve_confined(
         project_root, identity_path, &resolved_path);
     if (result == HENKA_SUCCESS)
@@ -1553,7 +1574,7 @@ henka_result henka_prefab_save_file(
     if (result == HENKA_SUCCESS)
     {
         result = henka_settings_set_int(
-            settings, "prefab.format_version", HENKA_PREFAB_ASSET_FORMAT_VERSION);
+            settings, "prefab.format_version", version);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -1592,7 +1613,7 @@ henka_result henka_prefab_save_file(
             break;
         }
         result = henka_prefab_save_entry(
-            prefab, asset_manager, settings, index);
+            prefab, asset_manager, settings, index, version);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -1609,6 +1630,53 @@ static int henka_prefab_compare_source_ids(const void* left, const void* right)
     const henka_prefab_source_id a = *(const henka_prefab_source_id*)left;
     const henka_prefab_source_id b = *(const henka_prefab_source_id*)right;
     return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/* Reuse the sorted ID workspace for a linear walk of parent chains.
+ * A visiting parent belongs to the current walk, so revisiting it is a
+ * cycle. Completed walks end at the single declared root. */
+static bool henka_prefab_validate_parents(const henka_settings* settings,
+    size_t count, size_t root, uint64_t* parents)
+{
+    const uint64_t visiting = UINT64_MAX - 1U;
+    const uint64_t complete = UINT64_MAX;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        char key[128];
+        uint64_t parent;
+        if (!henka_prefab_make_key(key, sizeof(key), i, "parent_index") ||
+            !henka_prefab_settings_get_u64(settings, key, &parent)) return false;
+        if (i == root)
+        {
+            if (parent != UINT64_MAX && parent != SIZE_MAX) return false;
+            parents[i] = complete;
+        }
+        else
+        {
+            if (parent >= count) return false;
+            parents[i] = parent;
+        }
+    }
+    for (size_t i = 0U; i < count; ++i)
+    {
+        size_t current = i;
+        uint64_t prior = visiting;
+        while (parents[current] < visiting)
+        {
+            const size_t next = (size_t)parents[current];
+            parents[current] = prior;
+            prior = current;
+            current = next;
+        }
+        if (parents[current] != complete) return false;
+        while (prior != visiting)
+        {
+            const size_t at = (size_t)prior;
+            prior = parents[at];
+            parents[at] = complete;
+        }
+    }
+    return true;
 }
 
 henka_result henka_prefab_load_file(
@@ -1660,9 +1728,8 @@ henka_result henka_prefab_load_file(
     {
         goto load_cleanup;
     }
-    if (!henka_settings_has_key(settings, "prefab.format_version") ||
-        henka_settings_get_int(settings, "prefab.format_version", 0) !=
-            (int)HENKA_PREFAB_ASSET_FORMAT_VERSION ||
+    const int version = henka_settings_get_int(settings, "prefab.format_version", 0);
+    if ((version != 1 && version != (int)HENKA_PREFAB_ASSET_FORMAT_VERSION) ||
         !henka_prefab_settings_get_u64(
             settings, "prefab.revision", &value) || value == 0U ||
         !henka_prefab_settings_get_u64(
@@ -1739,6 +1806,11 @@ henka_result henka_prefab_load_file(
             goto load_cleanup;
         }
     }
+    if (!henka_prefab_validate_parents(settings, entity_count, root_index, source_ids))
+    {
+        result = HENKA_ERROR_INVALID_ARGUMENT;
+        goto load_cleanup;
+    }
     henka_free(source_ids);
     source_ids = NULL;
     result = henka_prefab_allocate_loaded(entity_count, &prefab);
@@ -1762,7 +1834,7 @@ henka_result henka_prefab_load_file(
                 asset_manager,
                 inline_material_shader,
                 settings,
-                index))
+                index, version))
         {
             result = HENKA_ERROR_ASSET_SOURCE;
             goto load_cleanup;
@@ -1775,6 +1847,17 @@ henka_result henka_prefab_load_file(
         }
         if (prefab->entries[index].selection_owner_index != SIZE_MAX &&
             prefab->entries[index].selection_owner_index >= entity_count)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto load_cleanup;
+        }
+    }
+    for (index = 0U; index < entity_count; ++index)
+    {
+        const henka_prefab_entry* entry = &prefab->entries[index];
+        if (entry->delegates_interaction && (entry->parent_index == SIZE_MAX ||
+            entry->interaction.enabled || ((entry->flags | prefab->entries[entry->parent_index].flags)
+                & HENKA_SCENE_ENTITY_FLAG_HELPER) != 0U))
         {
             result = HENKA_ERROR_INVALID_ARGUMENT;
             goto load_cleanup;
@@ -2559,6 +2642,24 @@ static bool henka_prefab_instance_membership_matches(
     return true;
 }
 
+/* Matching source IDs alone cannot establish matching hierarchy. A source
+ * edit can move an existing member without changing the mapping order.
+ * Preserve the root's external placement; compare only internal links. */
+static bool henka_prefab_instance_hierarchy_matches(const henka_prefab_instance* instance)
+{
+    if (instance->root_index != instance->prefab->root_index) return false;
+    for (size_t i=0U;i<instance->entity_count;++i)
+    {
+        if (i==instance->root_index) continue;
+        const size_t desired=instance->prefab->entries[i].parent_index;
+        henka_entity parent=HENKA_INVALID_ENTITY;
+        if (desired>=instance->entity_count ||
+            henka_scene_get_entity_parent(instance->target_scene,instance->entities[i],&parent)!=HENKA_SUCCESS ||
+            parent!=instance->entities[desired]) return false;
+    }
+    return true;
+}
+
 static henka_result henka_prefab_instance_reconcile_membership(
     henka_prefab_instance* instance)
 {
@@ -2768,6 +2869,11 @@ static henka_result henka_prefab_instance_reconcile_membership(
                 new_entities[entry->parent_index];
         }
 
+        /* Release the prior pin only on the private reconciliation clone.
+         * Ordinary refresh installs the new link after hierarchy changes. */
+        result = henka_scene_set_entity_interaction_proxy_parent(
+            candidate_scene, new_entities[index], HENKA_INVALID_ENTITY);
+        if (result != HENKA_SUCCESS) goto reconcile_failed;
         result = henka_scene_set_entity_parent(
             candidate_scene,
             new_entities[index],
@@ -3090,7 +3196,9 @@ henka_result henka_prefab_instance_refresh(henka_prefab_instance* instance)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (!henka_prefab_instance_membership_matches(instance))
+    if (!henka_prefab_instance_membership_matches(instance) ||
+        (instance->prefab_revision != prefab_revision &&
+            !henka_prefab_instance_hierarchy_matches(instance)))
     {
         return henka_prefab_instance_reconcile_membership(instance);
     }
@@ -3285,6 +3393,9 @@ henka_result henka_prefab_instance_refresh(henka_prefab_instance* instance)
         updates[index].transform = entry->local_transform;
         updates[index].visible = entry->visible;
         updates[index].interaction = entry->interaction;
+        updates[index].apply_interaction_proxy_parent = true;
+        updates[index].interaction_proxy_parent = entry->delegates_interaction
+            ? instance->entities[entry->parent_index] : HENKA_INVALID_ENTITY;
         updates[index].apply_material = entry->has_explicit_material &&
             entry->material_asset == NULL;
         updates[index].material = entry->material;
@@ -3903,6 +4014,8 @@ static bool henka_prefab_get_transaction_mutation_count(
             (entry->selection_owner_index != SIZE_MAX &&
                 entry->selection_owner_index != index &&
                 !henka_prefab_add_mutation_count(&mutation_count, 1U)) ||
+            (entry->delegates_interaction &&
+                !henka_prefab_add_mutation_count(&mutation_count, 1U)) ||
             (entry->parent_index != SIZE_MAX &&
                 !henka_prefab_add_mutation_count(&mutation_count, 1U)))
         {
@@ -4202,6 +4315,9 @@ static henka_result henka_prefab_instantiate_internal(
                 entities[index],
                 entities[parent_index],
                 HENKA_SCENE_PARENT_KEEP_LOCAL);
+            if (result == HENKA_SUCCESS && prefab->entries[index].delegates_interaction)
+                result = henka_scene_set_entity_interaction_proxy_parent(
+                    target_scene, entities[index], entities[parent_index]);
             if (result == HENKA_SUCCESS)
             {
                 continue;

@@ -137,5 +137,10 @@ henka_result henka_camera_world_to_screen(
     float* out_depth);
 void henka_camera_move_fly(henka_camera* camera, const struct henka_engine* engine, double delta_seconds);
 void henka_camera_apply_mouse_look(henka_camera* camera, float delta_yaw_radians, float delta_pitch_radians);
+/* Signed normalized look axes, independent of any input device. The vector is
+ * normalized when necessary, so diagonal input cannot exceed the requested
+ * angular speed. Time is in seconds; invalid input leaves the camera intact. */
+henka_result henka_camera_apply_directional_look(henka_camera* camera,
+    float yaw_axis, float pitch_axis, float radians_per_second, double delta_seconds);
 
 #endif

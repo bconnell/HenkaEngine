@@ -74,6 +74,7 @@
 #include "view_compass.h"
 #include "scene_hierarchy_projection.h"
 #include "transform_inspector.h"
+#include "play_navigation.h"
 
 static void sandbox3d_idle_wait(void)
 {
@@ -14586,13 +14587,18 @@ static void sandbox3d_update_game_authoring(
         sandbox3d_game_authoring_query_interaction(state->game_authoring,interaction_ray,player_id,&predicted)==HENKA_SUCCESS &&
         predicted.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
         sandbox3d_project_dialogue_has_target(&state->editor_dialogue,predicted.document_id);
-    if (state->editor_play_controller_active && gameplay_input && !(interaction_pressed && state->editor_dialogue.binding_count) &&
-        (henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_RIGHT) ||
-         henka_engine_is_mouse_captured(engine)))
+    if (state->editor_play_controller_active && gameplay_input && !(interaction_pressed && state->editor_dialogue.binding_count))
     {
-        const henka_vec2 delta=henka_input_get_mouse_delta(engine);
-        henka_camera_apply_mouse_look(&state->camera,-delta.x*sandbox3d_get_mouse_sensitivity(state),
-            -delta.y*sandbox3d_get_mouse_sensitivity(state));
+        if (henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_RIGHT) ||
+            henka_engine_is_mouse_captured(engine))
+        {
+            const henka_vec2 delta=henka_input_get_mouse_delta(engine);
+            henka_camera_apply_mouse_look(&state->camera,-delta.x*sandbox3d_get_mouse_sensitivity(state),
+                -delta.y*sandbox3d_get_mouse_sensitivity(state));
+        }
+        if (sandbox3d_play_keyboard_look_held(engine) &&
+            sandbox3d_play_keyboard_look(&state->camera,engine,delta_seconds)!=HENKA_SUCCESS)
+            sandbox3d_set_status(state,true,"Play keyboard navigation input was invalid.");
     }
     (void)henka_scene_set_camera(state->scene,&state->camera);
     (void)sandbox3d_game_authoring_set_play_input_context(

@@ -1327,6 +1327,35 @@ void henka_camera_apply_mouse_look(henka_camera* camera, float delta_yaw_radians
     camera->pitch_radians = next_pitch;
 }
 
+henka_result henka_camera_apply_directional_look(henka_camera* camera,
+    float yaw_axis, float pitch_axis, float radians_per_second, double delta_seconds)
+{
+    if (!henka_camera_is_valid(camera) || !isfinite(yaw_axis) || !isfinite(pitch_axis) ||
+        fabsf(yaw_axis) > 1.0f || fabsf(pitch_axis) > 1.0f ||
+        !isfinite(radians_per_second) || radians_per_second < 0.0f ||
+        !isfinite(delta_seconds) || delta_seconds < 0.0)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if ((yaw_axis == 0.0f && pitch_axis == 0.0f) || radians_per_second == 0.0f || delta_seconds == 0.0)
+    {
+        return HENKA_SUCCESS;
+    }
+    const double length = hypot((double)yaw_axis, (double)pitch_axis);
+    const double scale = ((double)radians_per_second * delta_seconds) / fmax(1.0, length);
+    const double yaw = (double)yaw_axis * scale;
+    const double pitch = (double)pitch_axis * scale;
+    if (!isfinite(yaw) || !isfinite(pitch) || fabs(yaw) > FLT_MAX || fabs(pitch) > FLT_MAX)
+    {
+        return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    henka_camera candidate = *camera;
+    henka_camera_apply_mouse_look(&candidate, (float)yaw, (float)pitch);
+    if (!henka_camera_is_valid(&candidate)) return HENKA_ERROR_NUMERIC_RANGE;
+    *camera = candidate;
+    return HENKA_SUCCESS;
+}
+
 void henka_camera_move_fly(henka_camera* camera, const struct henka_engine* engine, double delta_seconds)
 {
 #if defined(HENKA_RUNTIME_HEADLESS)

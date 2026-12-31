@@ -29,6 +29,7 @@ $roadmap = Get-RepositoryText "docs/roadmap.md"
 $editorUi = Get-RepositoryText "docs/ui.md"
 $editorControls = Get-RepositoryText "docs/editor-controls.md"
 $mcpQaHarness = Get-RepositoryText "docs/mcp-qa-harness.md"
+$mcpServerSource = Get-RepositoryText "examples/sandbox3d/mcp_server.c"
 $completionMatrix = Get-RepositoryText "docs/engine-completion-matrix.md"
 $codingStandard = Get-RepositoryText "docs/coding-standard.md"
 $actionApi = Get-RepositoryText "docs/action-api.md"
@@ -366,13 +367,27 @@ if (-not $transformInspectorSection.Success -or
 $visualEvidenceSection = [regex]::Match(
     $mcpQaHarness,
     '(?ms)^## Visual evidence boundary\s*\r?\n(.*?)(?=^##\s|\z)')
+# The visual boundary follows the actual product dispatch scope, not a frozen
+# sentence from the pre-capture adapter. Require both transports, the shared
+# native authority, presentation acceptance, and scene persistence safeguards.
+foreach ($tool in @('henka.capture_frame', 'henka.capture_status', 'henka.save_scene', 'henka.reload_scene')) {
+    $dispatchPattern = 'strcmp\(tool_name,\s*"' + [regex]::Escape($tool) + '"\)'
+    if ($mcpServerSource -notmatch $dispatchPattern -or $mcpQaHarness -notmatch [regex]::Escape($tool)) {
+        Add-Finding "docs/mcp-qa-harness.md: native MCP dispatch and documentation must agree for $tool"
+    }
+}
+$visualBoundary = $visualEvidenceSection.Groups[1].Value
 if (-not $visualEvidenceSection.Success -or
-    $visualEvidenceSection.Groups[1].Value -notmatch '(?i)MCP adapter' -or
-    $visualEvidenceSection.Groups[1].Value -notmatch '(?i)application-owned framebuffer' -or
-    $visualEvidenceSection.Groups[1].Value -notmatch '(?i)capture_visual_evidence_windows\.ps1' -or
-    $visualEvidenceSection.Groups[1].Value -notmatch '(?i)visual acceptance' -or
-    $visualEvidenceSection.Groups[1].Value -notmatch '(?i)does not add framebuffer-capture, save, or reload\s+operations to the adapter') {
-    Add-Finding "docs/mcp-qa-harness.md: distinguish MCP capture scope from packaged application-owned framebuffer evidence and visual acceptance"
+    $visualBoundary -notmatch '(?i)MCP adapter exposes launcher-authorized tracked capture' -or
+    $visualBoundary -notmatch '(?i)application-owned framebuffer' -or
+    $visualBoundary -notmatch '(?i)separate file-request transport' -or
+    $visualBoundary -notmatch '(?i)share the\s+native renderer queue' -or
+    $visualBoundary -notmatch '(?i)neither is desktop capture' -or
+    $visualBoundary -notmatch '(?i)capture_visual_evidence_windows\.ps1' -or
+    $visualBoundary -notmatch '(?i)does not\s+establish visual acceptance' -or
+    $visualBoundary -notmatch '(?i)normal product persistence and dirty-scene\s+confirmation' -or
+    $mcpQaHarness -match '(?i)Framebuffer capture is not exposed by the MCP adapter|does not add framebuffer-capture, save, or reload\s+operations to the adapter') {
+    Add-Finding "docs/mcp-qa-harness.md: distinguish live MCP capture and persistence from packaged application-owned framebuffer evidence and visual acceptance"
 }
 
 $sceneDocumentVersionMatch = [regex]::Match(

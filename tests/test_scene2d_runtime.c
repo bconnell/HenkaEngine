@@ -178,6 +178,26 @@ static int test_camera_profile(void)
     henka_vec2 screen;
     OK(henka_camera2d_world_to_screen(&view,viewport,(henka_vec2){0,0},&screen));
     CHECK(close_to(screen.x,roundf(screen.x)) && close_to(screen.y,roundf(screen.y)));
+    /* The clamped midpoint lies on the pixel grid at seven pixels/unit.
+     * The float lens cannot represent 600/7 exactly. */
+    henka_camera2d_profile small=p;
+    small.pixels_per_unit=7.0f;
+    small.integer_zoom=1U;
+    small.bounds=(henka_camera2d_bounds){{0,0},{2,2}};
+    OK(henka_camera2d_apply_profile(&original,viewport,&small,false,
+        (henka_vec2){0,0},(henka_vec2){0,0},0,&continuous,&view));
+    CHECK(view.position.x==1.0f && view.position.y==1.0f);
+    OK(henka_camera2d_world_to_screen(&view,viewport,(henka_vec2){0,0},&screen));
+    CHECK(screen.x==393.0f && screen.y==307.0f);
+    prior=view;
+    const henka_camera2d_viewport odd={801,601};
+    CHECK(henka_camera2d_apply_profile(&original,odd,&small,false,
+        (henka_vec2){0,0},(henka_vec2){0,0},0,&continuous,&view)==HENKA_ERROR_NUMERIC_RANGE);
+    CHECK(view.position.x==prior.position.x && view.position.y==prior.position.y);
+    small.bounds=(henka_camera2d_bounds){{0,0},{1,1}};
+    OK(henka_camera2d_apply_profile(&original,odd,&small,false,
+        (henka_vec2){0,0},(henka_vec2){0,0},0,&continuous,&view));
+    CHECK(view.position.x==0.5f && view.position.y==0.5f);
     prior=view;
     henka_camera2d_profile impossible=p;
     impossible.bounds=(henka_camera2d_bounds){{0.001f,0.001f},{0.001f,0.001f}};

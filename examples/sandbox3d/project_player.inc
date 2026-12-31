@@ -10,6 +10,7 @@
 #include "project_screen_runtime.h"
 #include "project_residence_clock.h"
 #include "project_exhaust_player.h"
+#include "play_navigation.h"
 
 /* Application-owned automation observes the actual current controller/camera,
  * never a synthetic input or a separate gameplay authority. Only changed
@@ -685,6 +686,7 @@ static bool sandbox3d_project_player_route_input_held(henka_engine* engine)
         henka_input_action_is_down(engine,HENKA_INPUT_ACTION_MOVE_RIGHT) ||
         henka_input_action_is_down(engine,HENKA_INPUT_ACTION_MOVE_UP) ||
         henka_input_action_is_down(engine,HENKA_INPUT_ACTION_MOVE_DOWN) ||
+        sandbox3d_play_keyboard_look_held(engine) || sandbox3d_play_capture_key(engine,false) ||
         henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_RIGHT);
 }
 
@@ -985,6 +987,13 @@ static henka_result sandbox3d_project_player_travel_frame(henka_engine* engine,
 #include "project_air_hockey_player.inc"
 #include "project_foosball_player.inc"
 
+/* Capture is a temporary gameplay affordance, never a modal, route or
+ * recreational input owner. Failed release stops before changing authority. */
+static henka_result sandbox3d_project_player_release_look(henka_engine* engine)
+{
+    return henka_engine_is_mouse_captured(engine)?henka_engine_set_mouse_capture(engine,false):HENKA_SUCCESS;
+}
+
 static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed, void* data)
 {
     sandbox3d_project_player* player = data;
@@ -1027,6 +1036,13 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         }
         player->route_render_pending=false;
     }
+    if (player->check || player->travel_route || player->pool_mode || player->air_hockey_mode ||
+        player->foosball_mode || sandbox3d_project_dialogue_captures(&player->dialogue) ||
+        player->route_release_input || player->table_exit_release)
+    {
+        player->result=sandbox3d_project_player_release_look(engine);
+        if(player->result!=HENKA_SUCCESS){henka_engine_request_exit(engine);return;}
+    }
     if (player->travel_route)
     {
         player->result=sandbox3d_project_player_travel_frame(engine,player,scene,elapsed);
@@ -1060,11 +1076,18 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
     const bool route_neutral=player->route_release_input||player->table_exit_release;
     const bool modal_at_start=sandbox3d_project_dialogue_captures(&player->dialogue);
     const bool escape_pressed=henka_input_was_key_pressed(engine,HENKA_KEY_ESCAPE);
+    const bool capture_release_frame=escape_pressed && !modal_at_start && henka_engine_is_mouse_captured(engine);
+    if(capture_release_frame)
+    {
+        henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
+        player->result=sandbox3d_project_player_release_look(engine);
+        if(player->result!=HENKA_SUCCESS){henka_engine_request_exit(engine);return;}
+    }
     /* The engine's post-update Escape fallback must not exit the player
      * after the modal consumes cancellation, including failed layout. */
     if (modal_at_start && escape_pressed)
         henka_input_consume_key_press(engine,HENKA_KEY_ESCAPE);
-    const bool interaction_pressed=!player->check && !modal_at_start && !route_neutral &&
+    const bool interaction_pressed=!player->check && !modal_at_start && !route_neutral && !capture_release_frame &&
         henka_input_action_was_pressed(engine,HENKA_INPUT_ACTION_INTERACT);
     /* In an opted-in project F resolves before movement this frame;
      * a simultaneous movement/look input cannot move the opening target
@@ -1090,7 +1113,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         henka_engine_request_exit(engine);
         return;
     }
-    if (escape_pressed && !modal_at_start)
+    if (escape_pressed && !modal_at_start && !capture_release_frame)
     {
         player->progress_exit_requested=true;
         sandbox3d_project_residence_pause(&player->residence);
@@ -1110,22 +1133,34 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         henka_camera_set_aspect_ratio(&camera, (float)width / (float)height);
         player->result = sandbox3d_game_authoring_get_player_eye(
             player->coordinator, &player_id, &camera.position);
-        if (player->result == HENKA_SUCCESS && !player->check && !modal_at_start && !dialogue_interaction_frame && !route_neutral)
+        if (player->result == HENKA_SUCCESS && !player->check && !modal_at_start && !dialogue_interaction_frame && !route_neutral && !capture_release_frame)
         {
-            if (henka_input_is_mouse_button_down(engine, HENKA_MOUSE_BUTTON_RIGHT))
+            if(sandbox3d_play_capture_key(engine,true))
+            {
+                const bool enable=!henka_engine_is_mouse_captured(engine);
+                const henka_result toggle=henka_engine_set_mouse_capture(engine,enable);
+                if(toggle!=HENKA_SUCCESS)
+                {
+                    fprintf(stderr,"Standalone mouse capture change unavailable (%s). Keyboard look remains available.\n",henka_result_to_string(toggle));
+                    if(!enable)player->result=toggle;
+                }
+            }
+            else if (henka_input_is_mouse_button_down(engine, HENKA_MOUSE_BUTTON_RIGHT) || henka_engine_is_mouse_captured(engine))
             {
                 const henka_vec2 delta = henka_input_get_mouse_delta(engine);
                 henka_camera_apply_mouse_look(&camera, -delta.x * g_default_mouse_look_sensitivity,
                     -delta.y * g_default_mouse_look_sensitivity);
             }
-            if (player_id == HENKA_INVALID_SCENE_DOCUMENT_ID)
+            if (player->result==HENKA_SUCCESS && sandbox3d_play_keyboard_look_held(engine))
+                player->result = sandbox3d_play_keyboard_look(&camera, engine, elapsed);
+            if (player->result == HENKA_SUCCESS && player_id == HENKA_INVALID_SCENE_DOCUMENT_ID)
                 henka_camera_move_fly(&camera, engine, elapsed);
         }
         if (player->result == HENKA_SUCCESS) player->result = henka_scene_set_camera(scene, &camera);
     }
     if (player->result == HENKA_SUCCESS)
         player->result = sandbox3d_game_authoring_set_play_input_context(
-            player->coordinator, (modal_at_start || route_neutral)?NULL:sandbox3d_query_game_authoring_input, engine, camera.position);
+            player->coordinator, (modal_at_start || route_neutral || capture_release_frame)?NULL:sandbox3d_query_game_authoring_input, engine, camera.position);
     if (player->result == HENKA_SUCCESS && interaction_pressed)
     {
         sandbox3d_play_interaction_target target = {0};
@@ -1195,6 +1230,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         }
         if(open_foos)
         {
+            if(player->result==HENKA_SUCCESS)player->result=sandbox3d_project_player_release_look(engine);
             if(player->result==HENKA_SUCCESS)player->result=sandbox3d_foosball_frame(engine,player,scene,elapsed);
             if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
             else player->submitted=true;
@@ -1202,6 +1238,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         }
         if(open_air)
         {
+            if(player->result==HENKA_SUCCESS)player->result=sandbox3d_project_player_release_look(engine);
             if(player->result==HENKA_SUCCESS)player->result=sandbox3d_air_hockey_frame(engine,player,scene,elapsed);
             if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
             else player->submitted=true;
@@ -1209,6 +1246,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         }
         if(open_pool)
         {
+            if(player->result==HENKA_SUCCESS)player->result=sandbox3d_project_player_release_look(engine);
             if(player->result==HENKA_SUCCESS)player->result=sandbox3d_pool_frame(engine,player,scene,elapsed);
             if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
             else player->submitted=true;
@@ -1230,7 +1268,8 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
                         /* Account the preceding frame's simulation debt
                          * without applying its input or advancing the newly
                          * acquired path before the initial pose is rendered. */
-                        player->result=sandbox3d_game_authoring_advance_play(player->coordinator,elapsed);
+                        if(player->result==HENKA_SUCCESS)player->result=sandbox3d_project_player_release_look(engine);
+                        if(player->result==HENKA_SUCCESS)player->result=sandbox3d_game_authoring_advance_play(player->coordinator,elapsed);
                         if(player->result==HENKA_SUCCESS && player->travel_rig)
                             player->result=sandbox3d_route_visual_rig_validate(player->travel_rig);
                         if(player->result==HENKA_SUCCESS && player->travel_rig)
@@ -1244,7 +1283,12 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
                     }
                 }
                 else player->result=sandbox3d_project_player_transition(engine,player,route,&changed);
-                if (changed) return;
+                if (changed)
+                {
+                    if(player->result==HENKA_SUCCESS)player->result=sandbox3d_project_player_release_look(engine);
+                    if(player->result!=HENKA_SUCCESS)henka_engine_request_exit(engine);
+                    return;
+                }
                 if (player->result!=HENKA_SUCCESS)
                 { henka_engine_request_exit(engine);return; }
             }
@@ -1256,7 +1300,8 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
         /* Capture is independent of presentation success. Neutral input
          * applies for the entire opening/closing frame, not only the UI
          * draw. Other world simulation/audio retain their existing clocks. */
-        player->result=sandbox3d_game_authoring_set_play_input_context(
+        player->result=sandbox3d_project_player_release_look(engine);
+        if(player->result==HENKA_SUCCESS)player->result=sandbox3d_game_authoring_set_play_input_context(
             player->coordinator,NULL,NULL,camera.position);
         if (player->result==HENKA_SUCCESS)
             sandbox3d_project_player_draw_dialogue(engine,player,width,height,escape_pressed);
@@ -1277,7 +1322,7 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
      * presents the committed modal, so the opening frame's input cannot
      * select its first choice. No authored files or separate once store. */
     if(player->result==HENKA_SUCCESS && !player->check && !modal_at_start && !interaction_pressed &&
-        !route_neutral && !sandbox3d_project_dialogue_captures(&player->dialogue) &&
+        !route_neutral && !capture_release_frame && !sandbox3d_project_dialogue_captures(&player->dialogue) &&
         sandbox3d_project_scene_automatic_count(player->route_scene))
     {
         if(!player->dialogue_ui || player_id!=player->route_scene->player_id)
@@ -1307,8 +1352,12 @@ static void sandbox3d_project_player_frame(henka_engine* engine, double elapsed,
             }
             if(player->result==HENKA_SUCCESS && sandbox3d_project_dialogue_captures(&player->dialogue))
             {
-                henka_ui_set_visible(player->dialogue_ui,true);
-                player->result=sandbox3d_game_authoring_set_play_input_context(player->coordinator,NULL,NULL,camera.position);
+                player->result=sandbox3d_project_player_release_look(engine);
+                if(player->result==HENKA_SUCCESS)
+                {
+                    henka_ui_set_visible(player->dialogue_ui,true);
+                    player->result=sandbox3d_game_authoring_set_play_input_context(player->coordinator,NULL,NULL,camera.position);
+                }
             }
         }
     }
@@ -1517,6 +1566,8 @@ static int sandbox3d_run_project_with_progress_mode(const char* root,bool check,
         player.dialogue.active==NULL;
     if (engine)
     {
+        const henka_result look_released=sandbox3d_project_player_release_look(engine);
+        if(result==HENKA_SUCCESS)result=look_released;
         sandbox3d_project_player_release_dialogue(engine,&player);
         const henka_result detach=henka_engine_set_scene(engine,NULL);
         if (progress && result==HENKA_SUCCESS) result=detach;
