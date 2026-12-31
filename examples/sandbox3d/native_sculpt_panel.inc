@@ -8,6 +8,19 @@ static bool sandbox3d_sculpt_parse(const char* text,float* value)
     return end!=text && end && *end=='\0' && errno!=ERANGE && isfinite(*value);
 }
 
+static void sandbox3d_draw_morph_name(sandbox3d_state* state,henka_ui_rect viewport)
+{
+    henka_ui_rect row;
+    if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
+    {
+        bool changed=false;
+        (void)henka_ui_label(state->ui,row.x,row.y+6.0f,0.8f,"Morph name");
+        (void)henka_ui_text_field(state->ui,"native_morph_name",
+            (henka_ui_rect){row.x+90.0f,row.y,row.width-90.0f,24.0f},
+            state->native_morph_name,sizeof(state->native_morph_name),&changed);
+    }
+}
+
 static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity entity,
     henka_ui_rect viewport)
 {
@@ -46,14 +59,7 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
         }
         if (!state->sculpt_capture.active && sandbox3d_authoring_object_has_sculpt_preview(object))
         {
-            if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
-            {
-                bool changed=false;
-                (void)henka_ui_label(state->ui,row.x,row.y+6.0f,0.8f,"Morph name");
-                (void)henka_ui_text_field(state->ui,"native_morph_name",
-                    (henka_ui_rect){row.x+90.0f,row.y,row.width-90.0f,24.0f},
-                    state->native_morph_name,sizeof(state->native_morph_name),&changed);
-            }
+            sandbox3d_draw_morph_name(state,viewport);
             if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f &&
                 sandbox3d_model_button(state,"native_sculpt_preset",
                     (henka_ui_rect){row.x,row.y,row.width,24.0f},"Save New Morph"))
@@ -207,6 +213,20 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                     "Sculpt preview: %s (%zu dabs, %zu vertices).",henka_result_to_string(result),report.applied_dabs,
                     report.changed_vertices);
             return;
+        }
+    }
+    if (!stroke->active)
+    {
+        sandbox3d_draw_morph_name(state,viewport);
+        if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f &&
+            sandbox3d_model_button(state,"native_sculpt_load",
+                (henka_ui_rect){row.x,row.y,row.width,24.0f},"Preview Saved Morph"))
+        {
+            const henka_result result=sandbox3d_authoring_object_preview_sculpt_preset(object,
+                henka_engine_get_user_data_base_path(state->engine),state->native_morph_name);
+            if (result==HENKA_SUCCESS) sandbox3d_sculpt_finish(stroke);
+            sandbox3d_set_statusf(state,result!=HENKA_SUCCESS,false,
+                "Morph preview: %s",henka_result_to_string(result));
         }
     }
 }

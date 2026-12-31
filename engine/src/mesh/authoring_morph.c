@@ -224,15 +224,15 @@ henka_result henka_authoring_morph_set_add_target(
     return HENKA_SUCCESS;
 }
 
-henka_result henka_authoring_morph_set_evaluate(
-    const henka_authoring_morph_set* set,
+static henka_result evaluate_positions(
+    const henka_authoring_morph_set* set,const henka_authoring_mesh* base,
     const henka_authoring_morph_selection* selections,size_t selection_count,
     henka_authoring_mesh** out)
 {
     if (set==NULL || out==NULL || *out!=NULL ||
         selection_count>set->count || (selection_count>0U && selections==NULL))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (selection_count==0U) return henka_authoring_mesh_clone(set->rest,out);
+    if (selection_count==0U) return henka_authoring_mesh_clone(base,out);
 
     morph_weight* weights=henka_calloc(set->count,sizeof(*weights));
     if (weights==NULL) return HENKA_ERROR_OUT_OF_MEMORY;
@@ -264,7 +264,7 @@ henka_result henka_authoring_morph_set_evaluate(
     }
     if (count==0U)
     {
-        result=henka_authoring_mesh_clone(set->rest,&candidate);
+        result=henka_authoring_mesh_clone(base,&candidate);
         goto done;
     }
     if (count>SIZE_MAX/sizeof(*entries))
@@ -292,12 +292,12 @@ henka_result henka_authoring_morph_set_evaluate(
         }
     }
     qsort(entries,count,sizeof(*entries),compare_contribution);
-    result=henka_authoring_mesh_clone(set->rest,&candidate);
+    result=henka_authoring_mesh_clone(base,&candidate);
     if (result!=HENKA_SUCCESS) goto done;
     for (size_t i=0U;i<count;)
     {
         const henka_authoring_vertex_id vertex=entries[i].vertex;
-        const henka_authoring_vertex* source=henka_authoring_mesh_get_vertex(set->rest,vertex);
+        const henka_authoring_vertex* source=henka_authoring_mesh_get_vertex(base,vertex);
         if (source==NULL)
         {
             result=HENKA_ERROR_INVALID_STATE;
@@ -327,6 +327,14 @@ done:
     if (result!=HENKA_SUCCESS) henka_authoring_mesh_destroy(candidate);
     else *out=candidate;
     return result;
+}
+
+henka_result henka_authoring_morph_set_evaluate(
+    const henka_authoring_morph_set* set,
+    const henka_authoring_morph_selection* selections,size_t selection_count,
+    henka_authoring_mesh** out)
+{
+    return evaluate_positions(set,set ? set->rest : NULL,selections,selection_count,out);
 }
 
 static bool same_connectivity(const henka_authoring_mesh* rest,const henka_authoring_mesh* edited)
@@ -415,4 +423,24 @@ henka_result henka_authoring_morph_set_capture(
     result=henka_authoring_morph_set_add_target(set,&target);
     henka_free(deltas);
     return result;
+}
+
+henka_result henka_authoring_morph_set_evaluate_on(
+    const henka_authoring_morph_set* set,const henka_authoring_mesh* base,
+    const henka_authoring_morph_selection* selections,size_t selection_count,
+    henka_authoring_mesh** out)
+{
+    if (!set || !base || !out || *out || !henka_authoring_mesh_validate(base) ||
+        !same_connectivity(set->rest,base)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t slots=henka_authoring_mesh_get_desc(set->rest).max_vertices;
+    for (size_t i=0U;i<slots;++i)
+    {
+        henka_authoring_vertex_id id;
+        if (henka_authoring_mesh_get_vertex_id_at(set->rest,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_vec3 a=henka_authoring_mesh_get_vertex(set->rest,id)->position;
+        const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(base,id);
+        if (!v || a.x!=v->position.x || a.y!=v->position.y || a.z!=v->position.z)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return evaluate_positions(set,base,selections,selection_count,out);
 }
