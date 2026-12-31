@@ -2,7 +2,6 @@
 
 #include <float.h>
 #include <math.h>
-#include <float.h>
 #include <stddef.h>
 
 #include <henka/core.h>
@@ -68,20 +67,17 @@ static float henka_max_float(float left, float right)
 
 static float henka_camera_wrap_angle_radians(float angle_radians)
 {
-    float wrapped;
-
     if (!isfinite(angle_radians))
     {
         return 0.0f;
     }
-
-    wrapped = fmodf(angle_radians + HENKA_PI, HENKA_PI * 2.0f);
-    if (wrapped < 0.0f)
+    if (fabsf(angle_radians) <= HENKA_PI)
     {
-        wrapped += HENKA_PI * 2.0f;
+        return angle_radians;
     }
 
-    return wrapped - HENKA_PI;
+    /* Use the same range reduction as the camera basis. */
+    return atan2f(sinf(angle_radians), cosf(angle_radians));
 }
 
 static float henka_camera_projected_half_extent(
@@ -145,7 +141,7 @@ static bool henka_camera_projection_matrix_is_finite(const henka_camera* camera)
     return true;
 }
 
-static bool henka_camera_view_matrix_is_valid(const henka_camera* camera)
+static bool henka_camera_build_view(const henka_camera* camera, henka_mat4* out_view)
 {
     henka_vec3 view_direction;
     henka_vec3 target;
@@ -157,7 +153,8 @@ static bool henka_camera_view_matrix_is_valid(const henka_camera* camera)
         return false;
     }
 
-    target = henka_vec3_add(camera->position, henka_camera_get_forward(camera));
+    const henka_vec3 forward = henka_camera_get_forward(camera);
+    target = henka_vec3_add(camera->position, forward);
     if (!henka_vec3_is_finite(target))
     {
         return false;
@@ -170,16 +167,24 @@ static bool henka_camera_view_matrix_is_valid(const henka_camera* camera)
         return false;
     }
 
-    view = henka_mat4_look_at(
-        camera->position,
-        target,
-        henka_camera_get_up(camera));
+    /* Keep the representability check above, but do not reconstruct orientation
+     * from a rounded world-space target. Picking uses the original direction. */
+    view = henka_mat4_look_at((henka_vec3){0}, forward, henka_camera_get_up(camera));
+    for (index = 0; index < 3; ++index)
+    {
+        const henka_vec3 axis = {view.m[index], view.m[4 + index], view.m[8 + index]};
+        view.m[12 + index] = -henka_vec3_dot(axis, camera->position);
+    }
     for (index = 0; index < 16; ++index)
     {
         if (!isfinite(view.m[index]))
         {
             return false;
         }
+    }
+    if (out_view != NULL)
+    {
+        *out_view = view;
     }
     return true;
 }
@@ -215,7 +220,7 @@ static bool henka_camera_projection_is_valid(const henka_camera* camera)
 bool henka_camera_is_valid(const henka_camera* camera)
 {
     return henka_camera_pose_is_valid(camera) &&
-        henka_camera_view_matrix_is_valid(camera) &&
+        henka_camera_build_view(camera, NULL) &&
         henka_camera_projection_is_valid(camera) &&
         isfinite(camera->movement_speed) &&
         isfinite(camera->fast_movement_multiplier) &&
@@ -479,19 +484,12 @@ henka_vec3 henka_camera_get_up(const henka_camera* camera)
 
 henka_mat4 henka_camera_get_view_matrix(const henka_camera* camera)
 {
-    henka_vec3 target;
-
-    if (!henka_camera_pose_is_valid(camera))
+    henka_mat4 view;
+    if (!henka_camera_build_view(camera, &view))
     {
         return henka_mat4_identity();
     }
-
-    target = henka_vec3_add(camera->position, henka_camera_get_forward(camera));
-    if (!henka_camera_view_matrix_is_valid(camera))
-    {
-        return henka_mat4_identity();
-    }
-    return henka_mat4_look_at(camera->position, target, henka_camera_get_up(camera));
+    return view;
 }
 
 henka_mat4 henka_camera_get_projection_matrix(const henka_camera* camera)
@@ -963,8 +961,8 @@ bool henka_camera_orbit_target(henka_camera* camera, henka_vec3 target, float de
     next_camera = *camera;
     next_camera.yaw_radians =
         henka_camera_wrap_angle_radians(
-            next_camera.yaw_radians +
-            delta_yaw_radians);
+            henka_camera_wrap_angle_radians(next_camera.yaw_radians) +
+            henka_camera_wrap_angle_radians(delta_yaw_radians));
     next_camera.pitch_radians = henka_clamp_pitch(next_camera.pitch_radians + delta_pitch_radians);
     if (!isfinite(next_camera.yaw_radians) || !isfinite(next_camera.pitch_radians))
     {
@@ -1304,9 +1302,12 @@ void henka_camera_apply_mouse_look(henka_camera* camera, float delta_yaw_radians
 
     next_yaw =
         henka_camera_wrap_angle_radians(
-            camera->yaw_radians +
-            delta_yaw_radians);
-    next_pitch = henka_clamp_pitch(camera->pitch_radians + delta_pitch_radians);
+            henka_camera_wrap_angle_radians(camera->yaw_radians) +
+            henka_camera_wrap_angle_radians(delta_yaw_radians));
+    /* An exact top view is allowed outside the free-look pitch clamp. */
+    next_pitch = delta_pitch_radians == 0.0f
+        ? camera->pitch_radians
+        : henka_clamp_pitch(camera->pitch_radians + delta_pitch_radians);
     if (!isfinite(next_yaw) || !isfinite(next_pitch))
     {
         return;

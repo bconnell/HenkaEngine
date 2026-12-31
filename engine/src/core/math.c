@@ -384,6 +384,7 @@ henka_mat4 henka_mat4_scale(henka_vec3 scale)
 
 henka_mat4 henka_mat4_perspective(float field_of_view_radians, float aspect_ratio, float near_plane, float far_plane)
 {
+    const double depth = (double)near_plane - far_plane;
     float focal_length;
     henka_mat4 result;
 
@@ -392,24 +393,27 @@ henka_mat4 henka_mat4_perspective(float field_of_view_radians, float aspect_rati
 
     result.m[0] = focal_length / aspect_ratio;
     result.m[5] = focal_length;
-    result.m[10] = (far_plane + near_plane) / (near_plane - far_plane);
+    result.m[10] = (float)(((double)far_plane + near_plane) / depth);
     result.m[11] = -1.0f;
-    result.m[14] = (2.0f * far_plane * near_plane) / (near_plane - far_plane);
+    result.m[14] = (float)((2.0 * far_plane * near_plane) / depth);
     result.m[15] = 0.0f;
     return result;
 }
 
 henka_mat4 henka_mat4_orthographic(float left, float right, float bottom, float top, float near_plane, float far_plane)
 {
+    const double width = (double)right - left;
+    const double height = (double)top - bottom;
+    const double depth = (double)far_plane - near_plane;
     henka_mat4 result;
 
     result = henka_mat4_identity();
-    result.m[0] = 2.0f / (right - left);
-    result.m[5] = 2.0f / (top - bottom);
-    result.m[10] = -2.0f / (far_plane - near_plane);
-    result.m[12] = -((right + left) / (right - left));
-    result.m[13] = -((top + bottom) / (top - bottom));
-    result.m[14] = -((far_plane + near_plane) / (far_plane - near_plane));
+    result.m[0] = (float)(2.0 / width);
+    result.m[5] = (float)(2.0 / height);
+    result.m[10] = (float)(-2.0 / depth);
+    result.m[12] = (float)(-((double)right + left) / width);
+    result.m[13] = (float)(-((double)top + bottom) / height);
+    result.m[14] = (float)(-((double)far_plane + near_plane) / depth);
     return result;
 }
 

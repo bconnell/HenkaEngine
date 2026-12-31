@@ -74,6 +74,8 @@ static void henka_test_action_parenting(void)
     HENKA_TEST_ASSERT(result.success);
     HENKA_TEST_ASSERT(result.has_before_parent);
     HENKA_TEST_ASSERT(result.before_parent == HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(result.has_after_transform && result.after_parent == root);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(result.after_transform.position.x, 11.0f, 0.0001f);
     HENKA_TEST_ASSERT(henka_scene_get_entity_parent(scene, child, &stale_parent) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(stale_parent == HENKA_INVALID_ENTITY);
     HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
@@ -88,12 +90,48 @@ static void henka_test_action_parenting(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.position.z, 3.0f, 0.0001f);
     HENKA_TEST_ASSERT(henka_scene_get_entity_world_transform(scene, child, &child_world) == HENKA_SUCCESS);
 
+    {
+        henka_action_request edit = {0};
+        const uint64_t before_revision = henka_scene_get_render_revision(scene);
+        edit.command = HENKA_ACTION_COMMAND_SET_SCALE;
+        edit.params.set_scale.entity = root;
+        edit.params.set_scale.scale = (henka_vec3){2.0f, 1.0f, 1.0f};
+        HENKA_TEST_ASSERT(henka_action_validate(actions, &edit, &result) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_TRANSFORM);
+        HENKA_TEST_ASSERT(!result.has_after_transform);
+        HENKA_TEST_ASSERT(henka_action_execute(actions, &edit, &result) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_TRANSFORM);
+        HENKA_TEST_ASSERT(!result.has_after_transform);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == before_revision);
+        edit.command = HENKA_ACTION_COMMAND_SET_ROTATION;
+        edit.params.set_rotation.entity = child;
+        edit.params.set_rotation.rotation = (henka_quat){0, 0, 0, 2};
+        HENKA_TEST_ASSERT(henka_action_validate(actions, &edit, &result) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(result.success && result.has_after_transform);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(result.after_transform.rotation.w, 1.0f, 0.000001f);
+        HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == before_revision);
+    }
+
+    /* A preview must reject a cycle without disturbing the hierarchy. */
+    const uint64_t revision = henka_scene_get_render_revision(scene);
+    request.params.set_parent.entity = root;
+    request.params.set_parent.parent = child;
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_PARENTING);
+    HENKA_TEST_ASSERT(!result.has_after_parent && !result.has_after_transform);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == revision);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_parent(scene, root, &stale_parent) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(stale_parent == HENKA_INVALID_ENTITY);
+    request.params.set_parent.entity = child;
+
     request.dry_run = true;
     request.params.set_parent.parent = HENKA_INVALID_ENTITY;
     request.params.set_parent.mode = HENKA_SCENE_PARENT_KEEP_WORLD;
     HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(result.success);
     HENKA_TEST_ASSERT(result.dry_run);
+    HENKA_TEST_ASSERT(result.has_after_transform);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(result.after_transform.position.x, child_world.position.x, 0.0001f);
     HENKA_TEST_ASSERT(henka_scene_get_entity_parent(scene, child, &stale_parent) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(stale_parent == root);
     request.dry_run = false;
@@ -105,6 +143,15 @@ static void henka_test_action_parenting(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(transform.position.z, child_world.position.z, 0.0001f);
 
     request.params.set_parent.parent = root;
+    transform = henka_transform_identity();
+    transform.scale.x = 2.0f;
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, root, transform) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_PARENTING);
+    HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_INVALID_PARENTING);
+    HENKA_TEST_ASSERT(henka_scene_set_entity_transform(scene, root, henka_transform_identity()) == HENKA_SUCCESS);
+
     request.params.set_parent.mode = (henka_scene_parenting_mode)99;
     HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(!result.success);
@@ -324,6 +371,21 @@ void henka_test_action(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(result.object_details.object.local_bounds.extents.z, 0.5f, 0.0001f);
 
     memset(&request, 0, sizeof(request));
+    request.command = HENKA_ACTION_COMMAND_FOCUS_CAMERA_ON_OBJECT;
+    request.params.entity.entity = cube;
+    const henka_camera saved_camera = camera;
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(result.success && henka_camera_equal(&saved_camera, &camera));
+    camera.aspect_ratio = 0.0f;
+    HENKA_TEST_ASSERT(henka_action_validate(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_UNSUPPORTED);
+    HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(!result.success && result.status == HENKA_ACTION_STATUS_UNSUPPORTED);
+    HENKA_TEST_ASSERT(camera.aspect_ratio == 0.0f);
+    camera = saved_camera;
+    HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(result.success && !henka_camera_equal(&saved_camera, &camera));
+
     request.command = HENKA_ACTION_COMMAND_SELECT_OBJECT;
     request.params.entity.entity = cube;
     HENKA_TEST_ASSERT(henka_action_execute(actions, &request, &result) == HENKA_SUCCESS);

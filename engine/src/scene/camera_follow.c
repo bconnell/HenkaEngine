@@ -32,7 +32,7 @@ static bool henka_camera_follow_desc_is_valid(
         desc->position_lag_seconds >= 0.0;
 }
 
-static float henka_camera_follow_smoothing_alpha(
+static double henka_camera_follow_smoothing_alpha(
     double delta_seconds,
     double lag_seconds)
 {
@@ -40,7 +40,7 @@ static float henka_camera_follow_smoothing_alpha(
     const double alpha = -expm1(exponent);
 
     return isfinite(alpha) && alpha >= 0.0 && alpha <= 1.0
-        ? (float)alpha
+        ? alpha
         : 0.0f;
 }
 
@@ -67,7 +67,7 @@ henka_result henka_camera_follow_scene_entity(
     henka_vec3 look_at_offset;
     henka_vec3 desired_position;
     henka_vec3 desired_look_at;
-    float alpha;
+    double alpha;
 
     if (scene == NULL ||
         target == HENKA_INVALID_ENTITY ||
@@ -111,11 +111,13 @@ henka_result henka_camera_follow_scene_entity(
         alpha = henka_camera_follow_smoothing_alpha(
             delta_seconds,
             desc->position_lag_seconds);
-        candidate_camera.position = henka_vec3_add(
-            current_camera.position,
-            henka_vec3_scale(
-                henka_vec3_subtract(desired_position, current_camera.position),
-                alpha));
+        /* Blend the endpoints directly. Subtracting a distant starting
+         * position in float can erase the destination even at alpha == 1. */
+        const double remaining = 1.0 - alpha;
+        candidate_camera.position = (henka_vec3){
+            (float)(remaining * current_camera.position.x + alpha * desired_position.x),
+            (float)(remaining * current_camera.position.y + alpha * desired_position.y),
+            (float)(remaining * current_camera.position.z + alpha * desired_position.z)};
     }
     if (!henka_camera_follow_vec3_is_finite(candidate_camera.position) ||
         !henka_camera_look_at(&candidate_camera, desired_look_at) ||

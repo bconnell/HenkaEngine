@@ -62,6 +62,17 @@ int main(void)
     request.command = HENKA_ACTION_COMMAND_SELECT_OBJECT;
     CHECK(henka_action_execute(ctx, &request, &result) == HENKA_SUCCESS && result.success);
     CHECK(result.selected_entity == b && !henka_action_is_selected(ctx, a));
+    request.command = HENKA_ACTION_COMMAND_DELETE_OBJECT;
+    CHECK(henka_action_validate(ctx, &request, &result) == HENKA_SUCCESS && result.success);
+    CHECK(result.selected_entity == HENKA_INVALID_ENTITY);
+    CHECK(henka_scene_is_entity_valid(scene, b) && henka_action_is_selected(ctx, b));
+    request.command = HENKA_ACTION_COMMAND_HIDE_OBJECT;
+    CHECK(henka_action_validate(ctx, &request, &result) == HENKA_SUCCESS && result.success);
+    CHECK(result.selected_entity == HENKA_INVALID_ENTITY);
+    CHECK(henka_scene_is_entity_visible(scene, b) && henka_action_is_selected(ctx, b));
+    request.command = HENKA_ACTION_COMMAND_SHOW_OBJECT;
+    CHECK(henka_action_validate(ctx, &request, &result) == HENKA_SUCCESS && result.success);
+    CHECK(result.selected_entity == b);
     request.command = HENKA_ACTION_COMMAND_CLEAR_SELECTION;
     CHECK(henka_action_execute(ctx, &request, &result) == HENKA_SUCCESS && result.success);
     CHECK(!henka_action_is_selected(ctx, b));
@@ -125,6 +136,10 @@ int main(void)
     CHECK(henka_action_context_get_selected_entity(ctx) == a);
     CHECK(henka_scene_set_entity_visible(scene, a, false) == HENKA_SUCCESS);
     CHECK(henka_action_is_selected(ctx, a));
+    request.command = HENKA_ACTION_COMMAND_SHOW_OBJECT;
+    CHECK(henka_action_validate(ctx, &request, &result) == HENKA_SUCCESS && result.success);
+    CHECK(result.selected_entity == HENKA_INVALID_ENTITY);
+    CHECK(!henka_scene_is_entity_visible(scene, a) && henka_action_is_selected(ctx, a));
     CHECK(henka_scene_set_entity_visible(scene, a, true) == HENKA_SUCCESS);
     CHECK(henka_action_context_get_selected_entity(ctx) == HENKA_INVALID_ENTITY);
     CHECK(henka_scene_get_entity_selection_revision(scene, c) == 0U);

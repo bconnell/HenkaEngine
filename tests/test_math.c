@@ -92,6 +92,20 @@ void henka_test_math(void)
     HENKA_TEST_ASSERT(perspective.m[0] > 0.0f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(perspective.m[11], -1.0f, 0.0001);
 
+    /* Intermediate products can overflow or underflow even when the
+     * depth coefficient is representable. For far = 2 * near, it is -4 * near. */
+    perspective = henka_mat4_perspective(1.0f, 1.0f, 1.0e20f, 2.0e20f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(perspective.m[14] / 1.0e20f, -4.0f, 0.00001);
+    perspective = henka_mat4_perspective(1.0f, 1.0f, 1.0e-25f, 2.0e-25f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(perspective.m[14] / 1.0e-25f, -4.0f, 0.00001);
+
+    /* Check both a sum and a span outside the float range. */
+    combined = henka_mat4_orthographic(FLT_MAX * 0.5f, FLT_MAX,
+        -FLT_MAX, FLT_MAX * 0.5f, FLT_MAX * 0.5f, FLT_MAX);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(combined.m[12], -3.0f, 0.00001);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(combined.m[13], 1.0 / 3.0, 0.00001);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(combined.m[14], -3.0f, 0.00001);
+
     look_at = henka_mat4_look_at((henka_vec3){0.0f, 0.0f, 5.0f}, (henka_vec3){0.0f, 0.0f, 0.0f}, (henka_vec3){0.0f, 1.0f, 0.0f});
     HENKA_TEST_ASSERT_FLOAT_CLOSE(look_at.m[14], -5.0f, 0.0001);
 
