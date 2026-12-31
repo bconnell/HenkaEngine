@@ -2637,6 +2637,30 @@ henka_result henka_engine_request_frame_capture(
     return henka_renderer_request_frame_capture(engine->renderer, path);
 }
 
+henka_result henka_engine_request_frame_capture_new(
+    henka_engine* engine,
+    const char* path,
+    uint64_t* out_ticket)
+{
+    if (out_ticket) *out_ticket = 0U;
+    if (!engine || !engine->renderer) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_renderer_request_frame_capture_new(engine->renderer, path, out_ticket);
+}
+
+henka_result henka_engine_get_frame_capture_receipt(
+    const henka_engine* engine,
+    uint64_t ticket,
+    henka_frame_capture_receipt* out_receipt)
+{
+    if (!out_receipt) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_receipt = (henka_frame_capture_receipt){0};
+    if (!engine || !engine->renderer || !ticket ||
+        engine->renderer->frame_capture_receipt.ticket != ticket)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_receipt = engine->renderer->frame_capture_receipt;
+    return HENKA_SUCCESS;
+}
+
 const char* henka_engine_get_user_data_base_path(const henka_engine* engine)
 {
     if (engine == NULL || engine->user_data_base_path == NULL)

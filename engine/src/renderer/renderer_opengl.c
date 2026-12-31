@@ -1026,7 +1026,8 @@ static bool henka_opengl_write_bmp(
     const char* path,
     int width,
     int height,
-    const unsigned char* rgba_pixels)
+    const unsigned char* rgba_pixels,
+    bool publish_new)
 {
     FILE* file = NULL;
     char* temporary_path = NULL;
@@ -1129,10 +1130,12 @@ cleanup:
     if (file && fclose(file) != 0) success=false;
     if (success)
     {
-        success=henka_file_atomic_replace(temporary_path,path)==HENKA_SUCCESS;
-        if (success) owns_temporary=false;
+        success=(publish_new ? henka_file_publish_new(temporary_path,path)
+            : henka_file_atomic_replace(temporary_path,path))==HENKA_SUCCESS;
+        if (success && !publish_new) owns_temporary=false;
     }
-    if (owns_temporary) (void)remove(temporary_path);
+    if (owns_temporary && remove(temporary_path) != 0)
+        HENKA_LOG_WARN("application-owned capture temporary file cleanup failed");
     henka_free(temporary_path);
     henka_free(row);
     return success;
@@ -10185,55 +10188,68 @@ henka_result henka_opengl_renderer_end_frame(
 
     if (renderer->frame_capture_requested)
     {
-        unsigned char* pixels;
-        size_t pixel_count;
-        bool capture_success;
+        unsigned char* pixels = NULL;
+        size_t pixel_count = 0U;
+        henka_result capture_result = HENKA_SUCCESS;
+        bool readback_error = false;
+        const bool publish_new = renderer->frame_capture_new_only;
 
         renderer->frame_capture_requested = false;
+        renderer->frame_capture_new_only = false;
         if (renderer->framebuffer_width <= 0 || renderer->framebuffer_height <= 0 ||
             (size_t)renderer->framebuffer_width > SIZE_MAX / (size_t)renderer->framebuffer_height ||
             (size_t)renderer->framebuffer_width * (size_t)renderer->framebuffer_height > SIZE_MAX / 4U)
         {
             HENKA_LOG_ERROR("application-owned frame capture rejected invalid framebuffer dimensions");
-            return HENKA_ERROR_RENDERER;
+            capture_result = HENKA_ERROR_RENDERER;
         }
-        pixel_count = (size_t)renderer->framebuffer_width *
-            (size_t)renderer->framebuffer_height * 4U;
-        pixels = (unsigned char*)henka_malloc(pixel_count);
-        if (pixels == NULL)
+        else
         {
-            HENKA_LOG_ERROR("application-owned frame capture could not allocate its bounded readback buffer");
-            return HENKA_ERROR_OUT_OF_MEMORY;
+            pixel_count = (size_t)renderer->framebuffer_width *
+                (size_t)renderer->framebuffer_height * 4U;
+            pixels = (unsigned char*)henka_malloc(pixel_count);
+            if (!pixels)
+            {
+                HENKA_LOG_ERROR("application-owned frame capture could not allocate its bounded readback buffer");
+                capture_result = HENKA_ERROR_OUT_OF_MEMORY;
+            }
         }
-        glGetIntegerv(GL_READ_BUFFER, &previous_read_buffer);
-        glGetIntegerv(GL_PACK_ALIGNMENT, &previous_pack_alignment);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadBuffer(GL_BACK);
-        glReadPixels(
-            0,
-            0,
-            renderer->framebuffer_width,
-            renderer->framebuffer_height,
-            GL_RGBA,
-            GL_UNSIGNED_BYTE,
-            pixels);
-        glPixelStorei(GL_PACK_ALIGNMENT, previous_pack_alignment);
-        glReadBuffer((GLenum)previous_read_buffer);
-        capture_success = glGetError() == GL_NO_ERROR &&
-            henka_opengl_write_bmp(
-                renderer->frame_capture_path,
-                renderer->framebuffer_width,
-                renderer->framebuffer_height,
-                pixels);
+        if (capture_result == HENKA_SUCCESS)
+        {
+            glGetIntegerv(GL_READ_BUFFER, &previous_read_buffer);
+            glGetIntegerv(GL_PACK_ALIGNMENT, &previous_pack_alignment);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadBuffer(GL_BACK);
+            glReadPixels(0, 0, renderer->framebuffer_width, renderer->framebuffer_height,
+                GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            glPixelStorei(GL_PACK_ALIGNMENT, previous_pack_alignment);
+            glReadBuffer((GLenum)previous_read_buffer);
+            readback_error = glGetError() != GL_NO_ERROR;
+            if (readback_error || !henka_opengl_write_bmp(renderer->frame_capture_path,
+                renderer->framebuffer_width, renderer->framebuffer_height, pixels, publish_new))
+                capture_result = HENKA_ERROR_RENDERER;
+        }
         henka_free(pixels);
-        if (!capture_success)
+        if (publish_new)
         {
-            HENKA_LOG_ERROR(
-                "application-owned frame capture failed for '%s'",
-                renderer->frame_capture_path);
-            return HENKA_ERROR_RENDERER;
+            renderer->frame_capture_receipt.state = capture_result == HENKA_SUCCESS
+                ? HENKA_FRAME_CAPTURE_PUBLISHED : HENKA_FRAME_CAPTURE_FAILED;
+            renderer->frame_capture_receipt.result = capture_result;
+            if (capture_result == HENKA_SUCCESS)
+            {
+                renderer->frame_capture_receipt.width = (uint32_t)renderer->framebuffer_width;
+                renderer->frame_capture_receipt.height = (uint32_t)renderer->framebuffer_height;
+            }
         }
-        HENKA_LOG_INFO("application-owned frame capture completed for '%s'",renderer->frame_capture_path);
+        if (capture_result != HENKA_SUCCESS)
+        {
+            HENKA_LOG_ERROR("application-owned frame capture failed for '%s'", renderer->frame_capture_path);
+            /* A tracked output collision or capture-only resource failure
+             * cannot invalidate the successfully rendered scene. Preserve the
+             * existing legacy and actual OpenGL-error failure behavior. */
+            if (!publish_new || readback_error) return capture_result;
+        }
+        else HENKA_LOG_INFO("application-owned frame capture completed for '%s'", renderer->frame_capture_path);
     }
 
     if (!SDL_GL_SwapWindow(state->window))

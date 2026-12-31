@@ -407,6 +407,37 @@ henka_result henka_engine_get_graphics_limits(const henka_engine* engine, henka_
 henka_result henka_engine_request_frame_capture(
     henka_engine* engine,
     const char* path);
+
+/* Create a new capture without replacing an existing destination. One native
+ * queue serves both capture modes. The ticket is returned only after admission;
+ * a receipt is pending until the renderer publishes the complete BMP or fails.
+ * A successful receipt attests file publication, not desktop presentation.
+ * Only the latest tracked ticket is retained; a stale ticket is rejected.
+ * As with the legacy capture path, callers supply an authorized local path. */
+typedef enum henka_frame_capture_state
+{
+    HENKA_FRAME_CAPTURE_PENDING = 1,
+    HENKA_FRAME_CAPTURE_PUBLISHED,
+    HENKA_FRAME_CAPTURE_FAILED
+} henka_frame_capture_state;
+
+typedef struct henka_frame_capture_receipt
+{
+    uint64_t ticket;
+    henka_frame_capture_state state;
+    henka_result result;
+    uint32_t width;
+    uint32_t height;
+} henka_frame_capture_receipt;
+
+henka_result henka_engine_request_frame_capture_new(
+    henka_engine* engine,
+    const char* path,
+    uint64_t* out_ticket);
+henka_result henka_engine_get_frame_capture_receipt(
+    const henka_engine* engine,
+    uint64_t ticket,
+    henka_frame_capture_receipt* out_receipt);
 henka_result henka_engine_open_tool_window(
     henka_engine* engine,
     const henka_tool_window_desc* desc,

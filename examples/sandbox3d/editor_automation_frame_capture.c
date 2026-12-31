@@ -6,7 +6,6 @@
 #include <string.h>
 
 #define SANDBOX3D_AUTOMATION_CAPTURE_PATH_BYTES 1024U
-#define SANDBOX3D_AUTOMATION_CAPTURE_LABEL_BYTES 48U
 #define SANDBOX3D_AUTOMATION_CAPTURE_REQUEST_BYTES 64U
 #define SANDBOX3D_AUTOMATION_CAPTURE_MAX_COUNT 128U
 #define SANDBOX3D_AUTOMATION_CAPTURE_MAX_REQUEST_RETRY_FRAMES 60U
@@ -17,6 +16,7 @@ struct sandbox3d_automation_frame_capture
     bool request_stream_failed;
     uint32_t sequence;
     uint32_t request_retry_frames;
+    uint64_t tracked_ticket;
     char output_directory[SANDBOX3D_AUTOMATION_CAPTURE_PATH_BYTES];
     char request_file[SANDBOX3D_AUTOMATION_CAPTURE_PATH_BYTES];
 };
@@ -36,34 +36,6 @@ static bool sandbox3d_automation_capture_path_is_absolute(const char* path)
 #else
     return path[0] == '/';
 #endif
-}
-
-bool sandbox3d_automation_frame_capture_label_is_valid(const char* label)
-{
-    size_t length;
-    size_t index;
-
-    if (label == NULL)
-    {
-        return false;
-    }
-    length = strlen(label);
-    if (length == 0U || length > SANDBOX3D_AUTOMATION_CAPTURE_LABEL_BYTES)
-    {
-        return false;
-    }
-    for (index = 0U; index < length; ++index)
-    {
-        const char character = label[index];
-        if (!((character >= 'A' && character <= 'Z') ||
-              (character >= 'a' && character <= 'z') ||
-              (character >= '0' && character <= '9') ||
-              character == '_' || character == '-'))
-        {
-            return false;
-        }
-    }
-    return true;
 }
 
 bool sandbox3d_automation_frame_capture_format_path(
@@ -339,6 +311,56 @@ static bool sandbox3d_automation_capture_read_request(
     return true;
 }
 
+henka_result sandbox3d_automation_frame_capture_request_new(
+    sandbox3d_automation_frame_capture* capture,
+    henka_engine* engine,
+    const char* label,
+    char* out_filename,
+    size_t filename_capacity,
+    uint64_t* out_ticket)
+{
+    if (out_ticket) *out_ticket = 0U;
+    if (out_filename && filename_capacity) out_filename[0] = '\0';
+    if (!out_ticket || !out_filename || !filename_capacity ||
+        !sandbox3d_automation_frame_capture_label_is_valid(label))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!capture || !capture->enabled || !engine) return HENKA_ERROR_INVALID_STATE;
+    if (capture->sequence >= SANDBOX3D_AUTOMATION_CAPTURE_MAX_COUNT) return HENKA_ERROR_LIMIT;
+    const uint32_t next_sequence = capture->sequence + 1U;
+    char output_path[SANDBOX3D_AUTOMATION_CAPTURE_PATH_BYTES];
+    if (!sandbox3d_automation_frame_capture_format_path(output_path,sizeof(output_path),
+            capture->output_directory,next_sequence,label))
+        return HENKA_ERROR_LIMIT;
+    const int written = snprintf(out_filename,filename_capacity,"frame-%04u-%s.bmp",next_sequence,label);
+    if (written < 0 || (size_t)written >= filename_capacity)
+    {
+        out_filename[0]='\0';
+        return HENKA_ERROR_LIMIT;
+    }
+    const henka_result result = henka_engine_request_frame_capture_new(engine,output_path,out_ticket);
+    if (result != HENKA_SUCCESS)
+    {
+        out_filename[0]='\0';
+        return result;
+    }
+    capture->sequence=next_sequence;
+    capture->tracked_ticket=*out_ticket;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_automation_frame_capture_get_receipt(
+    const sandbox3d_automation_frame_capture* capture,
+    const henka_engine* engine,
+    uint64_t ticket,
+    henka_frame_capture_receipt* out_receipt)
+{
+    if (!out_receipt) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_receipt=(henka_frame_capture_receipt){0};
+    if (!capture || !capture->enabled || !engine) return HENKA_ERROR_INVALID_STATE;
+    if (!ticket || ticket!=capture->tracked_ticket) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_engine_get_frame_capture_receipt(engine,ticket,out_receipt);
+}
+
 void sandbox3d_automation_frame_capture_update(
     sandbox3d_automation_frame_capture* capture,
     henka_engine* engine)
@@ -355,6 +377,15 @@ void sandbox3d_automation_frame_capture_update(
     if (capture == NULL || !capture->enabled || capture->request_stream_failed)
     {
         return;
+    }
+    /* A tracked request may survive an aborted draw. Do not consume a
+     * side-channel request before that shared renderer slot is retired. */
+    if (capture->tracked_ticket)
+    {
+        henka_frame_capture_receipt receipt;
+        if (sandbox3d_automation_frame_capture_get_receipt(capture,engine,
+                capture->tracked_ticket,&receipt)==HENKA_SUCCESS &&
+            receipt.state==HENKA_FRAME_CAPTURE_PENDING) return;
     }
     if (!sandbox3d_automation_capture_read_request(
             capture->request_file,

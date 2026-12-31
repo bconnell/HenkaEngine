@@ -63,6 +63,14 @@ typedef struct sandbox3d_mcp_host
         uint64_t document_id,
         char* out_json,
         size_t out_json_capacity);
+    henka_result (*capture_frame)(
+        void* user_data, const char* label, char* out_json, size_t out_json_capacity);
+    henka_result (*capture_status)(
+        void* user_data, uint64_t ticket, char* out_json, size_t out_json_capacity);
+    henka_result (*save_scene)(
+        void* user_data, const char* token, char* out_json, size_t out_json_capacity);
+    henka_result (*reload_scene)(
+        void* user_data, const char* token, char* out_json, size_t out_json_capacity);
     henka_result (*request_exit)(
         void* user_data,
         char* out_json,

@@ -6058,6 +6058,14 @@ static henka_result sandbox3d_mcp_select_object(
 static bool sandbox3d_focus_camera_on_selected(sandbox3d_state* state);
 static henka_result sandbox3d_mcp_focus_camera(
     void* user_data, uint64_t document_id, char* out_json, size_t out_json_capacity);
+static henka_result sandbox3d_mcp_capture_frame(
+    void* user_data,const char* label,char* out_json,size_t out_json_capacity);
+static henka_result sandbox3d_mcp_capture_status(
+    void* user_data,uint64_t ticket,char* out_json,size_t out_json_capacity);
+static henka_result sandbox3d_mcp_save_scene(
+    void* user_data,const char* token,char* out_json,size_t out_json_capacity);
+static henka_result sandbox3d_mcp_reload_scene(
+    void* user_data,const char* token,char* out_json,size_t out_json_capacity);
 static henka_result sandbox3d_mcp_set_authoring_selection_mode(
     void* user_data,
     uint64_t document_id,
@@ -18583,6 +18591,29 @@ static bool sandbox3d_mcp_get_first_face_id(
     return false;
 }
 
+/* An exact byte-encoded identity, not a path supplied by a tool caller.
+ * This avoids hash collisions and allows canonical UTF-8/escaped paths to
+ * be compared using the existing literal MCP argument parser. */
+static bool sandbox3d_mcp_scene_token(sandbox3d_state* state,char* token,size_t capacity)
+{
+    if (!token || !capacity) return false;
+    token[0]='\0';
+    if (!state || !state->game_authoring) return false;
+    const char* relative=sandbox3d_game_authoring_get_relative_path(state->game_authoring);
+    if (!relative || !relative[0]) return false;
+    const size_t length=strlen(relative);
+    if (length>=HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES || length>(capacity-1U)/2U) return false;
+    static const char digits[]="0123456789abcdef";
+    for (size_t i=0U;i<length;++i)
+    {
+        const unsigned char byte=(unsigned char)relative[i];
+        token[i*2U]=digits[byte>>4U];
+        token[i*2U+1U]=digits[byte&15U];
+    }
+    token[length*2U]='\0';
+    return true;
+}
+
 static henka_result sandbox3d_mcp_observe_into(
     sandbox3d_state* state, sandbox3d_mcp_json_writer* writer)
 {
@@ -18648,6 +18679,12 @@ static henka_result sandbox3d_mcp_observe_into(
             state->scene == sandbox3d_game_authoring_get_play_scene(state->game_authoring) ? "true" : "false",
             henka_input_get_action_key_binding_count(state->engine,HENKA_INPUT_ACTION_INTERACT),
             henka_input_get_action_mouse_button_binding_count(state->engine,HENKA_INPUT_ACTION_INTERACT)))
+        return HENKA_ERROR_LIMIT;
+    char scene_token[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES*2U+1U];
+    const bool has_saved_scene=sandbox3d_mcp_scene_token(state,scene_token,sizeof(scene_token));
+    if (!sandbox3d_mcp_json_append(writer,",\"scene_token\":") ||
+        (has_saved_scene ? !sandbox3d_mcp_json_string(writer,scene_token)
+                         : !sandbox3d_mcp_json_append(writer,"null")))
         return HENKA_ERROR_LIMIT;
     if (!sandbox3d_mcp_json_append(writer, ",\"objects\":["))
     {
@@ -18916,6 +18953,47 @@ static henka_result sandbox3d_mcp_focus_camera(
         (double)camera.position.x, (double)camera.position.y, (double)camera.position.z,
         (double)camera.yaw_radians, (double)camera.pitch_radians, (double)camera.roll_radians);
     return written < 0 || (size_t)written >= out_json_capacity ? HENKA_ERROR_LIMIT : HENKA_SUCCESS;
+}
+
+/* The renderer owns the request and its terminal receipt; MCP can only
+ * refer to the launcher-authorized capture root through a bounded label. */
+static henka_result sandbox3d_mcp_capture_frame(
+    void* user_data,const char* label,char* out_json,size_t out_json_capacity)
+{
+    sandbox3d_state* state=(sandbox3d_state*)user_data;
+    if (!out_json || !out_json_capacity) return HENKA_ERROR_INVALID_ARGUMENT;
+    out_json[0]='\0';
+    if (!state || !state->engine || !state->automation_frame_capture) return HENKA_ERROR_INVALID_STATE;
+    /* Preflight the complete response before admitting the side effect. */
+    if (out_json_capacity<256U) return HENKA_ERROR_LIMIT;
+    char filename[80];
+    uint64_t ticket=0U;
+    const henka_result result=sandbox3d_automation_frame_capture_request_new(
+        state->automation_frame_capture,state->engine,label,filename,sizeof(filename),&ticket);
+    if (result!=HENKA_SUCCESS) return result;
+    const int written=snprintf(out_json,out_json_capacity,
+        "{\"success\":true,\"ticket\":%llu,\"state\":\"pending\",\"filename\":\"%s\"}",
+        (unsigned long long)ticket,filename);
+    return written<0 || (size_t)written>=out_json_capacity?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_mcp_capture_status(
+    void* user_data,uint64_t ticket,char* out_json,size_t out_json_capacity)
+{
+    sandbox3d_state* state=(sandbox3d_state*)user_data;
+    if (!out_json || !out_json_capacity) return HENKA_ERROR_INVALID_ARGUMENT;
+    out_json[0]='\0';
+    if (!state || !state->engine || !state->automation_frame_capture) return HENKA_ERROR_INVALID_STATE;
+    henka_frame_capture_receipt receipt;
+    const henka_result result=sandbox3d_automation_frame_capture_get_receipt(
+        state->automation_frame_capture,state->engine,ticket,&receipt);
+    if (result!=HENKA_SUCCESS) return result;
+    const char* capture_state=receipt.state==HENKA_FRAME_CAPTURE_PENDING?"pending":
+        receipt.state==HENKA_FRAME_CAPTURE_PUBLISHED?"published":"failed";
+    const int written=snprintf(out_json,out_json_capacity,
+        "{\"success\":true,\"ticket\":%llu,\"state\":\"%s\",\"capture_result\":%d,\"width\":%u,\"height\":%u}",
+        (unsigned long long)receipt.ticket,capture_state,(int)receipt.result,receipt.width,receipt.height);
+    return written<0 || (size_t)written>=out_json_capacity?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
 }
 
 static henka_result sandbox3d_mcp_set_authoring_selection_mode(
@@ -33675,6 +33753,66 @@ static bool sandbox3d_request_scene_transition(
         fflush(stdout);
     }
     return transition != SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_CLOSE;
+}
+
+/* These tools exercise the same Save and Reload editor authorities.
+ * The caller's token is compared against the currently persisted scene,
+ * never used as a destination or a source pathname. */
+static henka_result sandbox3d_mcp_scene_persistence_preflight(
+    sandbox3d_state* state,const char* token,char* out_json,size_t out_json_capacity)
+{
+    if (!out_json || !out_json_capacity) return HENKA_ERROR_INVALID_ARGUMENT;
+    out_json[0]='\0';
+    if (!state || !state->engine || !state->game_authoring || !token ||
+        sandbox3d_game_authoring_is_play_locked(state->game_authoring) ||
+        state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
+        state->scene_path_editor.open || state->scene_path_editor.delete_confirmation_active)
+        return HENKA_ERROR_INVALID_STATE;
+    char active[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES*2U+1U];
+    if (!sandbox3d_mcp_scene_token(state,active,sizeof(active)) || strcmp(active,token)!=0)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (out_json_capacity<256U) return HENKA_ERROR_LIMIT;
+    return HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_mcp_save_scene(
+    void* user_data,const char* token,char* out_json,size_t out_json_capacity)
+{
+    sandbox3d_state* state=user_data;
+    henka_result result=sandbox3d_mcp_scene_persistence_preflight(state,token,out_json,out_json_capacity);
+    if (result!=HENKA_SUCCESS) return result;
+    /* Ordinary Save persists the scene document, not pending transform
+     * inspector text, terrain checkpoints or independently owned scripts.
+     * Refuse to report a complete save when those live edits are pending. */
+    henka_terrain_world_stats terrain_stats={0};
+    if (sandbox3d_transform_inspector_has_pending_edits(&state->transform_inspector) ||
+        (state->script_editor_model && sandbox3d_script_editor_model_is_dirty(state->script_editor_model)) ||
+        (state->terrain_world && (henka_terrain_world_get_stats(state->terrain_world,&terrain_stats)!=HENKA_SUCCESS ||
+            terrain_stats.dirty_region_count>0U)))
+        return HENKA_ERROR_INVALID_STATE;
+    result=sandbox3d_save_game_authoring_scene(state->engine,state,NULL);
+    if (result!=HENKA_SUCCESS) return result;
+    const int written=snprintf(out_json,out_json_capacity,
+        "{\"success\":true,\"operation\":\"save\",\"scope\":\"scene_document\",\"state\":\"saved\"}");
+    return written<0||(size_t)written>=out_json_capacity?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
+}
+
+static henka_result sandbox3d_mcp_reload_scene(
+    void* user_data,const char* token,char* out_json,size_t out_json_capacity)
+{
+    sandbox3d_state* state=user_data;
+    henka_result result=sandbox3d_mcp_scene_persistence_preflight(state,token,out_json,out_json_capacity);
+    if (result!=HENKA_SUCCESS) return result;
+    if (!sandbox3d_request_scene_transition(state->engine,state,
+            SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_RELOAD,NULL))
+        return HENKA_ERROR_INVALID_STATE;
+    /* A dirty scene opens the existing confirmation; the tool never
+     * synthesizes a Save, Discard or Cancel decision. */
+    const bool confirmation=state->scene_transition_confirmation==SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_RELOAD;
+    const int written=snprintf(out_json,out_json_capacity,
+        "{\"success\":true,\"operation\":\"reload\",\"state\":\"%s\"}",
+        confirmation?"confirmation_required":"reloaded");
+    return written<0||(size_t)written>=out_json_capacity?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
 }
 
 static bool sandbox3d_on_close_requested(
@@ -50007,6 +50145,10 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
             sandbox3d_mcp_extrude_selected_faces,
             sandbox3d_mcp_undo_authoring,
             sandbox3d_mcp_redo_authoring,
+            sandbox3d_mcp_capture_frame,
+            sandbox3d_mcp_capture_status,
+            sandbox3d_mcp_save_scene,
+            sandbox3d_mcp_reload_scene,
             sandbox3d_mcp_request_exit};
         result = sandbox3d_mcp_server_create(
             &mcp_host,

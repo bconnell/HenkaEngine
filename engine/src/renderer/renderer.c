@@ -230,6 +230,26 @@ henka_result henka_renderer_request_frame_capture(
     }
     memcpy(renderer->frame_capture_path, path, path_length + 1U);
     renderer->frame_capture_requested = true;
+    renderer->frame_capture_new_only = false;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_renderer_request_frame_capture_new(
+    struct henka_renderer* renderer,
+    const char* path,
+    uint64_t* out_ticket)
+{
+    if (out_ticket) *out_ticket = 0U;
+    if (!renderer || !out_ticket) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (renderer->frame_capture_receipt.ticket == UINT64_MAX) return HENKA_ERROR_LIMIT;
+    henka_result result = henka_renderer_request_frame_capture(renderer, path);
+    if (result != HENKA_SUCCESS) return result;
+    renderer->frame_capture_new_only = true;
+    renderer->frame_capture_receipt = (henka_frame_capture_receipt){
+        renderer->frame_capture_receipt.ticket + 1U,
+        HENKA_FRAME_CAPTURE_PENDING, HENKA_SUCCESS, 0U, 0U
+    };
+    *out_ticket = renderer->frame_capture_receipt.ticket;
     return HENKA_SUCCESS;
 }
 
