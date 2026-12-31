@@ -47,6 +47,9 @@ henka_vec3 henka_vec3_add(henka_vec3 left, henka_vec3 right);
 henka_vec3 henka_vec3_subtract(henka_vec3 left, henka_vec3 right);
 henka_vec3 henka_vec3_scale(henka_vec3 value, float scalar);
 float henka_vec3_length(henka_vec3 value);
+/* Unit direction for each finite nonzero vector, independent of its scale.
+ * Zero or any nonfinite component produces exactly the zero vector. Callers
+ * requiring a geometric degeneracy tolerance must validate magnitude first. */
 henka_vec3 henka_vec3_normalize(henka_vec3 value);
 float henka_vec3_dot(henka_vec3 left, henka_vec3 right);
 henka_vec3 henka_vec3_cross(henka_vec3 left, henka_vec3 right);

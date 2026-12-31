@@ -124,10 +124,14 @@ henka_vec3 henka_vec3_normalize(henka_vec3 value)
         return (henka_vec3){0.0f, 0.0f, 0.0f};
     }
 
+    /* Every finite nonzero vector has a direction. Scale first so tiny
+     * representable vectors, including subnormals, do not underflow the
+     * squared-length calculation. Degenerate geometry tolerances belong at
+     * the operation's boundary, not in this pure direction conversion. */
     maximum = henka_max_abs3(value.x, value.y, value.z);
-    if (maximum <= 0.000001f)
+    if (maximum == 0.0f)
     {
-        return value;
+        return (henka_vec3){0.0f, 0.0f, 0.0f};
     }
 
     scaled_x = (double)value.x / (double)maximum;

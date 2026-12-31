@@ -40,6 +40,21 @@ void henka_test_math(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(normalized.x, 0.7071067f, 0.0002f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(normalized.y, 0.7071067f, 0.0002f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(normalized), 1.0f, 0.0002f);
+    /* A direction is invariant under positive scaling. Tiny representable
+     * vectors must not leak through as nonunit directions. */
+    normalized=henka_vec3_normalize((henka_vec3){5.0e-7f,0.0f,0.0f});
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(normalized.x,1.0f,0.0001f);
+    normalized=henka_vec3_normalize((henka_vec3){8.0e-7f,8.0e-7f,8.0e-7f});
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(normalized),1.0f,0.0001f);
+    normalized=henka_vec3_normalize((henka_vec3){FLT_MIN,FLT_MIN,0});
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(normalized),1.0f,0.0001f);
+    normalized=henka_vec3_normalize((henka_vec3){FLT_TRUE_MIN,0,0});
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(normalized.x,1.0f,0.0001f);
+    normalized=henka_vec3_normalize((henka_vec3){0,0,0});
+    HENKA_TEST_ASSERT(henka_vec3_length(normalized)==0.f);
+    normalized=henka_vec3_normalize((henka_vec3){NAN,1,0});
+    HENKA_TEST_ASSERT(henka_vec3_length(normalized)==0.f);
+
     added = (henka_vec3){FLT_MAX, FLT_MAX, 0.0f};
     HENKA_TEST_ASSERT(henka_vec3_length(added) == INFINITY);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_dot((henka_vec3){1.0f, 0.0f, 0.0f}, (henka_vec3){0.0f, 1.0f, 0.0f}), 0.0f, 0.0001);
@@ -50,6 +65,17 @@ void henka_test_math(void)
     rotated = henka_quat_rotate_vec3(rotation, (henka_vec3){1.0f, 0.0f, 0.0f});
     HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.x, 0.0f, 0.0002f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.z, -1.0f, 0.0002f);
+    /* Rotation of X by 120 degrees about (1,1,1) maps to Y,
+     * regardless of the axis' original magnitude. */
+    rotation=henka_quat_from_axis_angle((henka_vec3){8e-7f,8e-7f,8e-7f},120.0f*HENKA_DEG_TO_RAD);
+    rotated=henka_quat_rotate_vec3(rotation,(henka_vec3){1,0,0});
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.x,0.0f,0.0002f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.y,1.0f,0.0002f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.z,0.0f,0.0002f);
+    rotation=henka_quat_from_axis_angle((henka_vec3){FLT_MIN,FLT_MIN,FLT_MIN},120.0f*HENKA_DEG_TO_RAD);
+    rotated=henka_quat_rotate_vec3(rotation,(henka_vec3){1,0,0});
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rotated.y,1.0f,0.0002f);
+    rotation=henka_quat_from_axis_angle((henka_vec3){0,1,0},90.f*HENKA_DEG_TO_RAD);
     rotation = henka_quat_multiply(henka_quat_identity(), rotation);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(rotation.w, henka_quat_normalize(rotation).w, 0.0001f);
     rotation = henka_quat_normalize((henka_quat){FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX});

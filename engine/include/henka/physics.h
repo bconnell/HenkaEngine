@@ -470,6 +470,7 @@ henka_physics_contact_solver_stats henka_physics_world_get_contact_solver_stats(
 
 const henka_physics_contact* henka_physics_world_get_contacts(const henka_physics_world* world, size_t* out_count);
 const henka_physics_event* henka_physics_world_get_events(const henka_physics_world* world, size_t* out_count);
+/* Any finite nonzero ray direction is normalized; distance is in world units. */
 henka_result henka_physics_world_raycast(const henka_physics_world* world, henka_ray ray, float max_distance, uint32_t layer_mask, henka_physics_raycast_hit* out_hit);
 /* Debug geometry enumerates actual child shapes for compounds, repeating
  * the owning body ID. Other colliders still contribute one shape. */

@@ -4725,12 +4725,12 @@ void henka_scene_set_light_direction(henka_scene* scene, henka_vec3 light_direct
         return;
     }
 
-    normalized_direction = henka_vec3_normalize(light_direction);
-    if (henka_vec3_length(normalized_direction) <= 0.000001f)
+    /* Match the render-settings validation contract before normalization. */
+    if (henka_vec3_length(light_direction) <= 0.000001f)
     {
         return;
     }
-
+    normalized_direction = henka_vec3_normalize(light_direction);
     scene->light_direction = normalized_direction;
     henka_scene_bump_render_revision(scene);
 }
@@ -4793,9 +4793,9 @@ henka_vec3 henka_scene_environment_evaluate_sun_direction(
             sinf(azimuth) * horizontal};
     }
     {
-        const henka_vec3 direction = henka_vec3_normalize(environment->sun.direction);
-        return henka_vec3_length(direction) > 0.000001f ?
-            direction : (henka_vec3){0.0f, -1.0f, 0.0f};
+        return henka_vec3_length(environment->sun.direction) > 0.000001f ?
+            henka_vec3_normalize(environment->sun.direction) :
+            (henka_vec3){0.0f, -1.0f, 0.0f};
     }
 }
 
@@ -5704,11 +5704,11 @@ henka_result henka_scene_validate_light(henka_scene_light_desc* light)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    direction = henka_vec3_normalize(light->direction);
-    if (henka_vec3_length(direction) <= 0.000001f)
+    if (henka_vec3_length(light->direction) <= 0.000001f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    direction = henka_vec3_normalize(light->direction);
     light->direction = direction;
     if (light->type == HENKA_SCENE_LIGHT_SPOT &&
         (light->inner_cone_cosine < 0.0f || light->inner_cone_cosine > 1.0f ||

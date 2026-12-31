@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <float.h>
+#include <math.h>
 
 #include <henka/camera.h>
 #include <henka/math.h>
@@ -38,6 +40,29 @@ int main(void)
     {
         henka_scene_destroy(scene);
         return 5;
+    }
+    {
+        const henka_ray ray = {{0.0f, 0.0f, 3.0f}, {0.0f, 0.0f, -FLT_MIN}};
+        const henka_bounds bounds = {{0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+        const henka_interaction_desc action = {true, 4.0f, "Inspect"};
+        henka_entity hit = HENKA_INVALID_ENTITY;
+        float distance = 0.0f;
+        const uint64_t revision = henka_scene_get_render_revision(scene);
+        /* Rendering settings have an explicit minimum input magnitude. */
+        henka_scene_set_light_direction(scene, (henka_vec3){0.0f, -5.0e-7f, 0.0f});
+        if (henka_scene_get_render_revision(scene) != revision ||
+            henka_scene_set_entity_local_bounds(scene, entity, bounds) != HENKA_SUCCESS ||
+            henka_scene_set_entity_interaction(scene, entity, &action) != HENKA_SUCCESS ||
+            henka_scene_pick_entity(scene, ray, &hit, &distance) != HENKA_SUCCESS ||
+            hit != entity || fabsf(distance - 2.0f) > 0.0001f ||
+            !henka_scene_find_available_interaction(scene, ray, HENKA_INVALID_ENTITY,
+                ray.origin, &hit) || hit != entity)
+        {
+            fputs("headless direction/interaction contract failed\n", stderr);
+            henka_physics_world_destroy(physics);
+            henka_scene_destroy(scene);
+            return 7;
+        }
     }
     henka_time_reset(&time_state);
     henka_time_tick(&time_state);

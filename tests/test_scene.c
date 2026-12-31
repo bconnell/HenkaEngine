@@ -2870,6 +2870,13 @@ static void henka_test_scene_render_settings(void)
     HENKA_TEST_ASSERT(henka_scene_get_render_settings(scene, &invalid) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(invalid.light_intensity, 4.0f, 0.0001f);
     HENKA_TEST_ASSERT(invalid.fog.enabled);
+    invalid = read_back;
+    invalid.light_direction = (henka_vec3){0.0f, -5.0e-7f, 0.0f};
+    HENKA_TEST_ASSERT(henka_scene_set_render_settings(scene, invalid) == HENKA_ERROR_INVALID_ARGUMENT);
+    henka_scene_set_light_direction(scene, invalid.light_direction);
+    HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == revision);
+    HENKA_TEST_ASSERT(henka_scene_get_render_settings(scene, &invalid) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(invalid.light_direction.x, read_back.light_direction.x, 0.0001f);
 
     scene->render_revision = UINT64_MAX;
     scene->content_revision = UINT64_MAX;
@@ -3510,6 +3517,9 @@ void henka_test_scene(void)
     HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, ray, &found, NULL) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(found == second);
     ray.direction = (henka_vec3){0.0f, 0.0f, -FLT_MAX};
+    HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, ray, &found, NULL) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(found == second);
+    ray.direction = (henka_vec3){0.0f, 0.0f, -FLT_MIN};
     HENKA_TEST_ASSERT(henka_scene_pick_entity(scene, ray, &found, NULL) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(found == second);
     HENKA_TEST_ASSERT(henka_scene_translate_entity(scene, second, (henka_vec3){2.0f, 0.0f, -1.0f}) == HENKA_SUCCESS);

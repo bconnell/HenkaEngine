@@ -157,8 +157,8 @@ static double henka_gizmo_radial_offset(henka_vec3 point, henka_vec3 origin, hen
     return radius;
 }
 
-/* Directions carry orientation only. The general vector normalizer
- * intentionally leaves very small vectors unchanged. */
+/* Share the double-precision radial-offset calculation for gizmo
+ * directions and measured displacements. */
 static henka_vec3 henka_gizmo_unit_direction(henka_vec3 direction)
 {
     henka_vec3 unit = {0};

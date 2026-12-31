@@ -13249,6 +13249,56 @@ cleanup:
     return result ? 1 : fail("boundary edge chain batch extrude");
 }
 
+static int test_boundary_bridge_preserves_geometric_tolerance(void)
+{
+    const henka_authoring_mesh_desc desc = {16U, 32U, 8U, 8U};
+    const henka_vec3 positions[8] = {
+        {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f}, {-1.0f, 1.0f, 0.0f},
+        {7.5e-8f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
+        {1.0f, 1.0f, 0.0f}, {7.5e-8f, 1.0f, 0.0f}};
+    const henka_authoring_vertex_id vertices[2][4] = {
+        {1U, 2U, 3U, 4U}, {5U, 6U, 7U, 8U}};
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_edge_id edges[2];
+    henka_authoring_face_id face_id;
+    henka_authoring_modeling_report report = {0};
+    henka_authoring_mesh_counts before;
+    henka_authoring_mesh_counts after;
+    int passed = 0;
+
+    if (henka_authoring_mesh_create(&desc, &mesh) != HENKA_SUCCESS)
+        goto cleanup;
+    for (size_t i = 0U; i < 8U; ++i)
+    {
+        if (henka_authoring_mesh_add_vertex(mesh, positions[i], (henka_vec2){0}, 4U,
+                &(henka_authoring_vertex_id){0U}) != HENKA_SUCCESS)
+            goto cleanup;
+    }
+    for (size_t i = 0U; i < 2U; ++i)
+    {
+        const henka_authoring_face* face;
+        if (henka_authoring_mesh_add_face(mesh, vertices[i], 4U, 4U, true, &face_id) != HENKA_SUCCESS)
+            goto cleanup;
+        face = henka_authoring_mesh_get_face(mesh, face_id);
+        if (face == NULL)
+            goto cleanup;
+        edges[i] = face->edges[i == 0U ? 1U : 3U];
+    }
+    before = henka_authoring_mesh_get_counts(mesh);
+    if (henka_authoring_mesh_bridge_boundary_edges(mesh, edges[0], edges[1], &face_id, &report)
+            != HENKA_ERROR_INVALID_ARGUMENT || report.changed)
+        goto cleanup;
+    after = henka_authoring_mesh_get_counts(mesh);
+    if (memcmp(&before, &after, sizeof(before)) != 0 || !henka_authoring_mesh_validate(mesh))
+        goto cleanup;
+    passed = 1;
+
+cleanup:
+    henka_authoring_mesh_destroy(mesh);
+    return passed ? 1 : fail("boundary bridge preserves geometric tolerance and topology");
+}
+
 static int test_boundary_edge_bridge_operation(void)
 {
     const henka_authoring_mesh_desc desc = {16U, 32U, 8U, 8U};
@@ -17687,6 +17737,7 @@ int main(void)
         test_boundary_edge_chain_batch_extrude_large_selection_scales() &&
         test_boundary_edge_chain_batch_extrude_many_components_scales() &&
         test_boundary_edge_chain_batch_extrude_operation() &&
+        test_boundary_bridge_preserves_geometric_tolerance() &&
         test_boundary_edge_bridge_operation() &&
         test_boundary_edge_bridge_supports_configured_large_faces() &&
         test_boundary_edge_chain_bridge_operation() &&
