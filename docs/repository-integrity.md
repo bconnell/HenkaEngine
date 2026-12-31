@@ -2,7 +2,13 @@
 
 Henka's public repository checks separate public-content policy from technical integrity.
 
-`check_public_repo_hygiene.ps1` checks first-party public text for the project's bounded public-content rules.
+`check_public_repo_hygiene.ps1` checks first-party paths, decodable text (including README and documentation), full commit messages, branch names, and pull request metadata for the project's public-content rules. Known text with an invalid encoding is rejected. Licensed third-party content remains outside this editorial check. The publication workflow must run the check before creating any public metadata; the hosted check is an additional barrier, not a way to retract previously published text.
+
+```powershell
+.\scripts\check_public_repo_hygiene.ps1 -CandidateBranchName 'fix/editor-selection' -CandidateCommitMessage 'Correct editor selection' -CandidatePullRequestTitle 'Correct editor selection' -CandidatePullRequestBody 'Preserve selection across reload.'
+```
+
+Hosted pull request checks also scan the submitted title, description, source branch, and every commit introduced by the source branch. Findings identify the affected field or location and rule without echoing the matched content.
 
 `check_repository_integrity.ps1` checks:
 

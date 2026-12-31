@@ -27,5 +27,6 @@ Henka Engine is in an early foundation phase. Contributions should favor clarity
 - For documentation-only changes, run documentation truth, public hygiene and repository integrity checks. For code changes, run applicable product tests; full required PR checks remain mandatory.
 - Ordinary work-branch pushes do not trigger duplicate Windows CI; pull requests, main pushes and explicit dispatch do. See [building and validation](docs/building.md#tests).
 - Make sure README and docs still describe the current state accurately.
+- Use neutral, feature-specific branch names, full commit messages, and pull request titles and descriptions. Run the public-content check against the proposed metadata before publication. CI also verifies introduced commit messages and submitted metadata; it cannot retract text sent before the check ran.
 - Call out known limitations clearly. Do not gloss over them.
 - Check runtime help and visible error messages for clarity and tone.
