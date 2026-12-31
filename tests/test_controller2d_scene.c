@@ -32,6 +32,29 @@ int main(void)
     CHECK(henka_scene_get_entity_local_transform(scene,entity,&after)==HENKA_SUCCESS);
     CHECK(state.grounded && fabsf(after.position.y-0.5f)<0.001f && after.position.z==3 &&
         fabsf(after.rotation.z-transform.rotation.z)<0.00001f && after.scale.z==1);
+    /* The canonical scene path must preserve a last-airborne-tick jump
+     * press until the next tick, without altering depth/rotation/scale. */
+    {
+        const henka_transform grounded_pose=after;
+        const henka_controller2d_state grounded_state=state;
+        const uint32_t original_buffer=config.buffer_ticks;
+        config.buffer_ticks=1U;
+        after.position.y=0.55f;
+        CHECK(henka_scene_set_entity_local_transform(scene,entity,after)==HENKA_SUCCESS);
+        state=(henka_controller2d_state){0};state.velocity.y=-1.0f;
+        CHECK(henka_controller2d_step_scene(scene,entity,&config,&floor_box,1,
+            (henka_controller2d_input){{0,0},true,false},0.1f,&state,&motion)==HENKA_SUCCESS);
+        CHECK(state.grounded && state.buffer_left==1U);
+        CHECK(henka_controller2d_step_scene(scene,entity,&config,&floor_box,1,idle,0.1f,&state,&motion)==HENKA_SUCCESS);
+        CHECK(henka_scene_get_entity_local_transform(scene,entity,&after)==HENKA_SUCCESS);
+        CHECK(!state.grounded && state.velocity.y>0.0f && after.position.y>grounded_pose.position.y);
+        CHECK(after.position.z==grounded_pose.position.z &&
+            fabsf(after.rotation.z-grounded_pose.rotation.z)<0.00001f &&
+            after.scale.x==grounded_pose.scale.x && after.scale.y==grounded_pose.scale.y &&
+            after.scale.z==grounded_pose.scale.z);
+        CHECK(henka_scene_set_entity_local_transform(scene,entity,grounded_pose)==HENKA_SUCCESS);
+        state=grounded_state;config.buffer_ticks=original_buffer;
+    }
     saved=state; revision=henka_scene_get_render_revision(scene);
     CHECK(henka_scene_acquire_physics_link(scene)==HENKA_SUCCESS);
     linked=true;

@@ -301,8 +301,10 @@ static henka_result controller_step(const henka_controller2d_config* c,const hen
         { next.velocity.y=c->jump_speed; next.grounded=false; next.coyote_left=next.buffer_left=0; }
         else
         {
-            if (next.coyote_left>0) --next.coyote_left;
-            if (next.buffer_left>0) --next.buffer_left;
+            /* Grant a full configured window after leaving support or
+             * pressing jump. Only previously granted windows age here. */
+            if (!next.grounded && next.coyote_left>0) --next.coyote_left;
+            if (!input.jump_pressed && next.buffer_left>0) --next.buffer_left;
         }
         next.velocity.y=(float)fmax(-c->terminal_speed,(double)next.velocity.y-c->gravity*dt);
     }

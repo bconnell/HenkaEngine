@@ -87,6 +87,11 @@ typedef struct henka_scene_hierarchy_frame
 #define HENKA_PRECIPITATION_RAIN_FALL_SPEED 18.0
 #define HENKA_PRECIPITATION_SNOW_FALL_SPEED 2.0
 
+typedef struct henka_precipitation_carry
+{
+    double rain[3], snow[3], storm;
+} henka_precipitation_carry;
+
 struct henka_scene
 {
     henka_scene_entity_record* entities;
@@ -117,6 +122,9 @@ struct henka_scene
     bool local_light_active[HENKA_SCENE_MAX_LOCAL_LIGHTS];
     henka_scene_fog_desc fog;
     henka_local_light_extension extended_lights;
+    /* Sub-float rounding remainders for continuous playback only. */
+    double day_carry, cloud_carry[2];
+    henka_precipitation_carry precipitation_carry;
 };
 
 /* One atomic scene frame with optional player pose/sprite, optional camera

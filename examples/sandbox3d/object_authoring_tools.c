@@ -3323,17 +3323,54 @@ henka_result sandbox3d_authoring_object_preview_selected_sculpt(
     return result;
 }
 
-henka_result sandbox3d_authoring_object_save_sculpt_preset(
-    const sandbox3d_authoring_object* object,const char* root,const char* name)
+static henka_result sculpt_preset_path(const char* root,const char* name,bool writing,char** path)
 {
-    if (!object || !root || !*root || !name || !*name || strpbrk(name,"/\\"))
+    if (!root || !*root || !name || !*name || strpbrk(name,"/\\"))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    if (!sandbox3d_authoring_object_has_sculpt_preview(object)) return HENKA_ERROR_INVALID_STATE;
     char relative[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     const int written=snprintf(relative,sizeof(relative),"%s.hmrp",name);
     if (written<0 || (size_t)written>=sizeof(relative)) return HENKA_ERROR_LIMIT;
+    return henka_path_resolve_confined_file(root,relative,writing,path);
+}
+
+henka_result sandbox3d_authoring_object_preview_sculpt_preset(
+    sandbox3d_authoring_object* object,const char* root,const char* name)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sandbox3d_authoring_object_has_preview(object)) return HENKA_ERROR_INVALID_STATE;
     char* path=NULL;
-    henka_result result=henka_path_resolve_confined_file(root,relative,true,&path);
+    henka_result result=sculpt_preset_path(root,name,false,&path);
+    henka_authoring_morph_set* set=NULL;
+    henka_authoring_morph_selection* weights=NULL;
+    size_t count=0U;
+    henka_authoring_mesh* candidate=NULL;
+    if (result==HENKA_SUCCESS)
+        result=henka_authoring_morph_preset_load(path,&set,&weights,&count);
+    if (result==HENKA_SUCCESS)
+        result=henka_authoring_morph_set_evaluate_on(set,object->mesh,weights,count,&candidate);
+    if (result==HENKA_SUCCESS)
+    {
+        result=sandbox3d_authoring_object_preview_candidate(object,candidate);
+        if (result==HENKA_SUCCESS)
+        {
+            object->preview_is_sculpt=true;
+            candidate=NULL;
+        }
+    }
+    henka_authoring_mesh_destroy(candidate);
+    henka_authoring_morph_set_destroy(set);
+    henka_free(weights);
+    henka_free(path);
+    return result;
+}
+
+henka_result sandbox3d_authoring_object_save_sculpt_preset(
+    const sandbox3d_authoring_object* object,const char* root,const char* name)
+{
+    if (!object) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!sandbox3d_authoring_object_has_sculpt_preview(object)) return HENKA_ERROR_INVALID_STATE;
+    char* path=NULL;
+    henka_result result=sculpt_preset_path(root,name,true,&path);
     henka_authoring_morph_set* set=NULL;
     if (result==HENKA_SUCCESS)
         result=henka_authoring_morph_set_create(sandbox3d_authoring_object_get_mesh(object),&set);

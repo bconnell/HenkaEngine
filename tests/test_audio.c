@@ -55,7 +55,7 @@ static void test_write_u32(unsigned char* bytes, size_t offset, uint32_t value)
     bytes[offset + 3U] = (unsigned char)((value >> 24U) & 0xffU);
 }
 
-static bool test_write_real_wav(const char* path, size_t frame_count)
+static bool test_write_wav_rate(const char* path, size_t frame_count, uint32_t rate)
 {
     const size_t data_size = frame_count * sizeof(int16_t);
     const size_t file_size = 44U + data_size;
@@ -73,8 +73,8 @@ static bool test_write_real_wav(const char* path, size_t frame_count)
     test_write_u32(bytes, 16U, 16U);
     test_write_u16(bytes, 20U, 1U);
     test_write_u16(bytes, 22U, 1U);
-    test_write_u32(bytes, 24U, HENKA_AUDIO_DEFAULT_SAMPLE_RATE);
-    test_write_u32(bytes, 28U, HENKA_AUDIO_DEFAULT_SAMPLE_RATE * 2U);
+    test_write_u32(bytes, 24U, rate);
+    test_write_u32(bytes, 28U, rate * 2U);
     test_write_u16(bytes, 32U, 2U);
     test_write_u16(bytes, 34U, 16U);
     memcpy(bytes + 36U, "data", 4U);
@@ -99,6 +99,12 @@ static bool test_write_real_wav(const char* path, size_t frame_count)
     free(bytes);
     return success;
 }
+
+static bool test_write_real_wav(const char* path, size_t frame_count)
+{
+    return test_write_wav_rate(path, frame_count, HENKA_AUDIO_DEFAULT_SAMPLE_RATE);
+}
+
 
 static bool test_write_large_stream_wav(const char* path, size_t data_size)
 {
@@ -567,6 +573,63 @@ cleanup:
     return exit_code;
 }
 
+static int test_rate_boundary(void)
+{
+    const char* path = "build/test_tmp/audio_rate_boundary.wav";
+    henka_audio_system* system = NULL;
+    henka_scene* scene = NULL;
+    henka_audio_clip* clip = NULL;
+    henka_audio_stream* stream = NULL;
+    henka_audio_voice_id voice = HENKA_INVALID_AUDIO_VOICE_ID;
+    henka_audio_voice_desc desc = henka_audio_voice_desc_default();
+    henka_audio_voice_info info;
+    float samples[160U * HENKA_AUDIO_OUTPUT_CHANNELS];
+    HENKA_TEST_ASSERT(test_write_wav_rate(path, 147U, 44100U));
+    HENKA_TEST_ASSERT(henka_scene_create(&scene) == HENKA_SUCCESS);
+    const henka_entity entity = henka_scene_create_entity_named(scene, "Rate boundary");
+    HENKA_TEST_ASSERT(henka_audio_system_create(NULL, &system) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_clip_load_file(".", path, &clip) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_stream_load_file(".", path, &stream) == HENKA_SUCCESS);
+    /* 147 frames at 44.1 kHz occupy exactly 160 output frames at 48 kHz. */
+    for (int i = 0; i < 2; ++i)
+    {
+        desc.looping = false;
+        const henka_result played = i == 0
+            ? henka_audio_voice_play(system, scene, entity, clip, &desc, &voice)
+            : henka_audio_voice_play_stream(system, scene, entity, stream, &desc, &voice);
+        HENKA_TEST_ASSERT(played == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_audio_system_mix(system, samples, 159U) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_audio_voice_is_valid(system, voice));
+        HENKA_TEST_ASSERT(henka_audio_system_mix(system, samples, 1U) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_audio_voice_is_valid(system, voice));
+    }
+    desc.looping = true;
+    HENKA_TEST_ASSERT(henka_audio_voice_play(system, scene, entity, clip, &desc, &voice) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_system_mix(system, samples, 160U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_voice_get_info(system, voice, &info) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(info.source_frame == 0U);
+    HENKA_TEST_ASSERT(henka_audio_system_mix(system, samples, 1U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_voice_seek(system, voice, 0U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_system_mix(system, samples, 1U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_voice_get_info(system, voice, &info) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(info.source_frame == 0U);
+    HENKA_TEST_ASSERT(henka_audio_voice_restart(system, voice) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_voice_set_pitch(system, voice, 0.5f) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_system_mix(system, samples, 160U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_voice_get_info(system, voice, &info) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(info.source_frame == 73U);
+    HENKA_TEST_ASSERT(henka_audio_voice_set_pitch(system, voice, 2.0f) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_system_mix(system, samples, 40U) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_audio_voice_get_info(system, voice, &info) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(info.source_frame == 0U);
+    henka_audio_system_destroy(system);
+    henka_scene_destroy(scene);
+    henka_audio_stream_destroy(stream);
+    henka_audio_clip_destroy(clip);
+    HENKA_TEST_ASSERT(remove(path) == 0);
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     const char* wav_path = "build/test_tmp/audio_foundation.wav";
@@ -608,6 +671,7 @@ int main(void)
 
     HENKA_TEST_ASSERT(test_make_directory("build"));
     HENKA_TEST_ASSERT(test_make_directory("build/test_tmp"));
+    HENKA_TEST_ASSERT(test_rate_boundary() == EXIT_SUCCESS);
     HENKA_TEST_ASSERT(test_write_real_wav(wav_path, 128U));
     HENKA_TEST_ASSERT(test_write_real_wav(stream_path, 8192U));
     HENKA_TEST_ASSERT(test_write_real_wav(trailing_wav_path, 8U));

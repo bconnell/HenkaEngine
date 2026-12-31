@@ -412,6 +412,8 @@ henka_result sandbox3d_authoring_object_preview_selected_sculpt(
  * source and history. Only a new, named file in the supplied root is allowed. */
 henka_result sandbox3d_authoring_object_save_sculpt_preset(
     const sandbox3d_authoring_object* object,const char* root,const char* name);
+henka_result sandbox3d_authoring_object_preview_sculpt_preset(
+    sandbox3d_authoring_object* object,const char* root,const char* name);
 bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_preview(

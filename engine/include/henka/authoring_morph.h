@@ -68,6 +68,13 @@ henka_result henka_authoring_morph_set_evaluate(
     henka_authoring_mesh** out);
 
 
+/* Require exact rest positions and logical connectivity. Preserve the
+ * supplied mesh appearance, UVs and live editing identity. */
+henka_result henka_authoring_morph_set_evaluate_on(
+    const henka_authoring_morph_set* set,const henka_authoring_mesh* base,
+    const henka_authoring_morph_selection* selections,size_t selection_count,
+    henka_authoring_mesh** out);
+
 /* Self-contained versioned preset: exact native rest HAMS, ordered target
  * definitions and selected binary32 values. Save validates the complete
  * evaluated preset before atomic publication and never overwrites an existing

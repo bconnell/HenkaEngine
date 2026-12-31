@@ -1681,11 +1681,15 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
                         false,
                         false);
                     tool_window->focused = focused;
-                    if (!focused && tool_window->mouse_left_down)
+                    if (!focused)
                     {
+                        /* Match main-window focus loss even when a click
+                         * began and ended during the same event poll. */
+                        if (tool_window->mouse_left_down)
+                            tool_window->mouse_left_released = true;
                         tool_window->mouse_left_down = false;
                         tool_window->mouse_left_pressed = false;
-                        tool_window->mouse_left_released = true;
+                        tool_window->mouse_wheel_delta = (henka_vec2){0.0f, 0.0f};
                     }
                 }
                 else
@@ -1944,6 +1948,7 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
                             break;
                         }
                         henka_platform_record_tool_event(platform, tool_window, "wheel", false, false);
+                        tool_window->mouse_position = (henka_vec2){event.wheel.mouse_x, event.wheel.mouse_y};
                         tool_window->mouse_wheel_delta.x += event.wheel.x;
                         tool_window->mouse_wheel_delta.y += event.wheel.y;
                     }
@@ -1958,6 +1963,8 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
                 {
                     break;
                 }
+                /* A wheel event can arrive without preceding pointer motion. */
+                input->mouse_position = (henka_vec2){event.wheel.mouse_x, event.wheel.mouse_y};
                 input->mouse_wheel_delta.x += event.wheel.x;
                 input->mouse_wheel_delta.y += event.wheel.y;
                 break;

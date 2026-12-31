@@ -46,6 +46,68 @@ static int test_linear_controller_paths(void)
     OK(henka_physics2d_resolve_linear_motions(m,2));
     return 0;
 }
+/* The configured grace windows cover subsequent ticks, not the tick on
+ * which the input was pressed or the controller left a support. */
+static int test_controller_grace_windows(void)
+{
+    const henka_physics2d_box floor={{0,-1},{0.5f,1},1,1,false,false};
+    henka_controller2d_config c={HENKA_CONTROLLER2D_PLATFORMER,{0.25f,0.25f},4,100,20,5,20,1,1,1};
+    henka_result (*steps[2])(const henka_controller2d_config*,const henka_physics2d_box*,size_t,
+        henka_controller2d_input,float,henka_vec2*,henka_controller2d_state*,henka_physics2d_motion*)={
+        henka_controller2d_step,henka_controller2d_step_linear};
+    for (size_t variant=0U;variant<2U;++variant)
+    {
+        henka_physics2d_motion m={0};
+        henka_controller2d_state state={0};
+        henka_vec2 position={0,0.3f};
+        state.velocity.y=-1;
+        /* Press immediately before landing. A one-tick buffer must allow
+         * the jump on the first subsequent simulation tick. */
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},true,false},0.1f,&position,&state,&m));
+        CHECK(state.grounded && near(position.y,0.25f));
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},false,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && state.velocity.y>0 && position.y>0.25f);
+        /* A one-tick coyote window must survive the walk-off tick. */
+        position=(henka_vec2){0.7f,0.25f};state=(henka_controller2d_state){0};state.grounded=true;
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{1,0},false,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && position.x>0.75f);
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},true,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && state.velocity.y>0 && position.y>0.25f);
+
+        /* Grace expires, rather than retaining an old press indefinitely. */
+        position=(henka_vec2){0,2};state=(henka_controller2d_state){0};
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},true,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && state.buffer_left==1U);
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},false,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && state.buffer_left==0U);
+        for (size_t i=0U;i<10U;++i)
+            OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},false,false},0.1f,&position,&state,&m));
+        CHECK(state.grounded && near(position.y,0.25f) && state.velocity.y==0);
+        position=(henka_vec2){0.7f,0.25f};state=(henka_controller2d_state){0};state.grounded=true;
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{1,0},false,false},0.1f,&position,&state,&m));
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},false,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && state.coyote_left==0U);
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},true,false},0.1f,&position,&state,&m));
+        CHECK(state.velocity.y<0);
+
+        /* Zero windows preserve the immediate-input behavior, without a
+         * deferred jump or an opportunity after walking off a ledge. */
+        c.buffer_ticks=0U;c.coyote_ticks=0U;
+        position=(henka_vec2){0,0.3f};state=(henka_controller2d_state){0};state.velocity.y=-1;
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},true,false},0.1f,&position,&state,&m));
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},false,false},0.1f,&position,&state,&m));
+        CHECK(state.grounded && state.velocity.y==0);
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},true,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && state.velocity.y>0);
+        position=(henka_vec2){0.7f,0.25f};state=(henka_controller2d_state){0};state.grounded=true;
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{1,0},false,false},0.1f,&position,&state,&m));
+        OK(steps[variant](&c,&floor,1,(henka_controller2d_input){{0,0},true,false},0.1f,&position,&state,&m));
+        CHECK(!state.grounded && state.velocity.y<0);
+        c.buffer_ticks=1U;c.coyote_ticks=1U;
+    }
+    return 0;
+}
+
 static int test_dynamic_bodies(void)
 {
     const henka_physics2d_body floor_body={{0,-1},{20,1},{0,0},1,1,1,0,0,1,0};
@@ -233,6 +295,7 @@ int main(void)
     CHECK(henka_controller2d_step(&c,NULL,0,(henka_controller2d_input){{1,1},false,false},NAN,&p,&s,&m)==HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(memcmp(&p,&old,sizeof(p))==0 && memcmp(&s,&old_s,sizeof(s))==0);
     CHECK(test_linear_controller_paths()==0);
+    CHECK(test_controller_grace_windows()==0);
     CHECK(test_dynamic_bodies()==0);
     CHECK(test_broadphase()==0);
     puts("2D continuous collision, overlap queries, controllers and dynamic body fixtures passed"); return 0;

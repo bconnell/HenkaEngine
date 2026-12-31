@@ -752,8 +752,43 @@ static void camera_hardening_idle_mouse_preserves_top_view(void)
     HENKA_TEST_ASSERT(henka_camera_equal(&before, &camera));
 }
 
+static void camera_rejects_invalid_resize(void)
+{
+    henka_camera camera = henka_camera_create_orthographic(8.0f, 1.0f, 0.1f, 500.0f);
+    const henka_camera before = camera;
+    henka_camera_set_aspect_ratio(&camera, FLT_MAX);
+    HENKA_TEST_ASSERT(henka_camera_equal(&camera, &before));
+    henka_camera_set_aspect_ratio(&camera, 2.0f);
+    HENKA_TEST_ASSERT(camera.aspect_ratio == 2.0f);
+}
+
+static void camera_rejects_invalid_zoom(void)
+{
+    henka_camera camera = henka_camera_create_orthographic(1.0f, 4.0f, 0.1f, 500.0f);
+    const henka_camera before = camera;
+    HENKA_TEST_ASSERT(henka_camera_zoom_orthographic(&camera, FLT_MAX, 1.0f, FLT_MAX)
+        == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(henka_camera_equal(&camera, &before));
+}
+
+static void camera_rejects_unrepresentable_snapshot(void)
+{
+    henka_camera camera = henka_camera_create_perspective(0.002f, 1.0f, 0.1f, 500.0f);
+    henka_camera_prepared_projection prepared = {0};
+    camera.position = (henka_vec3){FLT_MAX / 4.0f, 0.0f, 0.0f};
+    camera.yaw_radians = -HENKA_PI * 0.5f;
+    HENKA_TEST_ASSERT(henka_camera_is_valid(&camera));
+    HENKA_TEST_ASSERT(henka_camera_prepare_projection(&camera, 640, 480, &prepared)
+        == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(prepared.framebuffer_width == 0 && prepared.framebuffer_height == 0);
+    for (int i = 0; i < 16; ++i) HENKA_TEST_ASSERT(prepared.view_projection.m[i] == 0.0f);
+}
+
 void henka_test_camera_hardening(void)
 {
+    camera_rejects_invalid_resize();
+    camera_rejects_invalid_zoom();
+    camera_rejects_unrepresentable_snapshot();
     camera_hardening_translation_preserves_view_axes();
     camera_hardening_large_yaw_retains_mouse_delta();
     camera_hardening_temporal_extreme_rotations();

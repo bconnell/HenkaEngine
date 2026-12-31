@@ -821,6 +821,29 @@ static void henka_test_character_controller_follows_vertical_kinematic_platform(
             (controller_state.transform.position.y - platform_state.transform.position.y) -
             (controller_start.y - platform_start.y)) < 0.05f);
 
+        const float relative_y = fmaxf(0.0f, controller_state.velocity.y - support_velocity);
+        /* Reverse only the platform. The rider must not launch away with
+         * the previous frame's upward velocity when the lift descends. */
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_body_set_linear_velocity(
+            world, platform, (henka_vec3){0.0f, -support_velocity, 0.0f}) == HENKA_SUCCESS);
+        for (step = 0U; step < 60U; ++step)
+        {
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_prepare_step(controller) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_get_state(
+                controller, &controller_state) == HENKA_SUCCESS);
+            if (step == 0U)
+            {
+                HENKA_TEST_ASSERT_GOTO_CLEANUP(
+                    fabsf(controller_state.velocity.y + support_velocity - relative_y) < 0.0001f);
+            }
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_sync_after_step(controller) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(henka_character_controller_get_state(
+                controller, &controller_state) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_GOTO_CLEANUP(controller_state.grounded);
+        }
+        HENKA_TEST_ASSERT_GOTO_CLEANUP(fabsf(controller_state.transform.position.y - controller_start.y) < 0.05f);
+
 cleanup:
         if (controller != NULL)
         {
