@@ -408,6 +408,10 @@ henka_result sandbox3d_authoring_object_extend_sculpt(
 henka_result sandbox3d_authoring_object_preview_selected_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
     henka_authoring_sculpt_report* out_report);
+/* Export the visible sculpt while preserving the live preview, committed rest
+ * source and history. Only a new, named file in the supplied root is allowed. */
+henka_result sandbox3d_authoring_object_save_sculpt_preset(
+    const sandbox3d_authoring_object* object,const char* root,const char* name);
 bool sandbox3d_authoring_object_has_sculpt_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_modifier_preview(const sandbox3d_authoring_object* object);
 bool sandbox3d_authoring_object_has_preview(

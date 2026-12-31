@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <henka/authoring_morph.h>
 #include <henka/assets.h>
 #include <henka/skeletal_clip_asset.h>
 #include <henka/memory.h>
@@ -3319,6 +3320,30 @@ henka_result sandbox3d_authoring_object_preview_selected_sculpt(
     if (result == HENKA_SUCCESS)
         result = sandbox3d_authoring_object_preview_sculpt(object, dabs, count, out_report);
     henka_free(dabs);
+    return result;
+}
+
+henka_result sandbox3d_authoring_object_save_sculpt_preset(
+    const sandbox3d_authoring_object* object,const char* root,const char* name)
+{
+    if (!object || !root || !*root || !name || !*name || strpbrk(name,"/\\"))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!sandbox3d_authoring_object_has_sculpt_preview(object)) return HENKA_ERROR_INVALID_STATE;
+    char relative[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    const int written=snprintf(relative,sizeof(relative),"%s.hmrp",name);
+    if (written<0 || (size_t)written>=sizeof(relative)) return HENKA_ERROR_LIMIT;
+    char* path=NULL;
+    henka_result result=henka_path_resolve_confined_file(root,relative,true,&path);
+    henka_authoring_morph_set* set=NULL;
+    if (result==HENKA_SUCCESS)
+        result=henka_authoring_morph_set_create(sandbox3d_authoring_object_get_mesh(object),&set);
+    if (result==HENKA_SUCCESS)
+        result=henka_authoring_morph_set_capture(set,1U,name,sandbox3d_authoring_object_get_display_mesh(object));
+    const henka_authoring_morph_selection weight={1U,1.0f};
+    if (result==HENKA_SUCCESS)
+        result=henka_authoring_morph_preset_save_new(set,&weight,1U,path);
+    henka_authoring_morph_set_destroy(set);
+    henka_free(path);
     return result;
 }
 
