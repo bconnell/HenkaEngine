@@ -1,4 +1,5 @@
 #include <henka/authoring_vegetation.h>
+#include <henka/memory.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,7 +138,7 @@ static bool test_tree(void)
     const henka_authoring_mesh_desc tiny={32U,64U,32U,8U};
     CHECK(henka_authoring_mesh_create_tree(&tiny,&desc,&a)==HENKA_ERROR_LIMIT && !a);
     desc.branches=25U;
-    CHECK(henka_authoring_mesh_create_tree(&capacity,&desc,&a)==HENKA_ERROR_INVALID_ARGUMENT && !a);
+    CHECK(henka_authoring_mesh_create_tree(&capacity,&desc,&a)==HENKA_ERROR_LIMIT && !a);
     desc.branches=1U;desc.radial_segments=5U;
     CHECK(henka_authoring_mesh_create_tree(&capacity,&desc,&a)==HENKA_SUCCESS);
     CHECK(check_mesh(a,78U,144U,74U,true,8U));
@@ -174,7 +175,40 @@ static bool test_grass(void)
     return true;
 }
 
+static bool test_capacity_derived_vegetation(void)
+{
+    /* Exact independently derived V/E/F counts for 32 branches, 16 radial
+     * segments: 2 four-ring base tubes; 32 pairs of 2- and 4-ring tubes. */
+    const size_t baseline=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc tree_capacity={3332U,6400U,3200U,4U};
+    const henka_authoring_tree_desc tree={8.f,.30f,2.5f,32U,16U,7U};
+    const henka_authoring_mesh_desc grass_capacity={1536U,2560U,1280U,4U};
+    const henka_authoring_grass_desc grass={.32f,.015f,.50f,128U,11U};
+    henka_authoring_mesh *a=NULL,*b=NULL;
+    CHECK(henka_authoring_mesh_create_tree(&tree_capacity,&tree,&a)==HENKA_SUCCESS);
+    CHECK(check_mesh(a,3332U,6400U,3200U,true,0U));
+    CHECK(henka_authoring_mesh_create_tree(&tree_capacity,&tree,&b)==HENKA_SUCCESS);
+    CHECK(check_seed(a,b,true));henka_authoring_mesh_destroy(a);henka_authoring_mesh_destroy(b);a=b=NULL;
+    CHECK(henka_authoring_mesh_create_grass(&grass_capacity,&grass,&a)==HENKA_SUCCESS);
+    CHECK(check_mesh(a,1536U,2560U,1280U,false,0U));
+    CHECK(henka_authoring_mesh_create_grass(&grass_capacity,&grass,&b)==HENKA_SUCCESS);
+    CHECK(check_seed(a,b,true));henka_authoring_mesh_destroy(a);henka_authoring_mesh_destroy(b);a=b=NULL;
+    henka_authoring_mesh_desc insufficient=tree_capacity;--insufficient.max_edges;
+    CHECK(henka_authoring_mesh_create_tree(&insufficient,&tree,&a)==HENKA_ERROR_LIMIT&&!a);
+    insufficient=grass_capacity;--insufficient.max_faces;
+    CHECK(henka_authoring_mesh_create_grass(&insufficient,&grass,&a)==HENKA_ERROR_LIMIT&&!a);
+    henka_authoring_tree_desc overflow=tree;overflow.branches=SIZE_MAX;
+    CHECK(henka_authoring_mesh_create_tree(&tree_capacity,&overflow,&a)==HENKA_ERROR_NUMERIC_RANGE&&!a);
+    overflow=tree;overflow.radial_segments=SIZE_MAX;
+    CHECK(henka_authoring_mesh_create_tree(&tree_capacity,&overflow,&a)==HENKA_ERROR_NUMERIC_RANGE&&!a);
+    henka_authoring_grass_desc overflow_grass=grass;overflow_grass.blades=SIZE_MAX;
+    CHECK(henka_authoring_mesh_create_grass(&grass_capacity,&overflow_grass,&a)==HENKA_ERROR_NUMERIC_RANGE&&!a);
+    CHECK(henka_memory_get_allocation_count()==baseline);
+    puts("Capacity-derived native vegetation, exact larger topology and overflow rejection PASS");
+    return true;
+}
+
 int main(void)
 {
-    return test_tree() && test_grass()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_capacity_derived_vegetation()&&test_tree()&&test_grass()?EXIT_SUCCESS:EXIT_FAILURE;
 }

@@ -27,6 +27,10 @@ typedef struct henka_authoring_grass_desc
  * shells (region 0) and low-poly crown lobes (region 1). Shells may intersect;
  * they are not Boolean-unioned. The grass contains closed bent blade shells
  * (region 0). No texture, shader, wind, collision or live recipe is assumed.
+ * Tree requires branches >= 1 and radial_segments >= 4; grass blades >= 1.
+ * Exact topology and scratch sizes are checked before construction. Supplied
+ * mesh capacity, representability, allocation and geometric validity govern
+ * admission, rather than a fixed branch/segment/blade count ceiling.
  * On failure no partially generated mesh is returned. */
 henka_result henka_authoring_mesh_create_tree(
     const henka_authoring_mesh_desc* capacity,

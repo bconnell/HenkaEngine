@@ -4523,7 +4523,7 @@ static henka_result henka_opengl_create_render_programs(
     static const char* bloom_extract_fragment =
         "#version 330 core\n"
         "in vec2 uv; uniform sampler2D hdrTexture; uniform float threshold; out vec4 outColor;\n"
-        "void main(){ vec3 color = max(texture(hdrTexture, uv).rgb, vec3(0.0)); float brightness = max(max(color.r, color.g), color.b); outColor = vec4(brightness > threshold ? color - vec3(threshold) : vec3(0.0), 1.0); }\n";
+        "void main(){ vec3 color = max(texture(hdrTexture, uv).rgb, vec3(0.0)); float brightness = max(max(color.r, color.g), color.b); outColor = vec4(brightness > threshold && brightness > 0.0 ? color * ((brightness - threshold) / brightness) : vec3(0.0), 1.0); }\n";
     static const char* bloom_blur_fragment =
         "#version 330 core\n"
         "in vec2 uv; uniform sampler2D sourceTexture; uniform vec2 direction; out vec4 outColor;\n"
