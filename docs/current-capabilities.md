@@ -1210,12 +1210,12 @@ Application-local automation input ownership separates deterministic test pointe
 Screenshot captures record application state. Visual inspection remains required
 for editor feel, rendering, and modeling quality.
 
-The local [MCP QA harness](mcp-qa-harness.md) exposes nine bounded tools for
+The local [MCP QA harness](mcp-qa-harness.md) exposes thirteen bounded tools for
 observation, persistent selection, selected-object camera focus, component mode,
-face selection, extrusion, undo, redo and clean exit. The camera focus path
-passed a native Linux editor fixture; its Windows smoke acceptance is pending.
-Broader authoring, direct save/reload and framebuffer capture are not yet exposed
-through MCP.
+face selection, extrusion, undo, redo, opt-in tracked framebuffer capture and
+receipt, scoped scene Save/Reload, and clean exit. Native camera focus and tracked capture passed actual Linux editor checks, including
+new-only publication, collision recovery and receipt readback; integrated Windows
+acceptance for the capture tools remains pending. Native Linux scene save/reload retained edited topology and correctly required confirmation on dirty reload. Windows persistence-tool acceptance remains pending.
 
 See [building.md](building.md), [package-provenance.md](package-provenance.md), [repository-integrity.md](repository-integrity.md), and [showcase-assets.md](showcase-assets.md).
 

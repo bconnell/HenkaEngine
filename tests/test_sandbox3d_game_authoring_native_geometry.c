@@ -254,7 +254,46 @@ static void fixture_render_restored_model(native_terrain_fixture* fixture,henka_
     assert(fixture_render_capture(fixture->engine,fixture->scene,path)==HENKA_SUCCESS);
     after=fixture_read_capture(path,&after_size);henka_free(after);
     assert(remove(path)==0);
-    puts("Real material-preview framebuffer and atomic capture rollback PASS");
+    /* The tracked path reserves a new output without changing the existing
+     * renderer queue or legacy overwrite semantics. Validate the actual
+     * completed framebuffer and collision rollback through that authority. */
+    uint64_t ticket=0U,collision_ticket=0U,rejected_ticket=99U;
+    henka_frame_capture_receipt receipt={0};
+    assert(henka_engine_request_frame_capture_new(fixture->engine,"",&rejected_ticket)!=HENKA_SUCCESS &&
+        rejected_ticket==0U && !fixture->engine->renderer->frame_capture_requested);
+    assert(henka_engine_request_frame_capture_new(fixture->engine,path,NULL)!=HENKA_SUCCESS &&
+        !fixture->engine->renderer->frame_capture_requested);
+    assert(henka_engine_request_frame_capture_new(fixture->engine,path,&ticket)==HENKA_SUCCESS && ticket!=0U);
+    assert(henka_engine_get_frame_capture_receipt(fixture->engine,ticket,&receipt)==HENKA_SUCCESS &&
+        receipt.state==HENKA_FRAME_CAPTURE_PENDING && receipt.ticket==ticket);
+    assert(henka_engine_request_frame_capture_new(fixture->engine,path,&rejected_ticket)!=HENKA_SUCCESS && rejected_ticket==0U);
+    assert(henka_renderer_begin_frame(fixture->engine->renderer)==HENKA_SUCCESS);
+    henka_renderer_clear_frame(fixture->engine->renderer);
+    assert(henka_renderer_draw_scene(fixture->engine->renderer,fixture->scene)==HENKA_SUCCESS);
+    assert(henka_renderer_end_frame(fixture->engine->renderer)==HENKA_SUCCESS);
+    assert(henka_engine_get_frame_capture_receipt(fixture->engine,ticket,&receipt)==HENKA_SUCCESS &&
+        receipt.state==HENKA_FRAME_CAPTURE_PUBLISHED && receipt.result==HENKA_SUCCESS);
+    original=fixture_read_capture(path,&original_size);
+    assert(receipt.width==fixture_bmp_u32(original+18U) && receipt.height==(uint32_t)(-(int32_t)fixture_bmp_u32(original+22U)));
+    assert(henka_engine_request_frame_capture_new(fixture->engine,path,&collision_ticket)==HENKA_SUCCESS && collision_ticket>ticket);
+    assert(henka_engine_get_frame_capture_receipt(fixture->engine,ticket,&receipt)!=HENKA_SUCCESS && receipt.ticket==0U);
+    assert(henka_renderer_begin_frame(fixture->engine->renderer)==HENKA_SUCCESS);
+    henka_renderer_clear_frame(fixture->engine->renderer);
+    assert(henka_renderer_draw_scene(fixture->engine->renderer,fixture->scene)==HENKA_SUCCESS);
+    assert(henka_renderer_end_frame(fixture->engine->renderer)==HENKA_SUCCESS);
+    assert(henka_engine_get_frame_capture_receipt(fixture->engine,collision_ticket,&receipt)==HENKA_SUCCESS &&
+        receipt.state==HENKA_FRAME_CAPTURE_FAILED && receipt.result!=HENKA_SUCCESS);
+    after=fixture_read_capture(path,&after_size);
+    assert(after_size==original_size && memcmp(original,after,original_size)==0);
+    henka_free(after);henka_free(original);
+    FILE* leftover=NULL;
+#ifdef _WIN32
+    assert(fopen_s(&leftover,temporary_path,"rb")!=0 && !leftover);
+#else
+    leftover=fopen(temporary_path,"rb");assert(!leftover);
+#endif
+    assert(remove(path)==0);
+    puts("Real material-preview framebuffer, tracked new-only receipt and atomic capture rollback PASS");
 }
 #endif
 

@@ -21,6 +21,10 @@ typedef struct test_host_state
     size_t observation_payload;
     size_t selections;
     size_t focuses;
+    size_t captures;
+    size_t capture_status_reads;
+    size_t scene_saves;
+    size_t scene_reloads;
     size_t mode_changes;
     size_t face_selections;
     size_t extrusions;
@@ -80,6 +84,41 @@ static henka_result test_focus(void* user_data, uint64_t document_id, char* out_
         return HENKA_ERROR_INVALID_ARGUMENT;
     (void)snprintf(out_json, capacity, "{\"success\":true,\"document_id\":%llu,\"camera\":{\"x\":3}}",
         (unsigned long long)document_id);
+    return HENKA_SUCCESS;
+}
+
+static henka_result test_capture_frame(void* user_data,const char* label,char* out_json,size_t capacity)
+{
+    test_host_state* state=user_data;
+    ++state->captures;
+    if (strcmp(label,"visible-frame")!=0) return HENKA_ERROR_INVALID_ARGUMENT;
+    (void)snprintf(out_json,capacity,"{\"success\":true,\"ticket\":23,\"state\":\"pending\"}");
+    return HENKA_SUCCESS;
+}
+
+static henka_result test_capture_status(void* user_data,uint64_t ticket,char* out_json,size_t capacity)
+{
+    test_host_state* state=user_data;
+    ++state->capture_status_reads;
+    if (ticket!=23U || !state->captures) return HENKA_ERROR_INVALID_ARGUMENT;
+    (void)snprintf(out_json,capacity,"{\"success\":true,\"ticket\":23,\"state\":\"published\",\"width\":320,\"height\":240}");
+    return HENKA_SUCCESS;
+}
+
+static henka_result test_save_scene(void* user_data,const char* token,char* out_json,size_t capacity)
+{
+    test_host_state* state=user_data;
+    ++state->scene_saves;
+    if (strcmp(token,"6162")!=0) return HENKA_ERROR_INVALID_ARGUMENT;
+    (void)snprintf(out_json,capacity,"{\"success\":true,\"state\":\"saved\"}");
+    return HENKA_SUCCESS;
+}
+static henka_result test_reload_scene(void* user_data,const char* token,char* out_json,size_t capacity)
+{
+    test_host_state* state=user_data;
+    ++state->scene_reloads;
+    if (strcmp(token,"6162")!=0) return HENKA_ERROR_INVALID_ARGUMENT;
+    (void)snprintf(out_json,capacity,"{\"success\":true,\"state\":\"confirmation_required\"}");
     return HENKA_SUCCESS;
 }
 
@@ -384,6 +423,10 @@ int main(void)
     host.extrude_selected_faces = test_extrude_selected_faces;
     host.undo_authoring = test_undo;
     host.redo_authoring = test_redo;
+    host.capture_frame = test_capture_frame;
+    host.capture_status = test_capture_status;
+    host.save_scene = test_save_scene;
+    host.reload_scene = test_reload_scene;
     host.request_exit = test_exit;
     memset(oversized, 'x', sizeof(oversized));
     oversized[sizeof(oversized) - 1U] = '\0';
@@ -399,6 +442,10 @@ int main(void)
         sizeof(response)) != HENKA_SUCCESS ||
         !expect_balanced_json(response, "valid discovery JSON") ||
         !expect_contains(response, "henka.focus_camera", "focus discovery advertisement") ||
+        !expect_contains(response, "henka.capture_frame", "tracked frame capture discovery") ||
+        !expect_contains(response, "henka.capture_status", "tracked capture status discovery") ||
+        !expect_contains(response, "henka.save_scene", "canonical scene save discovery") ||
+        !expect_contains(response, "henka.reload_scene", "canonical scene reload discovery") ||
         !expect_contains(response, "2026-07-28", "current MCP spec discovery")) goto cleanup;
     if (sandbox3d_mcp_server_process_line(
             server,
@@ -408,11 +455,57 @@ int main(void)
         !expect_balanced_json(response, "valid tools JSON") ||
         !expect_contains(response, "henka.select_object", "select tool discovery") ||
         !expect_contains(response, "henka.focus_camera", "focus camera tool discovery") ||
+        !expect_contains(response, "henka.capture_frame", "tracked capture tool") ||
+        !expect_contains(response, "henka.capture_status", "tracked receipt tool") ||
+        !expect_contains(response, "henka.save_scene", "canonical save tool") ||
+        !expect_contains(response, "henka.reload_scene", "canonical reload tool") ||
         !expect_contains(response, "henka.authoring_select_face", "face selection tool discovery") ||
         !expect_contains(response, "henka.authoring_extrude_faces", "face extrusion tool discovery") ||
         !expect_contains(response, "henka.authoring_undo", "authoring undo tool discovery") ||
         !expect_contains(response, "henka.authoring_redo", "authoring redo tool discovery") ||
         !expect_contains(response, "additionalProperties\":false", "bounded tool schema")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":201,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.capture_frame\",\"arguments\":{\"label\":\"visible-frame\"}}}",
+        response,sizeof(response))!=HENKA_SUCCESS || state.captures!=1U ||
+        !expect_contains(response,"\"state\":\"pending\"","capture admission is not completion")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":202,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.capture_status\",\"arguments\":{\"ticket\":23}}}",
+        response,sizeof(response))!=HENKA_SUCCESS || state.capture_status_reads!=1U ||
+        !expect_contains(response,"\"state\":\"published\"","terminal receipt")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":203,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.capture_frame\",\"arguments\":{\"label\":\"../other\"}}}",
+        response,sizeof(response))==HENKA_SUCCESS || state.captures!=1U ||
+        !expect_contains(response,"-32602","path traversal label rejected before host")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":204,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.capture_frame\",\"arguments\":{\"label\":\"visible-frame\",\"path\":\"other\"}}}",
+        response,sizeof(response))==HENKA_SUCCESS || state.captures!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":205,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.capture_status\",\"arguments\":{\"ticket\":0}}}",
+        response,sizeof(response))==HENKA_SUCCESS || state.capture_status_reads!=1U ||
+        !expect_contains(response,"-32602","zero ticket rejected before host")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":206,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.capture_status\",\"arguments\":{\"ticket\":22}}}",
+        response,sizeof(response))==HENKA_SUCCESS || state.capture_status_reads!=2U ||
+        !expect_contains(response,"\"isError\":true","stale receipt rejected")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":211,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.save_scene\",\"arguments\":{\"scene_token\":\"6162\"}}}",
+        response,sizeof(response))!=HENKA_SUCCESS || state.scene_saves!=1U ||
+        !expect_contains(response,"\"state\":\"saved\"","canonical save receipt")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":212,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.reload_scene\",\"arguments\":{\"scene_token\":\"6162\"}}}",
+        response,sizeof(response))!=HENKA_SUCCESS || state.scene_reloads!=1U ||
+        !expect_contains(response,"\"state\":\"confirmation_required\"","reload confirmation is not completion")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":213,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.save_scene\",\"arguments\":{\"scene_token\":\"../scene.hscene\"}}}",
+        response,sizeof(response))==HENKA_SUCCESS || state.scene_saves!=1U ||
+        !expect_contains(response,"-32602","path identity rejected before host")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":214,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.reload_scene\",\"arguments\":{\"scene_token\":\"61\",\"discard\":true}}}",
+        response,sizeof(response))==HENKA_SUCCESS || state.scene_reloads!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,
+        "{\"jsonrpc\":\"2.0\",\"id\":215,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.save_scene\",\"arguments\":{\"scene_token\":\"61\"}}}",
+        response,sizeof(response))==HENKA_SUCCESS || state.scene_saves!=2U ||
+        !expect_contains(response,"\"isError\":true","stale persistence identity rejected")) goto cleanup;
     if (sandbox3d_mcp_server_process_line(
             server,
             "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.observe\",\"arguments\":{}}}",

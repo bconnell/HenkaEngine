@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "mcp_server.h"
+#include "editor_automation_frame_capture.h"
+#include <henka/scene_document.h>
 
 #include <ctype.h>
 #include <errno.h>
@@ -503,7 +505,9 @@ henka_result sandbox3d_mcp_server_create(
         host->focus_camera == NULL ||
         host->set_authoring_selection_mode == NULL || host->select_face == NULL ||
         host->extrude_selected_faces == NULL || host->undo_authoring == NULL ||
-        host->redo_authoring == NULL || host->request_exit == NULL)
+        host->redo_authoring == NULL || host->capture_frame == NULL ||
+        host->capture_status == NULL || host->save_scene == NULL ||
+        host->reload_scene == NULL || host->request_exit == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -548,7 +552,7 @@ static void sandbox3d_mcp_write_discovery(
         "\"henka.focus_camera\","
         "\"henka.authoring_set_selection_mode\",\"henka.authoring_select_face\","
         "\"henka.authoring_extrude_faces\",\"henka.authoring_undo\","
-        "\"henka.authoring_redo\",\"henka.exit\"]}";
+        "\"henka.authoring_redo\",\"henka.capture_frame\",\"henka.capture_status\",\"henka.save_scene\",\"henka.reload_scene\",\"henka.exit\"]}";
     sandbox3d_mcp_write_semantic_result(
         server,
         request_id,
@@ -575,6 +579,10 @@ static void sandbox3d_mcp_write_tools(
         "{\"name\":\"henka.authoring_extrude_faces\",\"description\":\"Extrude the currently selected real faces through the canonical transactional authoring operation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"distance\":{\"type\":\"number\",\"minimum\":-1000000,\"maximum\":1000000}},\"required\":[\"document_id\",\"distance\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_undo\",\"description\":\"Move the selected real editable object through its canonical authoring history undo path.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"document_id\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_redo\",\"description\":\"Move the selected real editable object through its canonical authoring history redo path.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"document_id\"],\"additionalProperties\":false}},"
+        "{\"name\":\"henka.capture_frame\",\"description\":\"Queue a new-only application framebuffer capture in the launcher-configured output root; return a pending ticket, not a completed frame.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"label\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":48,\"pattern\":\"^[A-Za-z0-9_-]+$\"}},\"required\":[\"label\"],\"additionalProperties\":false}},"
+        "{\"name\":\"henka.capture_status\",\"description\":\"Read the latest tracked framebuffer publication receipt by its ticket.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"ticket\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"ticket\"],\"additionalProperties\":false}},"
+        "{\"name\":\"henka.save_scene\",\"description\":\"Save the currently persisted scene through the canonical editor save authority, with an expected scene identity token from observation. Does not accept a destination or save-as path.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"scene_token\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":1022,\"pattern\":\"^[0-9a-f]+$\"}},\"required\":[\"scene_token\"],\"additionalProperties\":false}},"
+        "{\"name\":\"henka.reload_scene\",\"description\":\"Request reload of the expected current saved scene through its canonical editor transition; unsaved changes require the normal confirmation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"scene_token\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":1022,\"pattern\":\"^[0-9a-f]+$\"}},\"required\":[\"scene_token\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.exit\",\"description\":\"Request clean shutdown of this local validation candidate.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}}"
         "]}";
     sandbox3d_mcp_write_semantic_result(
@@ -660,12 +668,15 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
         sandbox3d_mcp_write_error("null", -32600, "Request is missing or exceeds the bounded MCP input size.", out_response, out_response_capacity);
         return HENKA_ERROR_LIMIT;
     }
-    enum { ARG_DOCUMENT,ARG_FACE,ARG_MODE,ARG_DISTANCE,ARG_COUNT };
+    enum { ARG_DOCUMENT,ARG_FACE,ARG_MODE,ARG_DISTANCE,ARG_LABEL,ARG_TICKET,ARG_SCENE_TOKEN,ARG_COUNT };
     sandbox3d_mcp_field args[ARG_COUNT]={
         {"document_id",MCP_NUMBER,{0},NULL,0U},
         {"face_id",MCP_NUMBER,{0},NULL,0U},
         {"mode",MCP_STRING,{0},NULL,0U},
-        {"distance",MCP_NUMBER,{0},NULL,0U}};
+        {"distance",MCP_NUMBER,{0},NULL,0U},
+        {"label",MCP_STRING,{0},NULL,0U},
+        {"ticket",MCP_NUMBER,{0},NULL,0U},
+        {"scene_token",MCP_STRING,{0},NULL,0U}};
     sandbox3d_mcp_field params[]={
         {"name",MCP_STRING,{0},NULL,0U},
         {"arguments",MCP_OBJECT,{0},args,ARG_COUNT},
@@ -721,6 +732,10 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
     else if (strcmp(tool_name,"henka.authoring_set_selection_mode")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_MODE);
     else if (strcmp(tool_name,"henka.authoring_select_face")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_FACE);
     else if (strcmp(tool_name,"henka.authoring_extrude_faces")==0) expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_DISTANCE);
+    else if (strcmp(tool_name,"henka.capture_frame")==0) expected=1U<<ARG_LABEL;
+    else if (strcmp(tool_name,"henka.capture_status")==0) expected=1U<<ARG_TICKET;
+    else if (strcmp(tool_name,"henka.save_scene")==0 || strcmp(tool_name,"henka.reload_scene")==0)
+        expected=1U<<ARG_SCENE_TOKEN;
     else if (strcmp(tool_name,"henka.observe")!=0 && strcmp(tool_name,"henka.exit")!=0)
     {
         sandbox3d_mcp_write_error(request_id,-32601,"Henka MCP tool is not advertised by this candidate.",out_response,out_response_capacity);
@@ -772,6 +787,60 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
             result == HENKA_SUCCESS ? "Henka camera focus" : henka_result_to_string(result),
             state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response, out_response_capacity);
+        return result;
+    }
+    if (strcmp(tool_name, "henka.capture_frame") == 0)
+    {
+        char label[SANDBOX3D_AUTOMATION_CAPTURE_LABEL_BYTES + 1U];
+        if (!sandbox3d_mcp_copy_span(args[ARG_LABEL].value,label,sizeof(label),true) ||
+            !sandbox3d_automation_frame_capture_label_is_valid(label))
+        {
+            sandbox3d_mcp_write_error(request_id,-32602,"henka.capture_frame requires a bounded label, not a path.",out_response,out_response_capacity);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        result=server->host.capture_frame(server->host.user_data,label,state_json,sizeof(state_json));
+        sandbox3d_mcp_write_semantic_result(server,request_id,result!=HENKA_SUCCESS,
+            result==HENKA_SUCCESS?"Henka capture admitted":henka_result_to_string(result),
+            result==HENKA_SUCCESS?state_json:"null",out_response,out_response_capacity);
+        return result;
+    }
+    if (strcmp(tool_name, "henka.capture_status") == 0)
+    {
+        uint64_t ticket=0U;
+        if (!sandbox3d_mcp_parse_uint64(args[ARG_TICKET].value,&ticket) || !ticket)
+        {
+            sandbox3d_mcp_write_error(request_id,-32602,"henka.capture_status requires a positive ticket.",out_response,out_response_capacity);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        result=server->host.capture_status(server->host.user_data,ticket,state_json,sizeof(state_json));
+        sandbox3d_mcp_write_semantic_result(server,request_id,result!=HENKA_SUCCESS,
+            result==HENKA_SUCCESS?"Henka capture receipt":henka_result_to_string(result),
+            result==HENKA_SUCCESS?state_json:"null",out_response,out_response_capacity);
+        return result;
+    }
+    if (strcmp(tool_name,"henka.save_scene")==0 || strcmp(tool_name,"henka.reload_scene")==0)
+    {
+        char token[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES*2U+1U];
+        bool valid=sandbox3d_mcp_copy_span(args[ARG_SCENE_TOKEN].value,token,sizeof(token),true);
+        if (valid)
+        {
+            size_t length=strlen(token);
+            valid=length>0U && length%2U==0U && length<HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES*2U;
+            for (size_t j=0U;valid&&j<length;++j)
+                valid=(token[j]>='0'&&token[j]<='9')||(token[j]>='a'&&token[j]<='f');
+        }
+        if (!valid)
+        {
+            sandbox3d_mcp_write_error(request_id,-32602,"Scene persistence requires the exact observed scene identity token, not a path.",out_response,out_response_capacity);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        const bool save=strcmp(tool_name,"henka.save_scene")==0;
+        result=save?server->host.save_scene(server->host.user_data,token,state_json,sizeof(state_json)):
+            server->host.reload_scene(server->host.user_data,token,state_json,sizeof(state_json));
+        sandbox3d_mcp_write_semantic_result(server,request_id,result!=HENKA_SUCCESS,
+            result==HENKA_SUCCESS?"Henka current scene persistence":henka_result_to_string(result),
+            state_json[0]=='\0'||result==HENKA_ERROR_LIMIT||result==HENKA_ERROR_OUT_OF_MEMORY?"null":state_json,
+            out_response,out_response_capacity);
         return result;
     }
     if (strcmp(tool_name, "henka.authoring_set_selection_mode") == 0)

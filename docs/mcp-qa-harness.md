@@ -1,6 +1,6 @@
 # MCP QA Harness
 
-> **Status:** Foundation plus face-authoring history and selected-object camera focus
+> **Status:** Foundation plus face-authoring history, selected-object camera focus, tracked capture and scoped scene persistence
 
 Henka Sandbox3D provides a bounded local MCP adapter for executable inspection
 and semantic editor checks. The adapter exposes the existing Henka Action API
@@ -17,9 +17,9 @@ authority.
 | Selected-object camera focus | Verified in a native Linux editor fixture; Windows gate pending | Existing editor Focus Camera action with persistent selection identity |
 | Clean candidate exit | Available | Henka engine lifecycle |
 | Face component editing (mode, selection, extrusion) | Available | Live authoring bridge and canonical mesh operation |
-| Framebuffer capture | Planned | Renderer and visual-proof path |
+| Framebuffer capture | Verified in actual native Linux editor; Windows gate pending | Shared renderer queue and atomic create-new publication |
 | Undo and redo through canonical authoring history | Available | Live authoring bridge and canonical history |
-| Save and reload workflow | Planned | Authoring and persistence systems |
+| Save and reload workflow | Actual native Linux editor save, reload and dirty-confirmation verified; Windows gate pending | Canonical native Save and Reload scene transition |
 
 The initial adapter is intentionally small. A tool is added only when the
 same operation is available through a supported Henka product path. As applicable
@@ -94,6 +94,41 @@ scene camera after the normal frame update. Missing, stale,
 unselected or Play-owned targets are rejected without changing selection or
 camera authority. Scene-transition confirmation also blocks the action. The
 operation does not edit mesh geometry, save a scene, or read an arbitrary path.
+
+### `henka.capture_frame` and `henka.capture_status`
+
+The trusted launcher must configure the existing
+`HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY` and
+`HENKA_AUTOMATION_CAPTURE_REQUEST_FILE` paths together. The request accepts
+only a nonempty label of at most 48 ASCII letters, digits, underscores or
+hyphens; no path is accepted from the protocol caller. Both capture transports
+share the existing per-launch capture sequence and single renderer queue.
+A capture admission returns a pending ticket and generated filename, not a
+completed frame. Query the latest tracked ticket through
+`henka.capture_status`; the renderer reports pending, published or failed
+with the captured dimensions and result. Stale tickets fail explicitly.
+The new-only path uses the native atomic publication primitive and never
+replaces an existing destination; a collision does not abort a successfully
+rendered scene. Legacy file-request capture retains its established behavior.
+The receipt establishes completed framebuffer file publication, not display
+presentation, and is not desktop screen capture. The launcher owns the output
+directory and retention policy. The native renderer regression and protocol
+suite exercise successful publication, collision rollback and rejected paths;
+the actual native Linux MCP editor also published a valid 1280×720 frame, rejected an existing destination without changing it, then captured a subsequent frame and closed cleanly. Windows integration remains pending.
+
+### `henka.save_scene` and `henka.reload_scene`
+
+The observation includes `scene_token`, the exact byte-encoded identity of the
+currently persisted relative scene path, or null for a scene without a save.
+Both tools require that exact observed token. The supplied token is compared,
+never used as a destination or source pathname. Save calls the existing native
+scene document save operation and refuses Play, active modal/scene path dialogs,
+or independently pending script, terrain or transform edits. It does not
+perform Save As or claim those other edits were persisted. Reload requests the
+existing scene transition; a clean scene reports `reloaded` after the canonical
+operation succeeds. A dirty scene opens the existing confirmation and returns
+`confirmation_required`. The adapter does not synthesize Save, Discard or
+Cancel, or silently discard any edits. The native Linux editor fixture saved an edited 68-face object, reloaded it with the same persistent identity, and then reported confirmation_required for a subsequent unsaved 72-face edit without changing saved bytes. Windows integration remains pending.
 
 ### `henka.authoring_set_selection_mode`
 

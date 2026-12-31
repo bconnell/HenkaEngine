@@ -456,6 +456,8 @@ struct henka_renderer
     float ibl_diagnostic_prefilter_lod;
     float exposure;
     bool frame_capture_requested;
+    bool frame_capture_new_only;
+    henka_frame_capture_receipt frame_capture_receipt;
     char frame_capture_path[HENKA_RENDERER_FRAME_CAPTURE_PATH_BYTES];
 };
 
@@ -640,6 +642,10 @@ henka_result henka_renderer_end_frame(struct henka_renderer* renderer);
 henka_result henka_renderer_request_frame_capture(
     struct henka_renderer* renderer,
     const char* path);
+henka_result henka_renderer_request_frame_capture_new(
+    struct henka_renderer* renderer,
+    const char* path,
+    uint64_t* out_ticket);
 henka_result henka_renderer_create_tool_window_target(struct henka_renderer* renderer, henka_window_id window_id);
 void henka_renderer_destroy_tool_window_target(struct henka_renderer* renderer, henka_window_id window_id);
 henka_result henka_renderer_draw_tool_window_ui(

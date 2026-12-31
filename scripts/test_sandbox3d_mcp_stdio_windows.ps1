@@ -45,6 +45,7 @@ $stderr_task = $null
 $stderr_text = ""
 $started = $false
 $marketRoot = $null
+$captureRoot = $null
 
 function Get-RemainingMilliseconds
 {
@@ -173,6 +174,12 @@ try
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_DIAGNOSTICS'] = '1'
         $process_info.EnvironmentVariables['HENKA_AUTOMATION_START_HIDDEN'] = '1'
     }
+    if ($null -eq $marketRoot) {
+        $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
+        $captureRoot = New-HenkaTemporaryDirectory -RepositoryRoot $repoRoot -Purpose "mcp-tracked-capture"
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_CAPTURE_OUTPUT_DIRECTORY'] = $captureRoot
+        $process_info.EnvironmentVariables['HENKA_AUTOMATION_CAPTURE_REQUEST_FILE'] = Join-Path $captureRoot 'request.txt'
+    }
     $started = $process.Start()
     if (-not $started)
     {
@@ -214,6 +221,10 @@ try
         "henka.authoring_extrude_faces",
         "henka.authoring_undo",
         "henka.authoring_redo",
+        "henka.capture_frame",
+        "henka.capture_status",
+        "henka.save_scene",
+        "henka.reload_scene",
         "henka.exit"))
     {
         if ($tool_names -notcontains $required_tool)
@@ -479,6 +490,75 @@ try
         foreach ($axis in @('x','y','z','yaw','pitch','roll')) {
             if ([double]$reject_observe.Value.result.structuredContent.state.camera.$axis -ne [double]$after_state.camera.$axis) { throw "Rejected focus mutated the camera: $axis" }
         }
+
+        # The direct tool must admit only a safe label, then prove the renderer
+        # has published an actual BMP in this owned launch root.
+        $badCapture = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":23,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.capture_frame`",`"arguments`":{`"label`":`"../other`"},$meta}}"
+        if ($badCapture.Value.error.code -ne -32602) { throw "Direct capture accepted a path label." }
+        $capture = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":24,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.capture_frame`",`"arguments`":{`"label`":`"mcp-focus`"},$meta}}"
+        Assert-McpSuccess $capture 24 "henka.capture_frame"
+        $admitted = $capture.Value.result.structuredContent.state
+        if ($admitted.state -ne 'pending' -or [UInt64]$admitted.ticket -eq 0 -or
+            $admitted.filename -notmatch '^frame-[0-9]{4}-mcp-focus\.bmp$') {
+            throw "Capture admission did not identify a pending tracked output."
+        }
+        $captureFile = Join-Path $captureRoot $admitted.filename
+        $statusId = 25
+        do {
+            $receiptResponse = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":$statusId,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.capture_status`",`"arguments`":{`"ticket`":$($admitted.ticket)},$meta}}"
+            Assert-McpSuccess $receiptResponse $statusId "henka.capture_status"
+            $receipt = $receiptResponse.Value.result.structuredContent.state
+            if ([UInt64]$receipt.ticket -ne [UInt64]$admitted.ticket) { throw "Capture receipt identity changed." }
+            $statusId++
+        } while ($receipt.state -eq 'pending')
+        if ($receipt.state -ne 'published' -or $receipt.capture_result -ne 0 -or
+            $receipt.width -ne $after_state.framebuffer.width -or $receipt.height -ne $after_state.framebuffer.height) {
+            throw "Renderer did not publish the expected tracked frame."
+        }
+        $bytes = [IO.File]::ReadAllBytes($captureFile)
+        if ($bytes.Length -lt 54 -or $bytes[0] -ne 66 -or $bytes[1] -ne 77 -or
+            [BitConverter]::ToUInt32($bytes,2) -ne $bytes.Length -or
+            [BitConverter]::ToUInt32($bytes,18) -ne $receipt.width -or
+            -[BitConverter]::ToInt32($bytes,22) -ne $receipt.height -or
+            [IO.File]::Exists("$captureFile.capture-tmp")) { throw "Tracked framebuffer file was incomplete or incorrectly sized." }
+        if (@(Get-ChildItem -LiteralPath $captureRoot -Filter '*.bmp' -File).Count -ne 1) {
+            throw "Tracked capture unexpectedly produced additional files."
+        }
+        Write-Host "Native MCP tracked frame SHA256 $((Get-FileHash -LiteralPath $captureFile).Hash)"
+    }
+
+    # Only the existing native market fixture is persisted; the standard
+    # and other workload fixtures retain their established scopes/deadlines.
+    if ($null -ne $marketRoot -and $MarketView -eq 'market') {
+        $sceneToken=$observe_state.scene_token
+        if ([string]::IsNullOrWhiteSpace($sceneToken) -or $sceneToken -notmatch '^[0-9a-f]+$') {
+            throw "Native saved scene did not expose a canonical identity token."
+        }
+        $savedScene = Join-Path $marketProject 'court.hscene'
+        $beforeSaveHash = (Get-FileHash -LiteralPath $savedScene).Hash
+        $staleSave = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":30,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.save_scene`",`"arguments`":{`"scene_token`":`"00`"},$meta}}"
+        if (-not $staleSave.Value.result.isError -or (Get-FileHash -LiteralPath $savedScene).Hash -cne $beforeSaveHash) {
+            throw "Stale scene token mutated the existing saved document."
+        }
+        $save = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":31,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.save_scene`",`"arguments`":{`"scene_token`":`"$sceneToken`"},$meta}}"
+        Assert-McpSuccess $save 31 "henka.save_scene"
+        if ($save.Value.result.structuredContent.state.state -ne 'saved' -or
+            (Get-FileHash -LiteralPath $savedScene).Hash -ceq $beforeSaveHash) {
+            throw "Canonical Save did not publish changed scene content."
+        }
+        $reload = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":32,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.reload_scene`",`"arguments`":{`"scene_token`":`"$sceneToken`"},$meta}}"
+        Assert-McpSuccess $reload 32 "henka.reload_scene"
+        if ($reload.Value.result.structuredContent.state.state -ne 'reloaded') {
+            throw "Clean saved scene did not execute the canonical reload."
+        }
+        $reopened = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":33,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.observe`",`"arguments`":{},$meta}}"
+        Assert-McpSuccess $reopened 33 "observe reloaded scene"
+        $reopenedObject=@($reopened.Value.result.structuredContent.state.objects) |
+            Where-Object { [UInt64]$_.document_id -eq $document_id } | Select-Object -First 1
+        if ($null -eq $reopenedObject -or [int]$reopenedObject.authoring.topology.faces -ne $faces_after -or
+            $reopened.Value.result.structuredContent.state.scene_token -cne $sceneToken) {
+            throw "Saved persistent identity or edited topology was lost during reload."
+        }
     }
 
     $exit = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":17,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.exit`",`"arguments`":{},$meta}}"
@@ -539,6 +619,9 @@ finally
     }
     if ($null -ne $marketRoot -and (Test-Path -LiteralPath $marketRoot -PathType Container)) {
         Remove-Item -LiteralPath $marketRoot -Recurse -Force
+    }
+    if ($null -ne $captureRoot -and (Test-Path -LiteralPath $captureRoot -PathType Container)) {
+        Remove-Item -LiteralPath $captureRoot -Recurse -Force
     }
 }
 
