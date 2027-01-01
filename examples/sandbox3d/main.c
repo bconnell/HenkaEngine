@@ -31087,20 +31087,24 @@ static void sandbox3d_profile_report_control(sandbox3d_state* state,size_t index
     }
 }
 
-/* Draw the transient draft in the same bounded action scroll viewport.
- * Only explicit Create publishes geometry through the native asset controller. */
-static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state* state,
-    henka_ui_rect viewport,float y)
+/* Keep the closed profile entry in the measured primitive grid rather than
+ * consuming a separate hierarchy row. The same scroll viewport owns all
+ * expanded fields and only explicit Create publishes geometry. */
+static const char* const sandbox3d_profile_control_ids[]={
+    "scene_profile_toggle","scene_profile_radius","scene_profile_height",
+    "scene_profile_segments","scene_profile_prev","scene_profile_next","scene_profile_add",
+    "scene_profile_remove","scene_profile_closed","scene_profile_smooth","scene_profile_create"};
+
+static void sandbox3d_draw_profile_toggle(sandbox3d_state* state,
+    henka_ui_rect viewport,henka_ui_rect toggle,bool available)
 {
-    if(state->game_authoring && sandbox3d_game_authoring_is_play_locked(state->game_authoring))
-        return 0U;
-    const char* control_ids[]={"scene_profile_toggle","scene_profile_radius","scene_profile_height",
-        "scene_profile_segments","scene_profile_prev","scene_profile_next","scene_profile_add",
-        "scene_profile_remove","scene_profile_closed","scene_profile_smooth","scene_profile_create"};
-    _Static_assert(sizeof(control_ids)/sizeof(control_ids[0])==
+    const char* const* control_ids=sandbox3d_profile_control_ids;
+    _Static_assert(sizeof(sandbox3d_profile_control_ids)/sizeof(sandbox3d_profile_control_ids[0])==
         sizeof(state->native_profile_reports)/sizeof(state->native_profile_reports[0]),"Profile control reports");
-    const henka_ui_rect toggle={viewport.x,y,viewport.width,24.0f};
-    sandbox3d_profile_report_control(state,0U,control_ids[0],viewport,toggle,true);
+    const bool unlocked=!(state->game_authoring &&
+        sandbox3d_game_authoring_is_play_locked(state->game_authoring));
+    sandbox3d_profile_report_control(state,0U,control_ids[0],viewport,toggle,available && unlocked);
+    if(!available || !unlocked) return;
     if (sandbox3d_scene_objects_control_fits_viewport(viewport,toggle) &&
         henka_ui_button(state->ui,"scene_profile_toggle",toggle,
             state->native_profile_open?"Cancel Profile":"Revolve Profile"))
@@ -31122,16 +31126,23 @@ static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state*
             else sandbox3d_set_status(state,true,"Profile draft could not be allocated.");
         }
     }
-    if (!state->native_profile_open)
+}
+
+static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state* state,
+    henka_ui_rect viewport,float y)
+{
+    const char* const* control_ids=sandbox3d_profile_control_ids;
+    if (!state->native_profile_open ||
+        (state->game_authoring && sandbox3d_game_authoring_is_play_locked(state->game_authoring)))
     {
-        for(size_t i=1U;i<sizeof(control_ids)/sizeof(control_ids[0]);++i)
+        for(size_t i=1U;i<sizeof(sandbox3d_profile_control_ids)/sizeof(sandbox3d_profile_control_ids[0]);++i)
             sandbox3d_profile_report_control(state,i,control_ids[i],viewport,(henka_ui_rect){0},false);
-        return 1U;
+        return 0U;
     }
     char label[64];
     (void)snprintf(label,sizeof(label),"Point %zu / %zu",
         state->native_profile_selected+1U,state->native_profile_count);
-    const henka_ui_rect heading={viewport.x,y+30.0f,viewport.width,24.0f};
+    const henka_ui_rect heading={viewport.x,y,viewport.width,24.0f};
     if (sandbox3d_scene_objects_control_fits_viewport(viewport,heading))
         (void)henka_ui_label(state->ui,heading.x,heading.y+2.0f,.9f,label);
     const char* fields[]={"Radius (m)","Height (m)","Segments"};
@@ -31139,7 +31150,7 @@ static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state*
     char* values[]={state->native_profile_radius,state->native_profile_height,state->native_profile_segments};
     for(size_t i=0U;i<3U;++i)
     {
-        const henka_ui_rect row={viewport.x,y+(float)(2U+i)*30.0f,viewport.width,24.0f};
+        const henka_ui_rect row={viewport.x,y+(float)(1U+i)*30.0f,viewport.width,24.0f};
         const float label_width=row.width*.48f;
         const henka_ui_rect field={row.x+label_width,row.y,row.width-label_width,24.0f};
         sandbox3d_profile_report_control(state,i+1U,control_ids[i+1U],viewport,field,
@@ -31157,7 +31168,7 @@ static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state*
     size_t rows=0U;
     henka_ui_rect nav[4]={0};
     if (sandbox3d_editor_layout_text_control_grid_for_context(state->ui,
-        (henka_ui_rect){viewport.x,y+150.0f,viewport.width,114.0f},nav_labels,4U,
+        (henka_ui_rect){viewport.x,y+120.0f,viewport.width,114.0f},nav_labels,4U,
         .9f,0.0f,12.0f,6.0f,24.0f,6.0f,nav,4U,&rows)==HENKA_SUCCESS)
     {
         for(size_t i=0U;i<4U;++i)
@@ -31197,7 +31208,7 @@ static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state*
     /* A measured grid may grow to four rows at narrow widths. Keep the
      * subsequent settings and action in the same measured content bound. */
     if (!rows) rows=4U;
-    const float settings_y=y+(float)(5U+rows)*30.0f;
+    const float settings_y=y+(float)(4U+rows)*30.0f;
     const henka_ui_rect closed_row={viewport.x,settings_y,viewport.width,24.0f};
     const henka_ui_rect smooth_row={viewport.x,settings_y+30.0f,viewport.width,24.0f};
     const henka_ui_rect create_row={viewport.x,settings_y+60.0f,viewport.width,24.0f};
@@ -31228,7 +31239,7 @@ static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state*
                 !henka_system_resources_working_bytes(&resources,0U,&available))
             {
                 sandbox3d_set_status(state,true,"Profile memory availability could not be measured.");
-                return 8U+rows;
+                return 7U+rows;
             }
             const sandbox3d_authoring_profile_desc profile={state->native_profile_points,
                 state->native_profile_count,segments,pairs,available,state->native_profile_closed,state->native_profile_smooth};
@@ -31240,7 +31251,7 @@ static size_t sandbox3d_draw_profile_draft(henka_engine* engine,sandbox3d_state*
             else sandbox3d_set_status(state,true,"Profile rejected; check for duplicate or crossing segments.");
         }
     }
-    return 8U+rows;
+    return 7U+rows;
 }
 
 static void sandbox3d_draw_scene_objects_panel(
@@ -31821,7 +31832,8 @@ static void sandbox3d_draw_scene_objects_panel(
      * viewport as the original buttons. The row count feeds the
      * following asset controls and the existing scroll content bound. */
     {
-        const char* labels[] = {"Grid", "Tube", "Torus", "Capsule", "Tree", "Grass", "Vessel"};
+        const char* labels[] = {"Grid", "Tube", "Torus", "Capsule", "Tree", "Grass", "Vessel",
+            state->native_profile_open?"Cancel Profile":"Revolve Profile"};
         const char* ids[] = {"scene_object_add_grid", "scene_object_add_tube",
             "scene_object_add_torus", "scene_object_add_capsule",
                 "scene_object_add_tree", "scene_object_add_grass", "scene_object_add_vessel"};
@@ -31834,21 +31846,24 @@ static void sandbox3d_draw_scene_objects_panel(
                 SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
                 SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS,
                 SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL};
-        enum { control_count = sizeof(labels)/sizeof(labels[0]) };
-        _Static_assert(sizeof(ids)/sizeof(ids[0])==control_count &&
-            sizeof(actions)/sizeof(actions[0])==control_count &&
-            sizeof(prefixes)/sizeof(prefixes[0])==control_count,"Primitive controls must match");
+        enum { control_count = sizeof(labels)/sizeof(labels[0]), primitive_count = control_count - 1U };
+        _Static_assert(sizeof(ids)/sizeof(ids[0])==primitive_count &&
+            sizeof(actions)/sizeof(actions[0])==primitive_count &&
+            sizeof(prefixes)/sizeof(prefixes[0])==primitive_count,"Primitive controls must match");
         henka_ui_rect rects[control_count] = {0};
         size_t rows = 0U;
+        const bool show_profile=!(state->game_authoring &&
+            sandbox3d_game_authoring_is_play_locked(state->game_authoring));
+        const size_t items=show_profile?control_count:primitive_count;
         if (sandbox3d_editor_layout_text_control_grid_for_context(
                 state->ui,
                 (henka_ui_rect){actions_viewport.x,
                     sphere_action_y + (float)sphere_row_count * 30.0f,
                     actions_viewport.width, 30.0f * control_count - 6.0f},
-                labels, control_count, 1.0f, 0.0f, 12.0f, 6.0f, 24.0f, 6.0f,
+                labels, items, 1.0f, 0.0f, 12.0f, 6.0f, 24.0f, 6.0f,
                 rects, control_count, &rows) == HENKA_SUCCESS)
         {
-            for (size_t index=0U;index<control_count;++index)
+            for (size_t index=0U;index<primitive_count;++index)
             {
                 if (sandbox3d_scene_objects_control_fits_viewport(actions_viewport,rects[index]) &&
                     henka_ui_primary_button(state->ui,ids[index],rects[index],labels[index]) &&
@@ -31857,8 +31872,11 @@ static void sandbox3d_draw_scene_objects_panel(
                     sandbox3d_set_status(state,true,"The native-authored primitive could not be created.");
                 }
             }
+            sandbox3d_draw_profile_toggle(state,actions_viewport,rects[primitive_count],show_profile);
             sphere_row_count += rows;
         }
+        else
+            sandbox3d_draw_profile_toggle(state,actions_viewport,(henka_ui_rect){0},false);
     }
 
     sphere_row_count+=sandbox3d_draw_profile_draft(engine,state,actions_viewport,
