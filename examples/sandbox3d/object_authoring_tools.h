@@ -395,6 +395,11 @@ henka_result sandbox3d_authoring_object_get_modifier_recipe(
 henka_result sandbox3d_authoring_object_preview_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
     size_t dab_count, henka_authoring_sculpt_report* out_report);
+/* The preview retains this explicit local-axis mask for subsequent live
+ * dabs; committed geometry and ordinary preview APIs remain unchanged. */
+henka_result sandbox3d_authoring_object_preview_sculpt_with_symmetry(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count, uint32_t symmetry_axes, henka_authoring_sculpt_report* out_report);
 /* Only the interactive sculpt tool may continue its existing preview. The
  * ordinary hit and preview APIs retain their committed-only semantics. */
 henka_result sandbox3d_authoring_object_sculpt_hit(const sandbox3d_authoring_object* object,
@@ -408,6 +413,9 @@ henka_result sandbox3d_authoring_object_extend_sculpt(
 henka_result sandbox3d_authoring_object_preview_selected_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
     henka_authoring_sculpt_report* out_report);
+henka_result sandbox3d_authoring_object_preview_selected_sculpt_with_symmetry(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
+    uint32_t symmetry_axes, henka_authoring_sculpt_report* out_report);
 /* Export the visible sculpt while preserving the live preview, committed rest
  * source and history. Only a new, named file in the supplied root is allowed. */
 henka_result sandbox3d_authoring_object_save_sculpt_preset(

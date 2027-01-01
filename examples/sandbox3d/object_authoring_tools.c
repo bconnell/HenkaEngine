@@ -57,6 +57,7 @@ struct sandbox3d_authoring_object
     bool preview_is_modifier;
     bool preview_is_region;
     bool preview_is_sculpt;
+    uint32_t preview_sculpt_symmetry_axes;
     bool preview_is_skin;
     henka_skeleton rig;
     henka_skin_binding* skin_binding;
@@ -1978,6 +1979,7 @@ static henka_result sandbox3d_authoring_cancel_preview_internal(
     object->preview_is_region = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
+    object->preview_sculpt_symmetry_axes=0U;
     object->preview_is_skin = false;
     henka_skeleton_pose_destroy(&object->skin_preview_pose);
     henka_skeleton_pose_destroy(&object->skin_sample_scratch);
@@ -3245,7 +3247,7 @@ henka_result sandbox3d_authoring_object_get_modifier_recipe(
 static henka_result sandbox3d_preview_sculpt_from(
     const henka_authoring_mesh* source,
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
-    size_t dab_count, henka_authoring_sculpt_report* out_report)
+    size_t dab_count, uint32_t symmetry_axes, henka_authoring_sculpt_report* out_report)
 {
     henka_authoring_sculpt_report report={0};
     if (out_report) *out_report=report;
@@ -3253,13 +3255,14 @@ static henka_result sandbox3d_preview_sculpt_from(
     henka_authoring_mesh* candidate=NULL;
     henka_result result=henka_authoring_mesh_clone(source,&candidate);
     if (result==HENKA_SUCCESS)
-        result=henka_authoring_mesh_sculpt_stroke(candidate,dabs,dab_count,&report);
+        result=henka_authoring_mesh_sculpt_stroke_with_symmetry(candidate,dabs,dab_count,symmetry_axes,&report);
     if (result==HENKA_SUCCESS && report.changed_vertices)
     {
         result=sandbox3d_authoring_object_preview_candidate(object,candidate);
         if (result==HENKA_SUCCESS)
         {
             object->preview_is_sculpt=true;
+            object->preview_sculpt_symmetry_axes=symmetry_axes;
             candidate=NULL;
         }
     }
@@ -3272,11 +3275,18 @@ henka_result sandbox3d_authoring_object_preview_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
     size_t dab_count, henka_authoring_sculpt_report* out_report)
 {
+    return sandbox3d_authoring_object_preview_sculpt_with_symmetry(object,dabs,dab_count,0U,out_report);
+}
+
+henka_result sandbox3d_authoring_object_preview_sculpt_with_symmetry(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count, uint32_t symmetry_axes, henka_authoring_sculpt_report* out_report)
+{
     henka_authoring_sculpt_report report={0};
     if (out_report) *out_report=report;
     if (!object || !object->mesh) return HENKA_ERROR_INVALID_ARGUMENT;
     if (object->preview_active) return HENKA_ERROR_INVALID_STATE;
-    return sandbox3d_preview_sculpt_from(object->mesh, object, dabs, dab_count, out_report);
+    return sandbox3d_preview_sculpt_from(object->mesh,object,dabs,dab_count,symmetry_axes,out_report);
 }
 
 henka_result sandbox3d_authoring_object_extend_sculpt(
@@ -3286,12 +3296,47 @@ henka_result sandbox3d_authoring_object_extend_sculpt(
     if (out_report) *out_report = (henka_authoring_sculpt_report){0};
     if (!object || !dab) return HENKA_ERROR_INVALID_ARGUMENT;
     if (!sandbox3d_authoring_object_has_sculpt_preview(object)) return HENKA_ERROR_INVALID_STATE;
-    return sandbox3d_preview_sculpt_from(object->preview_mesh, object, dab, 1U, out_report);
+    return sandbox3d_preview_sculpt_from(object->preview_mesh,object,dab,1U,object->preview_sculpt_symmetry_axes,out_report);
 }
 
 henka_result sandbox3d_authoring_object_preview_selected_sculpt(
     sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
     henka_authoring_sculpt_report* out_report)
+{
+    return sandbox3d_authoring_object_preview_selected_sculpt_with_symmetry(object,brush,0U,out_report);
+}
+
+typedef struct sandbox3d_sculpt_selected_orbit
+{
+    henka_vec3 key;
+    size_t order;
+} sandbox3d_sculpt_selected_orbit;
+
+static int sandbox3d_sculpt_compare_orbit(const void* left,const void* right)
+{
+    const sandbox3d_sculpt_selected_orbit* a=left;
+    const sandbox3d_sculpt_selected_orbit* b=right;
+    if (a->key.x!=b->key.x) return a->key.x<b->key.x?-1:1;
+    if (a->key.y!=b->key.y) return a->key.y<b->key.y?-1:1;
+    if (a->key.z!=b->key.z) return a->key.z<b->key.z?-1:1;
+    return a->order==b->order?0:(a->order<b->order?-1:1);
+}
+
+static int sandbox3d_sculpt_compare_order(const void* left,const void* right)
+{
+    const size_t a=((const sandbox3d_sculpt_selected_orbit*)left)->order;
+    const size_t b=((const sandbox3d_sculpt_selected_orbit*)right)->order;
+    return a==b?0:(a<b?-1:1);
+}
+
+static bool sandbox3d_sculpt_same_orbit(henka_vec3 a,henka_vec3 b)
+{
+    return a.x==b.x && a.y==b.y && a.z==b.z;
+}
+
+henka_result sandbox3d_authoring_object_preview_selected_sculpt_with_symmetry(
+    sandbox3d_authoring_object* object, const henka_authoring_sculpt_dab* brush,
+    uint32_t symmetry_axes, henka_authoring_sculpt_report* out_report)
 {
     if (out_report) *out_report=(henka_authoring_sculpt_report){0};
     if (!object || !brush || !object->mesh) return HENKA_ERROR_INVALID_ARGUMENT;
@@ -3299,10 +3344,21 @@ henka_result sandbox3d_authoring_object_preview_selected_sculpt(
         SANDBOX3D_AUTHORING_SELECTION_VERTEX) return HENKA_ERROR_INVALID_STATE;
     const size_t count=sandbox3d_authoring_object_get_selected_component_count(object);
     if (!count) return HENKA_ERROR_INVALID_STATE;
-    if (count > henka_authoring_mesh_sculpt_capacity(object->mesh)) return HENKA_ERROR_LIMIT;
-    henka_authoring_sculpt_dab* dabs = henka_calloc(count, sizeof(*dabs));
-    if (!dabs) return HENKA_ERROR_OUT_OF_MEMORY;
-    henka_result result = HENKA_SUCCESS;
+    if (symmetry_axes & ~(HENKA_AUTHORING_SCULPT_SYMMETRY_X |
+            HENKA_AUTHORING_SCULPT_SYMMETRY_Y | HENKA_AUTHORING_SCULPT_SYMMETRY_Z))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t allowance=henka_authoring_mesh_sculpt_capacity_with_symmetry(object->mesh,symmetry_axes);
+    if (!allowance || (!symmetry_axes && count>allowance)) return HENKA_ERROR_LIMIT;
+    henka_authoring_sculpt_dab* dabs=henka_calloc(count,sizeof(*dabs));
+    sandbox3d_sculpt_selected_orbit* orbits=symmetry_axes && count>1U?
+        henka_calloc(count,sizeof(*orbits)):NULL;
+    if (!dabs || (symmetry_axes && count>1U && !orbits))
+    {
+        henka_free(dabs);
+        henka_free(orbits);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+    henka_result result=HENKA_SUCCESS;
     for (size_t i = 0; i < count; ++i)
     {
         uint32_t id;
@@ -3316,9 +3372,33 @@ henka_result sandbox3d_authoring_object_preview_selected_sculpt(
         }
         dabs[i] = *brush;
         dabs[i].center = vertex->position;
+        if (orbits)
+        {
+            henka_vec3 key=vertex->position;
+            if (symmetry_axes&HENKA_AUTHORING_SCULPT_SYMMETRY_X) key.x=fabsf(key.x);
+            if (symmetry_axes&HENKA_AUTHORING_SCULPT_SYMMETRY_Y) key.y=fabsf(key.y);
+            if (symmetry_axes&HENKA_AUTHORING_SCULPT_SYMMETRY_Z) key.z=fabsf(key.z);
+            orbits[i]=(sandbox3d_sculpt_selected_orbit){key,i};
+        }
     }
-    if (result == HENKA_SUCCESS)
-        result = sandbox3d_authoring_object_preview_sculpt(object, dabs, count, out_report);
+    size_t effective=count;
+    if (result==HENKA_SUCCESS && orbits)
+    {
+        /* Selected mirror partners describe one exact spatial brush orbit,
+         * not two identical brush actions. Preserve the first selected
+         * member and original selection order without a tolerance merge. */
+        qsort(orbits,count,sizeof(*orbits),sandbox3d_sculpt_compare_orbit);
+        effective=0U;
+        for (size_t i=0U;i<count;++i)
+            if (effective==0U || !sandbox3d_sculpt_same_orbit(orbits[effective-1U].key,orbits[i].key))
+                orbits[effective++]=orbits[i];
+        qsort(orbits,effective,sizeof(*orbits),sandbox3d_sculpt_compare_order);
+        for (size_t i=0U;i<effective;++i) dabs[i]=dabs[orbits[i].order];
+    }
+    if (result==HENKA_SUCCESS && effective>allowance) result=HENKA_ERROR_LIMIT;
+    if (result==HENKA_SUCCESS)
+        result=sandbox3d_authoring_object_preview_sculpt_with_symmetry(object,dabs,effective,symmetry_axes,out_report);
+    henka_free(orbits);
     henka_free(dabs);
     return result;
 }
@@ -3484,6 +3564,7 @@ static henka_result sandbox3d_authoring_preview_candidate_internal(
     object->preview_is_region = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
+    object->preview_sculpt_symmetry_axes=0U;
     object->preview_is_skin = false;
     if (!skin_refresh)
     {
@@ -4182,6 +4263,7 @@ henka_result sandbox3d_authoring_object_commit_preview(
     object->preview_is_region = false;
     object->preview_modifier_recipe = (henka_authoring_modifier_recipe){0};
     object->preview_is_sculpt = false;
+    object->preview_sculpt_symmetry_axes=0U;
     object->preview_is_skin = false;
     henka_skeleton_pose_destroy(&object->skin_preview_pose);
     henka_skeleton_pose_destroy(&object->skin_sample_scratch);
@@ -5200,7 +5282,9 @@ henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
 {
     if (!stroke || !object || !stroke->active || stroke->owner!=object->entity ||
         stroke->revision!=sandbox3d_authoring_object_get_geometry_revision(object) ||
-        stroke->live!=object->preview_active || (stroke->live && !object->preview_is_sculpt))
+        stroke->live!=object->preview_active ||
+        (stroke->live && (!object->preview_is_sculpt ||
+            stroke->symmetry_axes!=object->preview_sculpt_symmetry_axes)))
         return HENKA_ERROR_INVALID_STATE;
     const int width=stroke->bounds.width,height=stroke->bounds.height;
     const size_t steps=sandbox3d_segment_steps(width,height,start,end);
@@ -5225,7 +5309,7 @@ henka_result sandbox3d_sculpt_segment(sandbox3d_sculpt_capture* stroke,
     if (r==HENKA_SUCCESS && stroke->count>before)
     {
         const henka_authoring_mesh* source=stroke->live ? object->preview_mesh : object->mesh;
-        r=sandbox3d_preview_sculpt_from(source,object,stroke->samples+before,stroke->count-before,NULL);
+        r=sandbox3d_preview_sculpt_from(source,object,stroke->samples+before,stroke->count-before,stroke->symmetry_axes,NULL);
         if (r==HENKA_SUCCESS) stroke->live=sandbox3d_authoring_object_has_sculpt_preview(object);
     }
     if (r!=HENKA_SUCCESS)

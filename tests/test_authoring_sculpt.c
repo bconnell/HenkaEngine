@@ -1,10 +1,12 @@
 #include <henka/authoring_sculpt.h>
+#include <henka/authoring_modeling.h>
 
 #include <henka/memory.h>
 #include "../engine/src/core/memory_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"Sculpt regression line %d: %s\n", \
     __LINE__,#x); return false; } } while (0)
@@ -396,7 +398,145 @@ static bool test_concave_polygon_recovery(void)
     return true;
 }
 
+static bool mirrored_x(const henka_authoring_mesh* mesh,const henka_authoring_vertex_id ids[5])
+{
+    const henka_vec3 center=henka_authoring_mesh_get_vertex(mesh,ids[0])->position;
+    CHECK(fabsf(center.x)<2.0e-6f);
+    const size_t pairs[2][2]={{1U,2U},{4U,3U}};
+    for(size_t j=0U;j<2U;++j)
+    {
+        const henka_vec3 a=henka_authoring_mesh_get_vertex(mesh,ids[pairs[j][0]])->position;
+        const henka_vec3 b=henka_authoring_mesh_get_vertex(mesh,ids[pairs[j][1]])->position;
+        CHECK(fabsf(a.x+b.x)<2.0e-6f && fabsf(a.y-b.y)<2.0e-6f && fabsf(a.z-b.z)<2.0e-6f);
+    }
+    return true;
+}
+
+static bool test_sculpt_local_axis_symmetry(void)
+{
+    const size_t initial=henka_memory_get_allocation_count();
+    henka_authoring_mesh* source=NULL;
+    henka_authoring_vertex_id ids[5];
+    CHECK(create_fan(&source,ids));
+    const henka_authoring_mesh_counts original=henka_authoring_mesh_get_counts(source);
+    CHECK(henka_authoring_mesh_sculpt_capacity_with_symmetry(source,0U)==henka_authoring_mesh_sculpt_capacity(source));
+    CHECK(henka_authoring_mesh_sculpt_capacity_with_symmetry(source,HENKA_AUTHORING_SCULPT_SYMMETRY_X)<
+          henka_authoring_mesh_sculpt_capacity(source));
+    CHECK(henka_authoring_mesh_sculpt_capacity_with_symmetry(source,UINT32_C(8))==0U);
+    for(int mode=HENKA_AUTHORING_SCULPT_INFLATE;mode<=HENKA_AUTHORING_SCULPT_RIDGE;++mode)
+    {
+        henka_authoring_mesh *mesh=NULL;
+        CHECK(henka_authoring_mesh_clone(source,&mesh)==HENKA_SUCCESS);
+        if(mode==HENKA_AUTHORING_SCULPT_POLISH)
+            CHECK(henka_authoring_mesh_set_vertex_position(mesh,ids[0],(henka_vec3){0,0,.12f})==HENKA_SUCCESS);
+        const henka_authoring_sculpt_dab dab={(henka_authoring_sculpt_mode)mode,
+            {0.75f,-0.75f,0.0f},1.7f,0.08f,
+            mode==HENKA_AUTHORING_SCULPT_GRAB?(henka_vec3){.15f,0,.1f}:
+            mode==HENKA_AUTHORING_SCULPT_TWIST?(henka_vec3){0,0,1}:(henka_vec3){0,1,0},false};
+        henka_authoring_sculpt_report report={0};
+        CHECK(henka_authoring_mesh_sculpt_stroke_with_symmetry(mesh,&dab,1U,
+            HENKA_AUTHORING_SCULPT_SYMMETRY_X,&report)==HENKA_SUCCESS);
+        CHECK(report.applied_dabs==1U && report.changed_vertices>0U);
+        CHECK(mirrored_x(mesh,ids));
+        const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
+        CHECK(counts.vertices==original.vertices && counts.edges==original.edges && counts.faces==original.faces);
+        CHECK(henka_authoring_mesh_validate(mesh));
+        henka_authoring_mesh_destroy(mesh);
+    }
+    {
+        henka_authoring_mesh *legacy=NULL,*explicit_none=NULL;
+        CHECK(henka_authoring_mesh_clone(source,&legacy)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_clone(source,&explicit_none)==HENKA_SUCCESS);
+        const henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_GRAB,{1,-1,0},1.8f,.4f,{.12f,0,.16f},false};
+        henka_authoring_sculpt_report ra={0},rb={0};
+        CHECK(henka_authoring_mesh_sculpt_stroke(legacy,&dab,1U,&ra)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_sculpt_stroke_with_symmetry(explicit_none,&dab,1U,0U,&rb)==HENKA_SUCCESS);
+        CHECK(ra.applied_dabs==rb.applied_dabs&&ra.changed_vertices==rb.changed_vertices);
+        for(size_t i=0U;i<5U;++i)
+        {
+            const henka_vec3 a=henka_authoring_mesh_get_vertex(legacy,ids[i])->position;
+            const henka_vec3 b=henka_authoring_mesh_get_vertex(explicit_none,ids[i])->position;
+            CHECK(memcmp(&a,&b,sizeof(a))==0);
+        }
+        henka_authoring_mesh_destroy(legacy);henka_authoring_mesh_destroy(explicit_none);
+    }
+    {
+        henka_authoring_mesh* mesh=NULL;
+        CHECK(henka_authoring_mesh_clone(source,&mesh)==HENKA_SUCCESS);
+        /* Coincident reflected center: one brush, not doubled. Its normal
+         * component across the symmetry plane must cancel at the seam. */
+        const henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_GRAB,{0,0,0},.7f,1.0f,{.2f,0,.1f},false};
+        henka_authoring_sculpt_report report={0};
+        CHECK(henka_authoring_mesh_sculpt_stroke_with_symmetry(mesh,&dab,1U,
+            HENKA_AUTHORING_SCULPT_SYMMETRY_X,&report)==HENKA_SUCCESS);
+        const henka_vec3 center=henka_authoring_mesh_get_vertex(mesh,ids[0])->position;
+        CHECK(center.x==0.0f&&fabsf(center.z-.1f)<1.0e-6f&&report.changed_vertices==1U);
+        CHECK(henka_authoring_mesh_sculpt_stroke_with_symmetry(mesh,&dab,1U,UINT32_C(8),&report)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(report.changed_vertices==0U&&report.applied_dabs==0U);
+        const size_t live=henka_memory_get_allocation_count();
+        henka_memory_test_fail_after(0U);
+        const henka_result failed=henka_authoring_mesh_sculpt_stroke_with_symmetry(mesh,&dab,1U,
+            HENKA_AUTHORING_SCULPT_SYMMETRY_X,&report);
+        henka_memory_test_disable_failures();
+        CHECK(failed==HENKA_ERROR_OUT_OF_MEMORY&&report.changed_vertices==0U&&report.applied_dabs==0U);
+        CHECK(henka_memory_get_allocation_count()==live);
+        const henka_vec3 after=henka_authoring_mesh_get_vertex(mesh,ids[0])->position;
+        CHECK(memcmp(&after,&center,sizeof(center))==0);
+        henka_authoring_mesh_destroy(mesh);
+    }
+    {
+        henka_authoring_mesh* failed=NULL;
+        CHECK(henka_authoring_mesh_clone(source,&failed)==HENKA_SUCCESS);
+        const henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_GRAB,{1,-1,0},1.4f,1.0f,{-1,0,0},false};
+        henka_authoring_sculpt_report report={0};
+        CHECK(henka_authoring_mesh_sculpt_stroke_with_symmetry(failed,&dab,1U,
+            HENKA_AUTHORING_SCULPT_SYMMETRY_X,&report)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(report.applied_dabs==0U&&report.changed_vertices==0U&&henka_authoring_mesh_validate(failed));
+        for(size_t i=0U;i<5U;++i)
+        {
+            const henka_vec3 before=henka_authoring_mesh_get_vertex(source,ids[i])->position;
+            const henka_vec3 after=henka_authoring_mesh_get_vertex(failed,ids[i])->position;
+            CHECK(memcmp(&before,&after,sizeof(before))==0);
+        }
+        henka_authoring_mesh_destroy(failed);
+    }
+    {
+        henka_authoring_mesh* asymmetric=NULL;
+        CHECK(henka_authoring_mesh_clone(source,&asymmetric)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_set_vertex_position(asymmetric,ids[1],(henka_vec3){-.8f,-1,0})==HENKA_SUCCESS);
+        const henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_SMOOTH,{0,0,0},.8f,.5f,{0,0,0},false};
+        CHECK(henka_authoring_mesh_sculpt_stroke_with_symmetry(asymmetric,&dab,1U,
+            HENKA_AUTHORING_SCULPT_SYMMETRY_X,NULL)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_get_vertex(asymmetric,ids[0])->position.x==0.0f);
+        CHECK(henka_authoring_mesh_validate(asymmetric));
+        henka_authoring_mesh_destroy(asymmetric);
+    }
+    {
+        const henka_authoring_mesh_desc desc={16U,32U,8U,8U};
+        henka_authoring_mesh* box=NULL;
+        CHECK(henka_authoring_mesh_create_box(&desc,2,2,2,&box)==HENKA_SUCCESS);
+        const henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_GRAB,{1,1,1},1.0f,.5f,{.15f,.15f,.15f},false};
+        henka_authoring_sculpt_report report={0};
+        CHECK(henka_authoring_mesh_sculpt_stroke_with_symmetry(box,&dab,1U,
+            HENKA_AUTHORING_SCULPT_SYMMETRY_X|HENKA_AUTHORING_SCULPT_SYMMETRY_Y|
+            HENKA_AUTHORING_SCULPT_SYMMETRY_Z,&report)==HENKA_SUCCESS);
+        CHECK(report.applied_dabs==1U&&report.changed_vertices==8U);
+        for(size_t i=0U;i<8U;++i)
+        {
+            henka_authoring_vertex_id id;
+            CHECK(henka_authoring_mesh_get_vertex_id_at(box,i,&id)==HENKA_SUCCESS);
+            const henka_vec3 p=henka_authoring_mesh_get_vertex(box,id)->position;
+            CHECK(fabsf(fabsf(p.x)-1.075f)<1e-6f&&fabsf(fabsf(p.y)-1.075f)<1e-6f&&fabsf(fabsf(p.z)-1.075f)<1e-6f);
+        }
+        CHECK(henka_authoring_mesh_validate(box));
+        henka_authoring_mesh_destroy(box);
+    }
+    henka_authoring_mesh_destroy(source);
+    CHECK(henka_memory_get_allocation_count()==initial);
+    return true;
+}
+
 int main(void)
 {
-    return test_concave_polygon_recovery() && test_polygon_stroke() && test_mixed_stroke_equivalence() && test_sculpt_allocation_recovery() && test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_sculpt_local_axis_symmetry() && test_concave_polygon_recovery() && test_polygon_stroke() && test_mixed_stroke_equivalence() && test_sculpt_allocation_recovery() && test_brush_modes() && test_atomic_stroke() && test_extended_brushes() && test_sparse_reserve_invariance()?EXIT_SUCCESS:EXIT_FAILURE;
 }

@@ -5473,6 +5473,81 @@ static void henka_test_sandbox3d_sculpt_quad_preview(void)
     HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==live);
 }
 
+static void henka_test_sandbox3d_sculpt_symmetry_preview(void)
+{
+    henka_engine_config config={0};
+    config.application_name="Henka symmetric sculpt preview";
+    config.asset_base_path=".";
+    config.window_width=320;
+    config.window_height=240;
+    config.window_start_hidden=true;
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    henka_authoring_mesh* source=NULL;
+    sandbox3d_authoring_object* object=NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Symmetric source");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create_box(
+        &(henka_authoring_mesh_desc){16U,32U,16U,8U},2,2,2,&source)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(engine,scene,entity,source,8U,&object)==HENKA_SUCCESS);
+    henka_authoring_vertex_id positive=0U,negative=0U;
+    for(size_t i=0U;i<8U;++i)
+    {
+        henka_authoring_vertex_id id;
+        HENKA_TEST_ASSERT(henka_authoring_mesh_get_vertex_id_at(source,i,&id)==HENKA_SUCCESS);
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(source,id)->position;
+        if(p.x==1.0f&&p.y==1.0f&&p.z==1.0f)positive=id;
+        if(p.x== -1.0f&&p.y==1.0f&&p.z==1.0f)negative=id;
+    }
+    HENKA_TEST_ASSERT(positive&&negative);
+    sandbox3d_authoring_object_set_selection_mode(object,SANDBOX3D_AUTHORING_SELECTION_VERTEX);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,positive,false)==HENKA_SUCCESS);
+    henka_authoring_sculpt_dab dab={HENKA_AUTHORING_SCULPT_GRAB,{1,1,1},.7f,1.0f,{0,0,.1f},false};
+    henka_authoring_sculpt_report report={0};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_selected_sculpt_with_symmetry(object,&dab,
+        HENKA_AUTHORING_SCULPT_SYMMETRY_X,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(report.changed_vertices==2U&&report.applied_dabs==1U);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_has_sculpt_preview(object));
+    const henka_authoring_mesh* display=sandbox3d_authoring_object_get_display_mesh(object);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(display,positive)->position.z,1.1f,1e-6f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(display,negative)->position.z,1.1f,1e-6f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),negative)->position.z,1.0f,0);
+    dab.center.z=1.1f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_extend_sculpt(object,&dab,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(report.changed_vertices==2U);
+    display=sandbox3d_authoring_object_get_display_mesh(object);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(display,positive)->position.z,1.2f,1e-6f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(display,negative)->position.z,1.2f,1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),negative)->position.z,1.0f,0);
+    dab.center.z=1.0f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt_with_symmetry(object,&dab,1U,
+        HENKA_AUTHORING_SCULPT_SYMMETRY_X,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),negative)->position.z,1.1f,1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),negative)->position.z,1.0f,0);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(sandbox3d_authoring_object_get_mesh(object),negative)->position.z,1.1f,1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,positive,false)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_select_component(object,negative,true)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_selected_sculpt_with_symmetry(object,&dab,
+        HENKA_AUTHORING_SCULPT_SYMMETRY_X,&report)==HENKA_SUCCESS);
+    /* Both selected vertices belong to the same exact reflected orbit. */
+    HENKA_TEST_ASSERT(report.applied_dabs==1U&&report.changed_vertices==2U);
+    display=sandbox3d_authoring_object_get_display_mesh(object);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_authoring_mesh_get_vertex(display,negative)->position.z,1.1f,1e-6f);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_sculpt(object,&dab,1U,&report)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(report.changed_vertices==1U); /* symmetry must not leak */
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS);
+    henka_test_destroy_authoring_object(scene,entity,object);
+    henka_authoring_mesh_destroy(source);henka_scene_destroy(scene);henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_sculpt_preview(void)
 {
     henka_engine_config config={0};
@@ -17339,6 +17414,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_character_asset_import();
     henka_test_sandbox3d_auto_uv_preview();
     henka_test_sandbox3d_harmonic_uv_preview();
+    henka_test_sandbox3d_sculpt_symmetry_preview();
     henka_test_sandbox3d_sculpt_preview();
     henka_test_sandbox3d_sculpt_quad_preview();
     henka_test_sandbox3d_modeling_operator_uv_face_workflow();

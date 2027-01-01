@@ -304,12 +304,13 @@ foreach ($brush in @('pinch','spread','relax','polish','crease','ridge','twist_p
     Save-ModelFrame ("brush-" + $brush)
     Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source
 }
+$null = Invoke-ModelControl sculpt_symmetry_x
 $null = Invoke-ModelControl sculpt_input_mode
 $armCursor = (Get-Item -LiteralPath $stdoutPath).Length
 $null = Invoke-ModelControl sculpt_inflate
 $armed = Wait-ModelAck $armCursor '(?m)^MODEL_SCULPT \d+ armed owner=\d+ revision=\d+ brush=sculpt_inflate [^\r\n]+' 'sculpt viewport arm'
 Write-Host $armed.Value
-if ($armed.Value -notmatch ' select=1$') { throw "Viewport sculpt did not acquire Select after Scale." }
+if ($armed.Value -notmatch ' symmetry=1 select=1$') { throw "Viewport sculpt did not capture local X symmetry and acquire Select after Scale." }
 $sx = Format-HenkaAutomationFloat -Value $initialPickX
 $sy = Format-HenkaAutomationFloat -Value $initialPickY
 $ex = Format-HenkaAutomationFloat -Value ($initialPickX + $viewportWidth * 0.025)
@@ -332,6 +333,7 @@ try {
 Assert-ModelPreview $surface $refined.Source
 Save-ModelFrame 'viewport-inflate'
 Assert-ModelSource (Invoke-ModelControl native_sculpt_cancel) $refined.Source
+$null = Invoke-ModelControl sculpt_symmetry_x
 $null = Invoke-ModelControl sculpt_input_mode
 $stroke = Invoke-ModelControl sculpt_ridge
 Assert-ModelPreview $stroke $refined.Source
@@ -343,7 +345,7 @@ Assert-ModelSource (Invoke-ModelControl authoring_undo) $refined.Source
 $null = Invoke-ModelControl authoring_priority_mode_face
 Assert-ModelSource (Invoke-ModelControl authoring_redo) $stroke.View
 $null = Invoke-ModelControl authoring_priority_mode_face
-Write-Host '[pass] Eight selected sculpt brushes, cancel, commit and history.'
+Write-Host '[pass] Eight selected sculpt brushes, local-X viewport symmetry, cancel, commit and history.'
 Send-HenkaAutomationClick -EventPath $automationInputPath -X $initialPickX -Y $initialPickY
 $face = Read-ModelFrame -After (Read-ModelFrame).Frame
 if ($face.Selected -ne 1) { throw 'Viewport did not pick one refined triangle.' }

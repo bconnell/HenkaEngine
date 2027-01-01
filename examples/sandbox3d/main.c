@@ -667,6 +667,7 @@ typedef struct sandbox3d_state
     sandbox3d_sculpt_capture sculpt_capture;
     bool native_sculpt_expanded;
     bool native_sculpt_allow_features;
+    uint32_t native_sculpt_symmetry_axes;
     char native_sculpt_radius[24];
     char native_morph_name[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     char native_sculpt_strength[24];
@@ -6085,6 +6086,10 @@ static henka_result sandbox3d_mcp_extrude_selected_faces(
     float distance,
     char* out_json,
     size_t out_json_capacity);
+static henka_result sandbox3d_mcp_sculpt_dab(
+    void* user_data,uint64_t document_id,uint64_t geometry_revision,
+    const henka_authoring_sculpt_dab* dab,uint32_t symmetry_axes,
+    char* out_json,size_t out_json_capacity);
 static henka_result sandbox3d_mcp_undo_authoring(
     void* user_data,
     uint64_t document_id,
@@ -19167,6 +19172,68 @@ static henka_result sandbox3d_mcp_extrude_selected_faces(
         after_counts.edges,
         after_counts.faces,
         sandbox3d_authoring_object_get_active_component_id(object));
+    return result;
+}
+
+static henka_result sandbox3d_mcp_sculpt_dab(
+    void* user_data,uint64_t document_id,uint64_t geometry_revision,
+    const henka_authoring_sculpt_dab* dab,uint32_t symmetry_axes,
+    char* out_json,size_t out_json_capacity)
+{
+    sandbox3d_state* state=user_data;
+    sandbox3d_authoring_object* object=NULL;
+    henka_entity entity=HENKA_INVALID_ENTITY;
+    henka_authoring_sculpt_report report={0};
+    if (!out_json || out_json_capacity<1024U) return HENKA_ERROR_LIMIT;
+    out_json[0]='\0';
+    /* Reject competing editor authority before resolving a selected object.
+     * These are the same native surface/transition ownership guards as
+     * canonical scene operations, not a separate privileged edit path. */
+    if (!state || !state->game_authoring || !dab ||
+        sandbox3d_game_authoring_is_play_locked(state->game_authoring) ||
+        state->scene_transition_confirmation!=SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_NONE ||
+        state->scene_path_editor.delete_confirmation_active || state->modeling_operator.active ||
+        state->transform_session.active || state->gizmo.drag.dragging || state->modeling_selection.active ||
+        state->native_rig_drag_active || state->uv_drag.captured || state->paint_drag.captured ||
+        state->sculpt_capture.armed ||
+        sandbox3d_native_surface_busy(&state->sculpt_capture,&state->projection,state->project_ink,
+            state->native_skin_stroke_active,state->native_skin_stroke_closing) ||
+        state->closed_authoring_document ||
+        sandbox3d_authoring_asset_controller_get_document(state->authoring_asset_controller))
+        return HENKA_ERROR_INVALID_STATE;
+    if (sandbox3d_mcp_resolve_selected_authoring_object(state,document_id,&entity,&object)!=HENKA_SUCCESS ||
+        sandbox3d_authoring_object_get_selection_mode(object)!=SANDBOX3D_AUTHORING_SELECTION_VERTEX)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const uint64_t revision_before=sandbox3d_authoring_object_get_geometry_revision(object);
+    if (revision_before!=geometry_revision || sandbox3d_authoring_object_has_preview(object))
+    {
+        (void)snprintf(out_json,out_json_capacity,
+            "{\"success\":false,\"document_id\":%llu,\"geometry_revision\":%llu,\"error\":\"stale_geometry_or_preview\"}",
+            (unsigned long long)document_id,(unsigned long long)revision_before);
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    henka_result result=sandbox3d_authoring_object_preview_sculpt_with_symmetry(
+        object,dab,1U,symmetry_axes,&report);
+    if (result==HENKA_SUCCESS && report.changed_vertices)
+    {
+        result=sandbox3d_authoring_object_commit_preview(object);
+        if (result==HENKA_SUCCESS)
+            sandbox3d_mark_generic_modeling_applied(state,entity);
+        else if (sandbox3d_authoring_object_has_sculpt_preview(object))
+        {
+            const henka_result cancelled=sandbox3d_authoring_object_cancel_preview(object);
+            if (cancelled!=HENKA_SUCCESS) result=cancelled;
+        }
+    }
+    const uint64_t revision_after=sandbox3d_authoring_object_get_geometry_revision(object);
+    (void)snprintf(out_json,out_json_capacity,
+        "{\"success\":%s,\"document_id\":%llu,\"runtime_entity\":%llu,"
+        "\"geometry_revision_before\":%llu,\"geometry_revision_after\":%llu,"
+        "\"symmetry_axes\":%u,\"changed_vertices\":%zu,\"applied_dabs\":%zu,\"preview_remaining\":%s}",
+        result==HENKA_SUCCESS?"true":"false",(unsigned long long)document_id,(unsigned long long)entity,
+        (unsigned long long)revision_before,(unsigned long long)revision_after,(unsigned int)symmetry_axes,
+        result==HENKA_SUCCESS?report.changed_vertices:0U,result==HENKA_SUCCESS?report.applied_dabs:0U,
+        sandbox3d_authoring_object_has_preview(object)?"true":"false");
     return result;
 }
 
@@ -50155,7 +50222,8 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
             sandbox3d_mcp_capture_status,
             sandbox3d_mcp_save_scene,
             sandbox3d_mcp_reload_scene,
-            sandbox3d_mcp_request_exit};
+            sandbox3d_mcp_request_exit,
+            sandbox3d_mcp_sculpt_dab};
         result = sandbox3d_mcp_server_create(
             &mcp_host,
             candidate_id_value,
@@ -52067,7 +52135,7 @@ static bool sandbox3d_update_sculpt_capture(sandbox3d_state* state, bool allowed
         else if (stroke->live)
             r=sandbox3d_authoring_object_extend_sculpt(object,&endpoint,NULL);
         else
-            r=sandbox3d_authoring_object_preview_sculpt(object,&endpoint,1U,NULL);
+            r=sandbox3d_authoring_object_preview_sculpt_with_symmetry(object,&endpoint,1U,stroke->symmetry_axes,NULL);
         if (r==HENKA_SUCCESS)
         {
             ++stroke->processed;

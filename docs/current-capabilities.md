@@ -684,7 +684,7 @@ Smooth Vertices / Relax is a bounded position-only operation. It evaluates all
  candidate, rejects duplicate or invalid selections and loose vertices without
  incident edges, and participates in the direct-object and shared operator
  undo/redo paths. It does not currently provide boundary constraints, corner
- pinning, curvature-preserving smoothing, or a sculpting brush workflow.
+ pinning or curvature-preserving smoothing. The separate native sculpt brush workflow is described in [native authoring](authoring-mesh.md).
 
 ### General transactional operations
 
@@ -1326,4 +1326,7 @@ The ordered native modifier evaluator now includes whole-mesh triangulation, one
 
 ### Additional bounded modeling controls
 
-The native editor includes positive length-threshold triangle refinement, viewport sculpt capture with release-to-preview, and UV Atlas Paint 64 with transparency, single-stroke undo/redo and TGA export. Modeling projects versions 2 and 3 store the committed tile and stored modifier recipe; version 1 loads empty defaults. Version 3 publishes an immutable mesh generation and then commits its manifest with editor metadata. Standalone HAMS does not store these project-level fields. See [native authoring](authoring-mesh.md) for scope and limitations. Individual graphical acceptance and integrated-candidate validation remain open.
+The native editor includes positive length-threshold triangle refinement, viewport sculpt capture with release-to-preview, explicit local-axis sculpt symmetry and UV Atlas Paint 64 with transparency, single-stroke undo/redo and TGA export. Modeling projects versions 2 and 3 store the committed tile and stored modifier recipe; version 1 loads empty defaults. Version 3 publishes an immutable mesh generation and then commits its manifest with editor metadata. Standalone HAMS does not store these project-level fields. See [native authoring](authoring-mesh.md) for scope and limitations. The existing proportional component-move operator and one-ring Soft Move controls
+already provide topology-based falloff; wider live soft-transform ergonomics remain
+separate completion work. Symmetric brush options are session-local and saved geometry
+uses the existing native persistence/history contract. Individual graphical acceptance and integrated-candidate validation remain open.

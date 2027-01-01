@@ -271,15 +271,131 @@ static bool sculpt_prepare(const henka_authoring_mesh* mesh,
     return n==counts->edges;
 }
 
-static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
-    const henka_authoring_mesh_counts* counts, const henka_authoring_sculpt_dab* dab,
-    sculpt_vertex* vertices, const sculpt_edge* edges, sculpt_face* faces,
-    const size_t* corners, sculpt_triangle_data* triangles, bool first)
+static sculpt_vec sculpt_reflect(sculpt_vec v, uint32_t reflection)
+{
+    if (reflection & HENKA_AUTHORING_SCULPT_SYMMETRY_X) v.x=-v.x;
+    if (reflection & HENKA_AUTHORING_SCULPT_SYMMETRY_Y) v.y=-v.y;
+    if (reflection & HENKA_AUTHORING_SCULPT_SYMMETRY_Z) v.z=-v.z;
+    return v;
+}
+
+typedef struct sculpt_brush_image
+{
+    sculpt_vec center;
+    sculpt_vec direction;
+} sculpt_brush_image;
+
+/* Three independent binary reflection axes have exactly eight images.
+ * The twist axis is an axial vector; odd reflections reverse handedness. */
+static size_t sculpt_brush_images(const henka_authoring_sculpt_dab* dab,
+    uint32_t symmetry_axes, sculpt_brush_image images[8])
 {
     const sculpt_vec center=sculpt_from_vec3(dab->center);
     sculpt_vec direction=sculpt_from_vec3(dab->direction);
     if (sculpt_uses_axis(dab->mode))
         direction=sculpt_scale(direction,1.0/sculpt_length(direction));
+    size_t count=0U;
+    for (uint32_t reflection=0U;reflection<8U;++reflection)
+    {
+        if (reflection & ~symmetry_axes) continue;
+        sculpt_vec axis=sculpt_reflect(direction,reflection);
+        const unsigned parity=((reflection & HENKA_AUTHORING_SCULPT_SYMMETRY_X)!=0U) ^
+            ((reflection & HENKA_AUTHORING_SCULPT_SYMMETRY_Y)!=0U) ^
+            ((reflection & HENKA_AUTHORING_SCULPT_SYMMETRY_Z)!=0U);
+        if (parity && dab->mode==HENKA_AUTHORING_SCULPT_TWIST)
+            axis=sculpt_scale(axis,-1.0);
+        images[count++]=(sculpt_brush_image){sculpt_reflect(center,reflection),axis};
+    }
+    return count;
+}
+
+static henka_result sculpt_vertex_displacement(const henka_authoring_sculpt_dab* dab,
+    const sculpt_vertex* v, sculpt_vec radial, sculpt_vec direction, double weight,
+    sculpt_vec* out_displacement)
+{
+    sculpt_vec displacement={0};
+    switch (dab->mode)
+    {
+    case HENKA_AUTHORING_SCULPT_INFLATE:
+    {
+        const double length=sculpt_length(v->normal);
+        if (!isfinite(length) || length<=0.0) return HENKA_ERROR_INVALID_ARGUMENT;
+        displacement=sculpt_scale(v->normal,weight/length);
+        break;
+    }
+    case HENKA_AUTHORING_SCULPT_SMOOTH:
+        if (!v->neighbors) return HENKA_ERROR_INVALID_ARGUMENT;
+        displacement=sculpt_scale(sculpt_subtract(
+            sculpt_scale(v->neighbor_sum,1.0/(double)v->neighbors),v->position),weight);
+        break;
+    case HENKA_AUTHORING_SCULPT_FLATTEN:
+    case HENKA_AUTHORING_SCULPT_TRIM:
+    {
+        const double height=sculpt_dot(radial,direction);
+        if (dab->mode==HENKA_AUTHORING_SCULPT_TRIM && height<=0.0) break;
+        displacement=sculpt_scale(direction,-weight*height);
+        break;
+    }
+    case HENKA_AUTHORING_SCULPT_TWIST:
+    {
+        /* Rodrigues rotation leaves the component along the axis intact. */
+        const double angle=weight*1.5707963267948966;
+        const double half_sine=sin(angle*0.5);
+        const sculpt_vec perpendicular=sculpt_subtract(radial,
+            sculpt_scale(direction,sculpt_dot(direction,radial)));
+        displacement=sculpt_add(sculpt_scale(perpendicular,-2.0*half_sine*half_sine),
+            sculpt_scale(sculpt_cross(direction,radial),sin(angle)));
+        break;
+    }
+    case HENKA_AUTHORING_SCULPT_PINCH:
+    case HENKA_AUTHORING_SCULPT_SPREAD:
+    case HENKA_AUTHORING_SCULPT_RELAX:
+    case HENKA_AUTHORING_SCULPT_POLISH:
+    case HENKA_AUTHORING_SCULPT_CREASE:
+    case HENKA_AUTHORING_SCULPT_RIDGE:
+    {
+        const double length=sculpt_length(v->normal);
+        if (!isfinite(length) || length<=0.0) return HENKA_ERROR_INVALID_ARGUMENT;
+        const sculpt_vec normal=sculpt_scale(v->normal,1.0/length);
+        if (dab->mode==HENKA_AUTHORING_SCULPT_RELAX || dab->mode==HENKA_AUTHORING_SCULPT_POLISH)
+        {
+            if (!v->neighbors) return HENKA_ERROR_INVALID_ARGUMENT;
+            const sculpt_vec delta=sculpt_subtract(
+                sculpt_scale(v->neighbor_sum,1.0/(double)v->neighbors),v->position);
+            const sculpt_vec height=sculpt_scale(normal,sculpt_dot(delta,normal));
+            displacement=sculpt_scale(dab->mode==HENKA_AUTHORING_SCULPT_POLISH ?
+                height : sculpt_subtract(delta,height),weight);
+        }
+        else
+        {
+            const sculpt_vec tangent=sculpt_subtract(radial,
+                sculpt_scale(normal,sculpt_dot(radial,normal)));
+            displacement=sculpt_scale(tangent,dab->mode==HENKA_AUTHORING_SCULPT_SPREAD ?
+                weight : -weight);
+            if (dab->mode==HENKA_AUTHORING_SCULPT_CREASE || dab->mode==HENKA_AUTHORING_SCULPT_RIDGE)
+            {
+                const double sign=dab->mode==HENKA_AUTHORING_SCULPT_RIDGE ? 1.0 : -1.0;
+                displacement=sculpt_add(displacement,sculpt_scale(normal,sign*weight*dab->radius*0.25));
+            }
+        }
+        break;
+    }
+    case HENKA_AUTHORING_SCULPT_GRAB:
+        displacement=sculpt_scale(direction,weight);
+        break;
+    default: return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    *out_displacement=displacement;
+    return HENKA_SUCCESS;
+}
+
+static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
+    const henka_authoring_mesh_counts* counts, const henka_authoring_sculpt_dab* dab,
+    uint32_t symmetry_axes, sculpt_vertex* vertices, const sculpt_edge* edges, sculpt_face* faces,
+    const size_t* corners, sculpt_triangle_data* triangles, bool first)
+{
+    sculpt_brush_image images[8];
+    const size_t image_count=sculpt_brush_images(dab,symmetry_axes,images);
     const bool needs_normal=dab->mode==HENKA_AUTHORING_SCULPT_INFLATE ||
         dab->mode==HENKA_AUTHORING_SCULPT_PINCH || dab->mode==HENKA_AUTHORING_SCULPT_SPREAD ||
         dab->mode==HENKA_AUTHORING_SCULPT_RELAX || dab->mode==HENKA_AUTHORING_SCULPT_POLISH ||
@@ -330,84 +446,45 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
         sculpt_vertex* v=&vertices[i];
         v->moved_this_dab=false;
         if (!v->surface || (dab->preserve_features && v->protected_feature)) continue;
-        const sculpt_vec radial=sculpt_subtract(v->position,center);
-        const double distance=sculpt_length(radial);
-        if (distance>=dab->radius) continue;
+        /* All mirrored evaluations use the same per-dab vertex and
+         * prepared normals/neighbors, before a single position publication.
+         * An overlap is not a sequence of duplicated dabs. */
+        size_t closest[8], closest_count=0U;
+        sculpt_vec radials[8];
+        double distance=INFINITY;
+        for (size_t image=0U;image<image_count;++image)
+        {
+            radials[image]=sculpt_subtract(v->position,images[image].center);
+            const double candidate_distance=sculpt_length(radials[image]);
+            if (candidate_distance<distance)
+            {
+                distance=candidate_distance;
+                closest_count=0U;
+            }
+            if (candidate_distance==distance)
+                closest[closest_count++]=image;
+        }
+        if (!closest_count || distance>=dab->radius) continue;
         const double t=1.0-distance/dab->radius;
         const double weight=t*t*(3.0-2.0*t)*dab->strength;
         if (weight==0.0) continue;
         sculpt_vec displacement={0};
-        switch (dab->mode)
+        for (size_t j=0U;j<closest_count;++j)
         {
-        case HENKA_AUTHORING_SCULPT_INFLATE:
-        {
-            const double length=sculpt_length(v->normal);
-            if (!isfinite(length) || length<=0.0) return HENKA_ERROR_INVALID_ARGUMENT;
-            displacement=sculpt_scale(v->normal,weight/length);
-            break;
+            const sculpt_brush_image* image=&images[closest[j]];
+            sculpt_vec part;
+            const henka_result evaluated=sculpt_vertex_displacement(dab,v,
+                radials[closest[j]],image->direction,weight,&part);
+            if (evaluated!=HENKA_SUCCESS) return evaluated;
+            displacement=j==0U?part:sculpt_add(displacement,part);
         }
-        case HENKA_AUTHORING_SCULPT_SMOOTH:
-            if (!v->neighbors) return HENKA_ERROR_INVALID_ARGUMENT;
-            displacement=sculpt_scale(sculpt_subtract(
-                sculpt_scale(v->neighbor_sum,1.0/(double)v->neighbors),v->position),weight);
-            break;
-        case HENKA_AUTHORING_SCULPT_FLATTEN:
-        case HENKA_AUTHORING_SCULPT_TRIM:
-        {
-            const double height=sculpt_dot(radial,direction);
-            if (dab->mode==HENKA_AUTHORING_SCULPT_TRIM && height<=0.0) continue;
-            displacement=sculpt_scale(direction,-weight*height);
-            break;
-        }
-        case HENKA_AUTHORING_SCULPT_TWIST:
-        {
-            /* Rodrigues rotation leaves the component along the axis intact. */
-            const double angle=weight*1.5707963267948966;
-            const double half_sine=sin(angle*0.5);
-            const sculpt_vec perpendicular=sculpt_subtract(radial,
-                sculpt_scale(direction,sculpt_dot(direction,radial)));
-            displacement=sculpt_add(sculpt_scale(perpendicular,-2.0*half_sine*half_sine),
-                sculpt_scale(sculpt_cross(direction,radial),sin(angle)));
-            break;
-        }
-        case HENKA_AUTHORING_SCULPT_PINCH:
-        case HENKA_AUTHORING_SCULPT_SPREAD:
-        case HENKA_AUTHORING_SCULPT_RELAX:
-        case HENKA_AUTHORING_SCULPT_POLISH:
-        case HENKA_AUTHORING_SCULPT_CREASE:
-        case HENKA_AUTHORING_SCULPT_RIDGE:
-        {
-            const double length=sculpt_length(v->normal);
-            if (!isfinite(length) || length<=0.0) return HENKA_ERROR_INVALID_ARGUMENT;
-            const sculpt_vec normal=sculpt_scale(v->normal,1.0/length);
-            if (dab->mode==HENKA_AUTHORING_SCULPT_RELAX || dab->mode==HENKA_AUTHORING_SCULPT_POLISH)
-            {
-                if (!v->neighbors) return HENKA_ERROR_INVALID_ARGUMENT;
-                const sculpt_vec delta=sculpt_subtract(
-                    sculpt_scale(v->neighbor_sum,1.0/(double)v->neighbors),v->position);
-                const sculpt_vec height=sculpt_scale(normal,sculpt_dot(delta,normal));
-                displacement=sculpt_scale(dab->mode==HENKA_AUTHORING_SCULPT_POLISH ?
-                    height : sculpt_subtract(delta,height),weight);
-            }
-            else
-            {
-                const sculpt_vec tangent=sculpt_subtract(radial,
-                    sculpt_scale(normal,sculpt_dot(radial,normal)));
-                displacement=sculpt_scale(tangent,dab->mode==HENKA_AUTHORING_SCULPT_SPREAD ?
-                    weight : -weight);
-                if (dab->mode==HENKA_AUTHORING_SCULPT_CREASE || dab->mode==HENKA_AUTHORING_SCULPT_RIDGE)
-                {
-                    const double sign=dab->mode==HENKA_AUTHORING_SCULPT_RIDGE ? 1.0 : -1.0;
-                    displacement=sculpt_add(displacement,sculpt_scale(normal,sign*weight*dab->radius*0.25));
-                }
-            }
-            break;
-        }
-        case HENKA_AUTHORING_SCULPT_GRAB:
-            displacement=sculpt_scale(direction,weight);
-            break;
-        default: return HENKA_ERROR_INVALID_ARGUMENT;
-        }
+        if (closest_count>1U)
+            displacement=sculpt_scale(displacement,1.0/(double)closest_count);
+        /* Lock exact plane vertices even on an asymmetric source surface.
+         * No tolerance-based snapping or topology changes are introduced. */
+        if ((symmetry_axes&HENKA_AUTHORING_SCULPT_SYMMETRY_X) && v->position.x==0.0) displacement.x=0.0;
+        if ((symmetry_axes&HENKA_AUTHORING_SCULPT_SYMMETRY_Y) && v->position.y==0.0) displacement.y=0.0;
+        if ((symmetry_axes&HENKA_AUTHORING_SCULPT_SYMMETRY_Z) && v->position.z==0.0) displacement.z=0.0;
         const sculpt_vec next=sculpt_add(v->position,displacement);
         if (!sculpt_float_range(next)) return HENKA_ERROR_NUMERIC_RANGE;
         const henka_vec3 position={(float)next.x,(float)next.y,(float)next.z};
@@ -444,21 +521,18 @@ static henka_result sculpt_apply_dab(henka_authoring_mesh* mesh,
 
 size_t henka_authoring_mesh_sculpt_capacity(const henka_authoring_mesh* mesh)
 {
-    if (!mesh) return 0;
-    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(mesh);
-    const size_t budget = SCULPT_MAX_SLOT_VISITS / 2U;
-    if (!counts.faces || counts.vertices > budget || counts.faces > budget - counts.vertices ||
-        counts.edges > budget - counts.vertices - counts.faces) return 0;
-    return budget / (counts.vertices + counts.faces + counts.edges);
+    return henka_authoring_mesh_sculpt_capacity_with_symmetry(mesh,0U);
 }
 
-henka_result henka_authoring_mesh_sculpt_stroke(
+henka_result henka_authoring_mesh_sculpt_stroke_with_symmetry(
     henka_authoring_mesh* mesh,const henka_authoring_sculpt_dab* dabs,
-    size_t dab_count,henka_authoring_sculpt_report* out_report)
+    size_t dab_count,uint32_t symmetry_axes,henka_authoring_sculpt_report* out_report)
 {
+    const uint32_t known_axes=HENKA_AUTHORING_SCULPT_SYMMETRY_X |
+        HENKA_AUTHORING_SCULPT_SYMMETRY_Y | HENKA_AUTHORING_SCULPT_SYMMETRY_Z;
     henka_authoring_sculpt_report report={0};
     if (out_report) *out_report=report;
-    if (!mesh || !dabs || !dab_count ||
+    if (!mesh || !dabs || !dab_count || (symmetry_axes & ~known_axes) ||
         !henka_authoring_mesh_validate(mesh)) return HENKA_ERROR_INVALID_ARGUMENT;
     const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
     const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
@@ -492,7 +566,7 @@ henka_result henka_authoring_mesh_sculpt_stroke(
             ? henka_authoring_mesh_clone(mesh,&candidate) : HENKA_ERROR_INVALID_ARGUMENT;
         for (size_t i=0U;i<dab_count && result==HENKA_SUCCESS;++i)
         {
-            result=sculpt_apply_dab(candidate,&counts,&dabs[i],vertices,edges,faces,corners,triangles,i==0U);
+            result=sculpt_apply_dab(candidate,&counts,&dabs[i],symmetry_axes,vertices,edges,faces,corners,triangles,i==0U);
             if (result==HENKA_SUCCESS) ++report.applied_dabs;
         }
         if (result==HENKA_SUCCESS && !henka_authoring_mesh_validate(candidate))
@@ -512,4 +586,30 @@ henka_result henka_authoring_mesh_sculpt_stroke(
     henka_free(vertices);
     if (result==HENKA_SUCCESS && out_report) *out_report=report;
     return result;
+}
+
+henka_result henka_authoring_mesh_sculpt_stroke(
+    henka_authoring_mesh* mesh,const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count,henka_authoring_sculpt_report* out_report)
+{
+    return henka_authoring_mesh_sculpt_stroke_with_symmetry(mesh,dabs,dab_count,0U,out_report);
+}
+
+size_t henka_authoring_mesh_sculpt_capacity_with_symmetry(
+    const henka_authoring_mesh* mesh,uint32_t symmetry_axes)
+{
+    const uint32_t known_axes=HENKA_AUTHORING_SCULPT_SYMMETRY_X |
+        HENKA_AUTHORING_SCULPT_SYMMETRY_Y | HENKA_AUTHORING_SCULPT_SYMMETRY_Z;
+    if (!mesh || (symmetry_axes & ~known_axes)) return 0U;
+    const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(mesh);
+    const size_t budget=SCULPT_MAX_SLOT_VISITS/2U;
+    size_t images=1U,work;
+    for (uint32_t axis=1U;axis<=HENKA_AUTHORING_SCULPT_SYMMETRY_Z;axis<<=1U)
+        if (symmetry_axes & axis) images*=2U;
+    /* Existing frame scheduling budget, charging each reflected spatial
+     * comparison and a single shared topology preparation/validation. */
+    if (!counts.faces || !henka_checked_size_multiply(counts.vertices,images,&work) ||
+        !henka_checked_size_add(work,counts.faces,&work) ||
+        !henka_checked_size_add(work,counts.edges,&work) || work>budget) return 0U;
+    return budget/work;
 }

@@ -17,6 +17,7 @@ typedef struct sandbox3d_sculpt_capture
     henka_transform transform;
     henka_viewport bounds;
     henka_authoring_sculpt_dab brush;
+    uint32_t symmetry_axes;
     henka_authoring_sculpt_dab* samples;
     size_t count, capacity, admitted, processed;
     henka_vec3 previous_center;
@@ -28,6 +29,7 @@ static inline void sandbox3d_sculpt_finish(sandbox3d_sculpt_capture* stroke)
 {
     henka_free(stroke->samples);
     stroke->samples = NULL;
+    stroke->symmetry_axes=0U;
     stroke->has_deferred_center=false;
     stroke->count = stroke->capacity = stroke->admitted = stroke->processed = 0;
     stroke->armed = stroke->active = stroke->live = false;
