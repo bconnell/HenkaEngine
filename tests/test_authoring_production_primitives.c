@@ -1,5 +1,7 @@
 #include <henka/authoring_modeling.h>
 #include <henka/authoring_topology.h>
+#include <henka/memory.h>
+#include "../engine/src/core/memory_internal.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -117,6 +119,95 @@ static bool run(void)
     CHECK(henka_authoring_mesh_create_tube(&desc,1,2,1,8U,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
     CHECK(henka_authoring_mesh_create_torus(&desc,1,0.25f,64U,64U,&mesh)==HENKA_ERROR_LIMIT && !mesh);
     CHECK(henka_authoring_mesh_create_capsule(&desc,1,1,8U,1U,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
+    return true;
+}
+
+static bool test_authored_revolve(void)
+{
+    const henka_authoring_mesh_desc desc={128U,256U,128U,4U};
+    /* Shaped vase: the return path describes the interior, not a second
+     * overlapping solid. Both ends meet different planar axis caps. */
+    const henka_vec2 vase[]={{1,-2},{1.5f,-1},{2,1},{1.8f,2},{1.4f,2},{1.1f,0},{0.8f,-1.5f}};
+    const henka_vec2 tube[]={{2,-1},{2,1},{1,1},{1,-1}};
+    const henka_vec2 reverse[]={{1,-1},{1,1},{2,1},{2,-1}};
+    const henka_vec2 crossed[]={{1,-1},{2,1},{1,1},{2,-1}};
+    const henka_vec2 backtrack[]={{1,-1},{2,-1},{1.5f,-1},{2,1},{1,1}};
+    const henka_vec2 coincident_axis_caps[]={{1,0},{2,1},{3,0}};
+    const henka_vec2 bad[]={{1,0},{NAN,2}};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_mesh_desc exact={0};size_t pair_budget=0;
+    CHECK(henka_authoring_revolved_profile_requirements(7,8,false,&exact,&pair_budget)==HENKA_SUCCESS);
+    CHECK(exact.max_vertices==58 && exact.max_edges==112 && exact.max_faces==56 &&
+        exact.max_face_corners==4 && pair_budget==36);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&exact,vase,7,8,false,true,pair_budget,&mesh)==HENKA_SUCCESS);
+    CHECK(check_mesh(mesh,58,112,56,0,true));
+    henka_vec3 center,extents;
+    CHECK(henka_authoring_mesh_get_bounds(mesh,&center,&extents)==HENKA_SUCCESS);
+    CHECK(fabsf(center.y)<0.0001f && fabsf(extents.x-2)<0.0001f && fabsf(extents.y-2)<0.0001f);
+    const char* path="henka_authored_revolve_test.hams";
+    CHECK(henka_authoring_mesh_save_file_new(mesh,path)==HENKA_SUCCESS);
+    henka_authoring_mesh* loaded=NULL;
+    CHECK(henka_authoring_mesh_load_file_new(path,&loaded)==HENKA_SUCCESS);
+    CHECK(check_mesh(loaded,58,112,56,0,true));
+    for (size_t i=0;i<desc.max_vertices;++i)
+    {
+        henka_authoring_vertex_id id;
+        if (henka_authoring_mesh_get_vertex_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(mesh,id);
+        const henka_authoring_vertex* w=henka_authoring_mesh_get_vertex(loaded,id);
+        CHECK(w && v->position.x==w->position.x && v->position.y==w->position.y &&
+            v->position.z==w->position.z);
+    }
+    for (size_t i=0;i<desc.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* a=henka_authoring_mesh_get_face(mesh,id);
+        const henka_authoring_face* b=henka_authoring_mesh_get_face(loaded,id);
+        CHECK(b && a->corner_count==b->corner_count && a->smooth==b->smooth);
+        for (size_t j=0;j<a->corner_count;++j)
+            CHECK(a->vertices[j]==b->vertices[j] && a->uvs[j].x==b->uvs[j].x && a->uvs[j].y==b->uvs[j].y);
+    }
+    CHECK(remove(path)==0);
+    henka_authoring_mesh_destroy(loaded);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,tube,4,8,true,true,6,&mesh)==HENKA_SUCCESS);
+    CHECK(check_mesh(mesh,32,64,32,0,true));
+    /* First outer side mesh winding must face out. */
+    const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,1);
+    CHECK(f && f->corner_count==4);
+    henka_vec3 a=henka_authoring_mesh_get_vertex(mesh,f->vertices[0])->position;
+    henka_vec3 b=henka_authoring_mesh_get_vertex(mesh,f->vertices[1])->position;
+    henka_vec3 c=henka_authoring_mesh_get_vertex(mesh,f->vertices[2])->position;
+    CHECK(henka_vec3_cross(henka_vec3_subtract(b,a),henka_vec3_subtract(c,a)).x>0);
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,reverse,4,8,true,false,6,&mesh)==HENKA_SUCCESS);
+    CHECK(check_mesh(mesh,32,64,32,0,true));
+    henka_authoring_mesh_destroy(mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,crossed,4,8,true,true,6,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,backtrack,5,8,true,true,10,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,coincident_axis_caps,3,8,false,true,10,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,bad,2,8,false,true,6,&mesh)==HENKA_ERROR_INVALID_ARGUMENT && !mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,tube,4,8,true,true,5,&mesh)==HENKA_ERROR_LIMIT && !mesh);
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,tube,4,SIZE_MAX,true,true,6,&mesh)==HENKA_ERROR_LIMIT && !mesh);
+    const float tiny=nextafterf(0.0f,1.0f);
+    const henka_vec2 unrepresentable[]={{tiny,0},{tiny,1}};
+    CHECK(henka_authoring_mesh_create_revolved_profile(&desc,unrepresentable,2,16,false,true,6,&mesh)==HENKA_ERROR_NUMERIC_RANGE && !mesh);
+    const size_t allocations=henka_memory_get_allocation_count();
+    size_t failures=0;
+    for (size_t i=0;;++i)
+    {
+        henka_memory_test_fail_after(i);
+        const henka_result r=henka_authoring_mesh_create_revolved_profile(&desc,tube,4,8,true,true,6,&mesh);
+        henka_memory_test_disable_failures();
+        if (r==HENKA_SUCCESS) {henka_authoring_mesh_destroy(mesh);break;}
+        CHECK(r==HENKA_ERROR_OUT_OF_MEMORY && !mesh);
+        CHECK(henka_memory_get_allocation_count()==allocations);
+        ++failures;
+        CHECK(i<2048);
+    }
+    CHECK(failures>0 && henka_memory_get_allocation_count()==allocations);
+    printf("Authored profile: caps, winding, UV, HAMS roundtrip, %zu allocation failures PASS.\n",failures);
     return true;
 }
 
@@ -258,5 +349,5 @@ static bool test_binary_exports(void)
 
 int main(void)
 {
-    return run() && test_binary_exports()?EXIT_SUCCESS:EXIT_FAILURE;
+    return run() && test_authored_revolve() && test_binary_exports()?EXIT_SUCCESS:EXIT_FAILURE;
 }

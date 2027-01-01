@@ -130,6 +130,15 @@ henka_result sandbox3d_authoring_asset_controller_add_primitive(
         out_part_index);
 }
 
+henka_result sandbox3d_authoring_asset_controller_add_profile(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const sandbox3d_authoring_profile_desc* profile,size_t* out_part_index)
+{
+    if (!controller) return HENKA_ERROR_INVALID_ARGUMENT;
+    return sandbox3d_authoring_asset_commands_add_profile(&controller->ui,engine,scene,
+        asset_name,profile,out_part_index);
+}
+
 henka_result sandbox3d_authoring_asset_controller_save(
     sandbox3d_authoring_asset_controller* controller,
     henka_engine* engine)

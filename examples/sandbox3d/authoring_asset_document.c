@@ -11,6 +11,8 @@
 #include <henka/memory.h>
 #include <henka/persistence.h>
 #include <henka/authoring_vegetation.h>
+#include <henka/resources.h>
+#include "../../engine/src/core/checked.h"
 
 enum
 {
@@ -355,6 +357,46 @@ static uint32_t sandbox3d_authoring_vegetation_seed(const char* name)
     return seed;
 }
 
+/* Consume the candidate mesh on every path. Existing editor placement,
+ * mesh bridge and part ownership are shared by all native constructors. */
+static henka_result sandbox3d_authoring_asset_publish_mesh(
+    sandbox3d_authoring_asset_document* document,const char* part_name,
+    sandbox3d_authoring_primitive_kind kind,henka_authoring_mesh* mesh,
+    size_t history_steps,size_t* out_part_index)
+{
+    sandbox3d_authoring_object* object=NULL;
+    henka_entity entity;
+    henka_result result;
+    entity = henka_scene_create_entity_named(document->scene, part_name);
+    if (entity == HENKA_INVALID_ENTITY)
+    {
+        henka_authoring_mesh_destroy(mesh);
+        return HENKA_ERROR_OUT_OF_MEMORY;
+    }
+
+    result = sandbox3d_authoring_object_create_from_mesh(
+        document->engine, document->scene, entity, mesh, history_steps, &object);
+    henka_authoring_mesh_destroy(mesh);
+    if (result != HENKA_SUCCESS)
+    {
+        henka_scene_destroy_entity(document->scene, entity);
+        return result;
+    }
+    result = sandbox3d_authoring_asset_stage_part(document, entity);
+    if (result != HENKA_SUCCESS)
+    {
+        sandbox3d_authoring_object_destroy(object);
+        henka_scene_destroy_entity(document->scene, entity);
+        return result;
+    }
+
+    document->parts[document->part_count] =
+        (sandbox3d_authoring_asset_part){entity, object, kind, true, true};
+    *out_part_index = document->part_count;
+    ++document->part_count;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_authoring_asset_document_add_primitive(
     sandbox3d_authoring_asset_document* document,
     const char* part_name,
@@ -365,8 +407,6 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
 {
     henka_authoring_mesh_desc mesh_desc;
     henka_authoring_mesh* mesh = NULL;
-    sandbox3d_authoring_object* object = NULL;
-    henka_entity entity;
     henka_result result;
     size_t part_name_length;
 
@@ -467,34 +507,56 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
         return result;
     }
 
-    entity = henka_scene_create_entity_named(document->scene, part_name);
-    if (entity == HENKA_INVALID_ENTITY)
-    {
-        henka_authoring_mesh_destroy(mesh);
-        return HENKA_ERROR_OUT_OF_MEMORY;
-    }
+    return sandbox3d_authoring_asset_publish_mesh(document,part_name,kind,mesh,history_steps,out_part_index);
+}
 
-    result = sandbox3d_authoring_object_create_from_mesh(
-        document->engine, document->scene, entity, mesh, history_steps, &object);
-    henka_authoring_mesh_destroy(mesh);
-    if (result != HENKA_SUCCESS)
-    {
-        henka_scene_destroy_entity(document->scene, entity);
-        return result;
-    }
-    result = sandbox3d_authoring_asset_stage_part(document, entity);
-    if (result != HENKA_SUCCESS)
-    {
-        sandbox3d_authoring_object_destroy(object);
-        henka_scene_destroy_entity(document->scene, entity);
-        return result;
-    }
-
-    document->parts[document->part_count] =
-        (sandbox3d_authoring_asset_part){entity, object, kind, true, true};
-    *out_part_index = document->part_count;
-    ++document->part_count;
-    return HENKA_SUCCESS;
+henka_result sandbox3d_authoring_asset_document_add_profile(
+    sandbox3d_authoring_asset_document* document,const char* part_name,
+    const sandbox3d_authoring_profile_desc* profile,size_t history_steps,
+    size_t* out_part_index)
+{
+    size_t name_length;
+    if (!out_part_index) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_part_index=SIZE_MAX;
+    if (!document || !document->engine || !document->scene || !profile ||
+        !sandbox3d_authoring_asset_name_is_valid(part_name,&name_length) ||
+        sandbox3d_authoring_asset_document_has_part_name(document,part_name))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (document->part_count>=SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY) return HENKA_ERROR_LIMIT;
+    henka_authoring_mesh_desc needed;
+    size_t pairs;
+    henka_result result=henka_authoring_revolved_profile_requirements(profile->point_count,
+        profile->segments,profile->closed,&needed,&pairs);
+    if (result!=HENKA_SUCCESS) return result;
+    if (pairs>profile->validation_pair_budget) return HENKA_ERROR_LIMIT;
+    henka_authoring_mesh_desc reserve=henka_authoring_mesh_desc_default();
+    if (reserve.max_vertices<needed.max_vertices) reserve.max_vertices=needed.max_vertices;
+    if (reserve.max_edges<needed.max_edges) reserve.max_edges=needed.max_edges;
+    if (reserve.max_faces<needed.max_faces) reserve.max_faces=needed.max_faces;
+    if (reserve.max_face_corners<needed.max_face_corners) reserve.max_face_corners=needed.max_face_corners;
+    /* The scene bridge necessarily clones the source. Admit at least both
+     * owners and their face-corner payload; this is a checked lower-bound
+     * working estimate, not a claim about driver allocations or allocator
+     * overhead. Actual allocation failure is still transactional. */
+    size_t owner_bytes,corner_bytes,both_bytes;
+    result=henka_authoring_mesh_desc_storage_bytes(&reserve,&owner_bytes);
+    if (result!=HENKA_SUCCESS) return result;
+    if (!henka_checked_size_multiply(needed.max_faces,4U*(sizeof(henka_authoring_vertex_id)+
+            sizeof(henka_authoring_edge_id)+sizeof(henka_vec2)),&corner_bytes) ||
+        !henka_checked_size_add(owner_bytes,corner_bytes,&both_bytes) ||
+        !henka_checked_size_multiply(both_bytes,2U,&both_bytes))
+        return HENKA_ERROR_LIMIT;
+    if ((uint64_t)both_bytes>profile->working_byte_budget) return HENKA_ERROR_LIMIT;
+    henka_system_resources resources={0};uint64_t available;
+    if (henka_system_resources_query(&resources)==HENKA_SUCCESS &&
+        henka_system_resources_working_bytes(&resources,0U,&available) &&
+        (uint64_t)both_bytes>available) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_authoring_mesh* mesh=NULL;
+    result=henka_authoring_mesh_create_revolved_profile(&reserve,profile->points,profile->point_count,
+        profile->segments,profile->closed,profile->smooth_sides,profile->validation_pair_budget,&mesh);
+    if (result!=HENKA_SUCCESS) return result;
+    return sandbox3d_authoring_asset_publish_mesh(document,part_name,
+        SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE,mesh,history_steps,out_part_index);
 }
 
 sandbox3d_authoring_object* sandbox3d_authoring_asset_document_get_part(
@@ -578,7 +640,7 @@ henka_result sandbox3d_authoring_asset_document_adopt_part(
         return document != NULL && document->part_count >= SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY
             ? HENKA_ERROR_LIMIT : HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (kind > SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL ||
+    if (kind > SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE ||
         sandbox3d_authoring_asset_document_find_part(document, part, &existing_index))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1073,7 +1135,7 @@ static henka_result sandbox3d_authoring_asset_document_add_loaded_part(
     size_t name_length;
     if (document == NULL || document->part_count >= SANDBOX3D_AUTHORING_ASSET_PART_CAPACITY ||
         !sandbox3d_authoring_asset_name_is_valid(name, &name_length) ||
-        kind > SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL ||
+        kind > SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE ||
         source_path == NULL || !sandbox3d_authoring_asset_vec3_is_finite(transform.position) ||
         !sandbox3d_authoring_asset_vec3_is_finite(transform.scale) || transform.scale.x <= 0.0f ||
         transform.scale.y <= 0.0f || transform.scale.z <= 0.0f || !isfinite(transform.rotation.x) ||
@@ -1162,7 +1224,7 @@ henka_result sandbox3d_authoring_asset_document_load(
         relative_material = henka_settings_get_string(settings, key, NULL);
         if (!sandbox3d_authoring_asset_key(key, sizeof(key), index, "primitive") || !henka_settings_has_key(settings, key)) { result = HENKA_ERROR_ASSET_SOURCE; break; }
         primitive = henka_settings_get_int(settings, key, -1);
-        if (name == NULL || sandbox3d_authoring_asset_document_has_part_name(candidate, name) || primitive < 0 || primitive > (int)SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL ||
+        if (name == NULL || sandbox3d_authoring_asset_document_has_part_name(candidate, name) || primitive < 0 || primitive > (int)SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE ||
             sandbox3d_authoring_asset_source_relative(asset_name, name, (uint32_t)asset_revision, expected_relative, sizeof(expected_relative)) != HENKA_SUCCESS ||
             sandbox3d_authoring_asset_material_relative(asset_name, name, (uint32_t)asset_revision, expected_material_relative, sizeof(expected_material_relative)) != HENKA_SUCCESS ||
             relative_source == NULL || strcmp(relative_source, expected_relative) != 0 ||

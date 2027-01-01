@@ -113,10 +113,11 @@ henka_result henka_authoring_mesh_create_grid(const henka_authoring_mesh_desc* d
     return primitive_finish(mesh,r,out);
 }
 
-static henka_result primitive_revolve_requirements(const henka_authoring_mesh_desc* desc,
-    size_t rings,size_t segments,bool closed,bool flat_caps,size_t* out_ring_vertices)
+static henka_result primitive_revolve_counts(size_t rings,size_t segments,bool closed,bool flat_caps,
+    henka_authoring_mesh_desc* out,size_t* out_ring_vertices)
 {
-    if (!desc || !out_ring_vertices) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!out || !out_ring_vertices || segments<3U || rings<(closed?3U:2U))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     size_t vertices,faces,edges,ring_vertices;
     if (!henka_checked_size_multiply(rings,segments,&ring_vertices) ||
         !henka_checked_size_multiply(ring_vertices,2U,&edges)) return HENKA_ERROR_LIMIT;
@@ -139,9 +140,43 @@ static henka_result primitive_revolve_requirements(const henka_authoring_mesh_de
                  !henka_checked_size_add(faces,segments,&faces) ||
                  !henka_checked_size_add(edges,segments,&edges)) return HENKA_ERROR_LIMIT;
     }
-    if (vertices>desc->max_vertices || faces>desc->max_faces ||
-        edges>desc->max_edges || desc->max_face_corners<4U) return HENKA_ERROR_LIMIT;
+    *out=(henka_authoring_mesh_desc){vertices,edges,faces,4U};
     *out_ring_vertices=ring_vertices;
+    return HENKA_SUCCESS;
+}
+
+static henka_result primitive_revolve_requirements(const henka_authoring_mesh_desc* desc,
+    size_t rings,size_t segments,bool closed,bool flat_caps,size_t* out_ring_vertices)
+{
+    if (!desc || !out_ring_vertices) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_authoring_mesh_desc needed;
+    const henka_result r=primitive_revolve_counts(rings,segments,closed,flat_caps,&needed,out_ring_vertices);
+    if (r!=HENKA_SUCCESS) return r;
+    if (needed.max_vertices>desc->max_vertices || needed.max_faces>desc->max_faces ||
+        needed.max_edges>desc->max_edges || desc->max_face_corners<needed.max_face_corners)
+        return HENKA_ERROR_LIMIT;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_revolved_profile_requirements(size_t point_count,size_t segments,
+    bool closed,henka_authoring_mesh_desc* out,size_t* out_pair_budget)
+{
+    if (!out || !out_pair_budget) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=(henka_authoring_mesh_desc){0};
+    *out_pair_budget=0U;
+    henka_authoring_mesh_desc desc;
+    size_t ring_vertices,polygon_count=point_count,pairs;
+    const henka_result r=primitive_revolve_counts(point_count,segments,closed,!closed,&desc,&ring_vertices);
+    if (r!=HENKA_SUCCESS) return r;
+    if ((!closed && !henka_checked_size_add(point_count,2U,&polygon_count)) ||
+        !henka_checked_size_multiply(polygon_count%2U?polygon_count:polygon_count/2U,
+            polygon_count%2U?(polygon_count-1U)/2U:polygon_count-1U,&pairs))
+        return HENKA_ERROR_LIMIT;
+    size_t storage;
+    const henka_result reserve=henka_authoring_mesh_desc_storage_bytes(&desc,&storage);
+    if (reserve!=HENKA_SUCCESS) return reserve;
+    *out=desc;
+    *out_pair_budget=pairs;
     return HENKA_SUCCESS;
 }
 
@@ -149,10 +184,10 @@ static henka_result primitive_revolve_requirements(const henka_authoring_mesh_de
  * closes with two actual shared poles, not degenerate collapsed quads. */
 static henka_result primitive_revolve(const henka_authoring_mesh_desc* desc,
     const primitive_profile_point* profile,size_t rings,size_t segments,
-    bool closed,bool tube,float bottom,float top,henka_authoring_mesh** out)
+    bool closed,bool flat_caps,bool alternate_sides,bool smooth_sides,float bottom,float top,henka_authoring_mesh** out)
 {
     size_t ring_vertices;
-    henka_result r=primitive_revolve_requirements(desc,rings,segments,closed,!closed&&tube,&ring_vertices);
+    henka_result r=primitive_revolve_requirements(desc,rings,segments,closed,!closed&&flat_caps,&ring_vertices);
     if (r!=HENKA_SUCCESS) return r;
     henka_authoring_mesh* mesh=NULL;
     r=henka_authoring_mesh_create(desc,&mesh);
@@ -177,9 +212,9 @@ static henka_result primitive_revolve(const henka_authoring_mesh_desc* desc,
             const henka_authoring_vertex_id quad[4]={ids[j*segments+i],ids[next_ring*segments+i],
                 ids[next_ring*segments+next],ids[j*segments+next]};
             const henka_vec2 uv[4]={{u,v},{u,v1},{u1,v1},{u1,v}};
-            r=primitive_face(mesh,quad,uv,4U,!tube || j%2U==0U);
+            r=primitive_face(mesh,quad,uv,4U,smooth_sides && (!alternate_sides || j%2U==0U));
         }
-    if (!closed && tube && r==HENKA_SUCCESS)
+    if (!closed && flat_caps && r==HENKA_SUCCESS)
     {
         /* The vessel floor and base are flat caps, not curved poles. */
         r=henka_authoring_ring_cap(mesh,ids,segments,(henka_vec3){0,bottom,0},false,0U);
@@ -201,13 +236,157 @@ static henka_result primitive_revolve(const henka_authoring_mesh_desc* desc,
             const henka_vec2 uv0[3]={{(u+u1)*0.5f,0},{u,profile[0].v},{u1,profile[0].v}};
             const henka_authoring_vertex_id upper[3]={ids[(rings-1U)*segments+i],high,ids[(rings-1U)*segments+next]};
             const henka_vec2 uv1[3]={{u,profile[rings-1U].v},{(u+u1)*0.5f,1},{u1,profile[rings-1U].v}};
-            r=primitive_face(mesh,lower,uv0,3U,!tube);
-            if (r==HENKA_SUCCESS) r=primitive_face(mesh,upper,uv1,3U,!tube);
+            r=primitive_face(mesh,lower,uv0,3U,smooth_sides);
+            if (r==HENKA_SUCCESS) r=primitive_face(mesh,upper,uv1,3U,smooth_sides);
         }
     }
     r=primitive_mark_edges(mesh,r);
     henka_free(ids);
     return primitive_finish(mesh,r,out);
+}
+
+/* Work and complete closure are validated before allocating mesh topology.
+ * Double arithmetic represents differences/products of ordinary float
+ * authoring coordinates without overflowing at the float range. */
+static henka_vec2 primitive_profile_at(const henka_vec2* points,size_t count,size_t i)
+{
+    if (i<count) return points[i];
+    return (henka_vec2){0.0f,i==count?points[count-1U].y:points[0].y};
+}
+
+static double primitive_profile_turn(henka_vec2 a,henka_vec2 b,henka_vec2 c)
+{
+    return ((double)b.x-a.x)*((double)c.y-a.y)-((double)b.y-a.y)*((double)c.x-a.x);
+}
+
+static bool primitive_profile_on_segment(henka_vec2 a,henka_vec2 b,henka_vec2 p)
+{
+    return p.x>=fminf(a.x,b.x) && p.x<=fmaxf(a.x,b.x) &&
+        p.y>=fminf(a.y,b.y) && p.y<=fmaxf(a.y,b.y);
+}
+
+static bool primitive_profile_intersects(henka_vec2 a,henka_vec2 b,henka_vec2 c,henka_vec2 d)
+{
+    const double ab_c=primitive_profile_turn(a,b,c),ab_d=primitive_profile_turn(a,b,d);
+    const double cd_a=primitive_profile_turn(c,d,a),cd_b=primitive_profile_turn(c,d,b);
+    if (ab_c==0.0 && primitive_profile_on_segment(a,b,c)) return true;
+    if (ab_d==0.0 && primitive_profile_on_segment(a,b,d)) return true;
+    if (cd_a==0.0 && primitive_profile_on_segment(c,d,a)) return true;
+    if (cd_b==0.0 && primitive_profile_on_segment(c,d,b)) return true;
+    return ((ab_c>0.0 && ab_d<0.0)||(ab_c<0.0 && ab_d>0.0)) &&
+        ((cd_a>0.0 && cd_b<0.0)||(cd_a<0.0 && cd_b>0.0));
+}
+
+/* Validate the actual triangles (after float coordinate storage), not
+ * only the analytic section. The builder produces convex planar sectors;
+ * a zero-area or reversed rendered triangle signals lost representation. */
+static henka_result primitive_profile_validate_surface(const henka_authoring_mesh* mesh)
+{
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
+    for (size_t i=0;i<desc.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,id);
+        henka_vec3 normal;
+        if (!face || henka_authoring_mesh_get_face_normal(mesh,id,&normal)!=HENKA_SUCCESS)
+            return HENKA_ERROR_NUMERIC_RANGE;
+        henka_authoring_triangle_corners* triangles=NULL;
+        henka_result r=henka_authoring_mesh_face_tessellation(mesh,id,&triangles);
+        for (size_t j=0;j<face->corner_count-2U && r==HENKA_SUCCESS;++j)
+        {
+            const henka_authoring_triangle_corners t=henka_authoring_triangle_at(triangles,j);
+            const henka_vec3 a=henka_authoring_mesh_get_vertex(mesh,face->vertices[t.corner[0]])->position;
+            const henka_vec3 b=henka_authoring_mesh_get_vertex(mesh,face->vertices[t.corner[1]])->position;
+            const henka_vec3 c=henka_authoring_mesh_get_vertex(mesh,face->vertices[t.corner[2]])->position;
+            const double u[3]={(double)b.x-a.x,(double)b.y-a.y,(double)b.z-a.z};
+            const double v[3]={(double)c.x-a.x,(double)c.y-a.y,(double)c.z-a.z};
+            const double dot=(u[1]*v[2]-u[2]*v[1])*normal.x+
+                (u[2]*v[0]-u[0]*v[2])*normal.y+(u[0]*v[1]-u[1]*v[0])*normal.z;
+            if (!(dot>0.0) || !isfinite(dot)) r=HENKA_ERROR_NUMERIC_RANGE;
+        }
+        henka_free(triangles);
+        if (r!=HENKA_SUCCESS) return r;
+    }
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_authoring_mesh_create_revolved_profile(
+    const henka_authoring_mesh_desc* desc,const henka_vec2* points,
+    size_t count,size_t segments,bool closed,bool smooth_sides,
+    size_t validation_pair_budget,henka_authoring_mesh** out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=NULL;
+    if (!desc || !points || segments<3U || count<(closed?3U:2U))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t polygon_count=count,bytes,pairs;
+    henka_authoring_mesh_desc needed;
+    henka_result r=henka_authoring_revolved_profile_requirements(count,segments,closed,&needed,&pairs);
+    if (r!=HENKA_SUCCESS) return r;
+    if (needed.max_vertices>desc->max_vertices || needed.max_edges>desc->max_edges ||
+        needed.max_faces>desc->max_faces || needed.max_face_corners>desc->max_face_corners ||
+        pairs>validation_pair_budget ||
+        (!closed && !henka_checked_size_add(count,2U,&polygon_count)) ||
+        !henka_checked_size_multiply(count,sizeof(primitive_profile_point),&bytes))
+        return HENKA_ERROR_LIMIT;
+    for (size_t i=0;i<count;++i)
+        if (!primitive_positive(points[i].x) || !isfinite(points[i].y))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+
+    double area=0.0,length=0.0;
+    for (size_t i=0;i<polygon_count;++i)
+    {
+        const henka_vec2 a=primitive_profile_at(points,count,i);
+        const henka_vec2 b=primitive_profile_at(points,count,(i+1U)%polygon_count);
+        const henka_vec2 prev=primitive_profile_at(points,count,i?i-1U:polygon_count-1U);
+        if (a.x==b.x && a.y==b.y) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (primitive_profile_turn(prev,a,b)==0.0 &&
+            ((double)prev.x-a.x)*((double)b.x-a.x)+
+            ((double)prev.y-a.y)*((double)b.y-a.y)>0.0)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        area+=primitive_profile_turn(points[0],a,b);
+        if (i<count && (closed || i+1U<count))
+            length+=hypot((double)b.x-a.x,(double)b.y-a.y);
+        for (size_t j=i+2U;j<polygon_count;++j)
+        {
+            if (i==0U && j+1U==polygon_count) continue;
+            const henka_vec2 c=primitive_profile_at(points,count,j);
+            const henka_vec2 d=primitive_profile_at(points,count,(j+1U)%polygon_count);
+            if (primitive_profile_intersects(a,b,c,d)) return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (area==0.0 || !isfinite(area) || !(length>0.0) || !isfinite(length))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    primitive_profile_point* profile=henka_malloc(bytes);
+    if (!profile) return HENKA_ERROR_OUT_OF_MEMORY;
+    double distance=0.0;
+    for (size_t j=0;j<count;++j)
+    {
+        const size_t i=area>0.0?j:count-1U-j;
+        const henka_vec2 p=points[i];
+        if (j)
+        {
+            const henka_vec2 old=points[area>0.0?i-1U:i+1U];
+            distance+=hypot((double)p.x-old.x,(double)p.y-old.y);
+        }
+        const float v=(!closed && j+1U==count)?1.0f:(float)(distance/length);
+        if (!isfinite(v) || (j && !(v>profile[j-1U].v)) || (closed && !(v<1.0f)))
+        {
+            henka_free(profile);
+            return HENKA_ERROR_NUMERIC_RANGE;
+        }
+        profile[j]=(primitive_profile_point){p.x,p.y,v};
+    }
+    henka_authoring_mesh* candidate=NULL;
+    r=primitive_revolve(desc,profile,count,segments,closed,!closed,false,smooth_sides,
+        profile[0].height,profile[count-1U].height,&candidate);
+    henka_free(profile);
+    if (r!=HENKA_SUCCESS) return r;
+    r=primitive_profile_validate_surface(candidate);
+    if (r!=HENKA_SUCCESS) henka_authoring_mesh_destroy(candidate);
+    else *out=candidate;
+    return r;
 }
 
 henka_result henka_authoring_mesh_create_cone_rings(const henka_authoring_mesh_desc* desc,
@@ -305,7 +484,7 @@ henka_result henka_authoring_mesh_create_vessel(const henka_authoring_mesh_desc*
     const primitive_profile_point profile[]={
         {foot_radius,-half,0.125f},{rim_radius,half,0.4375f},
         {inside_rim,half,0.5625f},{inside_foot,floor_y,0.875f}};
-    return primitive_revolve(desc,profile,4U,segments,false,true,-half,floor_y,out);
+    return primitive_revolve(desc,profile,4U,segments,false,true,true,true,-half,floor_y,out);
 }
 
 henka_result henka_authoring_mesh_create_tube(const henka_authoring_mesh_desc* desc,
@@ -319,7 +498,7 @@ henka_result henka_authoring_mesh_create_tube(const henka_authoring_mesh_desc* d
     const float h=height*0.5f;
     const primitive_profile_point profile[4]={{outer_radius,-h,0},{outer_radius,h,0.25f},
         {inner_radius,h,0.5f},{inner_radius,-h,0.75f}};
-    return primitive_revolve(desc,profile,4U,segments,true,true,0,0,out);
+    return primitive_revolve(desc,profile,4U,segments,true,true,true,true,0,0,out);
 }
 
 henka_result henka_authoring_mesh_create_torus(const henka_authoring_mesh_desc* desc,
@@ -342,7 +521,7 @@ henka_result henka_authoring_mesh_create_torus(const henka_authoring_mesh_desc* 
         const float v=(float)i/(float)ring_segments,angle=2.0f*HENKA_PI*v;
         profile[i]=(primitive_profile_point){major_radius+minor_radius*cosf(angle),minor_radius*sinf(angle),v};
     }
-    const henka_result r=primitive_revolve(desc,profile,ring_segments,segments,true,false,0,0,out);
+    const henka_result r=primitive_revolve(desc,profile,ring_segments,segments,true,false,false,true,0,0,out);
     henka_free(profile);
     return r;
 }
@@ -371,7 +550,7 @@ henka_result henka_authoring_mesh_create_capsule(const henka_authoring_mesh_desc
         profile[j]=(primitive_profile_point){radius*sinf(a),y,(y+h+radius)/total};
         profile[rings-1U-j]=(primitive_profile_point){radius*sinf(a),-y,(-y+h+radius)/total};
     }
-    const henka_result r=primitive_revolve(desc,profile,rings,segments,false,false,-h-radius,h+radius,out);
+    const henka_result r=primitive_revolve(desc,profile,rings,segments,false,false,false,true,-h-radius,h+radius,out);
     henka_free(profile);
     return r;
 }

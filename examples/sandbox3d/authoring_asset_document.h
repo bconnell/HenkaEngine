@@ -34,7 +34,8 @@ typedef enum sandbox3d_authoring_primitive_kind
     SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE,
     SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
     SANDBOX3D_AUTHORING_PRIMITIVE_GRASS,
-    SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL
+    SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL,
+    SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE
 } sandbox3d_authoring_primitive_kind;
 
 typedef struct sandbox3d_authoring_primitive_desc
@@ -48,6 +49,17 @@ typedef struct sandbox3d_authoring_primitive_desc
     size_t subdivisions;
     float minor_radius;
 } sandbox3d_authoring_primitive_desc;
+
+/* Borrowed for one synchronous creation request. The resulting editable
+ * mesh owns its geometry; the original parametric draft is not persisted. */
+typedef struct sandbox3d_authoring_profile_desc
+{
+    const henka_vec2* points;
+    size_t point_count,segments,validation_pair_budget;
+    /* Caller admission for source+editable clone storage and face payload. */
+    uint64_t working_byte_budget;
+    bool closed,smooth_sides;
+} sandbox3d_authoring_profile_desc;
 
 /* Creates one bounded editor-owned native asset document. The document begins
  * without geometry; generic editable parts are added by later document
@@ -80,6 +92,10 @@ henka_result sandbox3d_authoring_asset_document_add_primitive(
     sandbox3d_authoring_primitive_kind kind,
     const sandbox3d_authoring_primitive_desc* desc,
     size_t history_steps,
+    size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_document_add_profile(
+    sandbox3d_authoring_asset_document* document,const char* part_name,
+    const sandbox3d_authoring_profile_desc* profile,size_t history_steps,
     size_t* out_part_index);
 sandbox3d_authoring_object* sandbox3d_authoring_asset_document_get_part(
     sandbox3d_authoring_asset_document* document,

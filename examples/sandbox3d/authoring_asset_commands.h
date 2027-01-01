@@ -26,6 +26,10 @@ henka_result sandbox3d_authoring_asset_commands_add_primitive(
     const char* part_prefix,
     size_t* out_part_index);
 
+henka_result sandbox3d_authoring_asset_commands_add_profile(
+    sandbox3d_authoring_asset_ui* ui,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const sandbox3d_authoring_profile_desc* profile,size_t* out_part_index);
+
 henka_result sandbox3d_authoring_asset_commands_save(
     sandbox3d_authoring_asset_ui* ui,
     henka_engine* engine);

@@ -85,6 +85,10 @@ typedef struct sandbox3d_mcp_host
         void* user_data,uint64_t document_id,uint64_t geometry_revision,
         const henka_authoring_simplify_options* options,bool triangulate_first,
         char* out_json,size_t out_json_capacity);
+    henka_result (*create_profile)(
+        void* user_data,const char* scene_token,uint64_t render_revision,const char* asset_name,
+        const henka_vec2* points,size_t point_count,size_t segments,bool closed,bool smooth_sides,
+        size_t validation_pair_budget,uint64_t working_byte_budget,char* out_json,size_t out_json_capacity);
 } sandbox3d_mcp_host;
 
 henka_result sandbox3d_mcp_server_create(
