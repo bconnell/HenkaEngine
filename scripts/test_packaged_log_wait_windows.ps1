@@ -231,53 +231,54 @@ $logPath = Join-Path $temporaryRoot "windows-crlf.log"
 
 try {
     $encoding = [System.Text.UTF8Encoding]::new($false)
-    $scaleFacePickLogPath = Join-Path $temporaryRoot "scale-face-pick-identity.log"
-    $scaleFacePickRows = @(
-        "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=111 name=Decoy display=Decoy lines=1 hidden=0 selected=0 x=10.0 y=20.0 width=100.0 height=28.0.",
-        "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=2097165 name=New Cube display=New Cube lines=1 hidden=0 selected=1 x=30.0 y=20.0 width=100.0 height=28.0."
-    ) -join "`r`n"
-    $scaleFacePickRecord = "Native authoring component picked: name=New Cube visual=New Cube mode=face active=1 selected=1 source_state=HENKA_NATIVE_EDITABLE_SOURCE."
-    [System.IO.File]::WriteAllText(
-        $scaleFacePickLogPath,
-        $scaleFacePickRows + "`r`n" + $scaleFacePickRecord + "`r`n",
-        $encoding)
-    $scaleFacePickPattern = Get-PackagedScaleFacePickPattern `
-        -StdoutPath $scaleFacePickLogPath `
-        -EntityId 2097165 `
-        -FaceId 1
-    if (-not [Regex]::IsMatch($scaleFacePickRecord, $scaleFacePickPattern)) {
-        throw "The Scale gizmo checker rejected the current product-created object's face-pick record."
-    }
-    if ([Regex]::IsMatch(
-            $scaleFacePickRecord.Replace('active=1', 'active=2'),
-            $scaleFacePickPattern) -or
-        [Regex]::IsMatch(
-            $scaleFacePickRecord.Replace('name=New Cube visual=New Cube', 'name=Cube visual=Cube'),
-            $scaleFacePickPattern)) {
-        throw "The Scale gizmo checker accepted a different face or a mismatched object label."
-    }
-    $unselectedFacePickPath = Join-Path $temporaryRoot "scale-face-pick-unselected.log"
-    [System.IO.File]::WriteAllText(
-        $unselectedFacePickPath,
-        $scaleFacePickRows.Replace('selected=1', 'selected=0') + "`r`n" + $scaleFacePickRecord + "`r`n",
-        $encoding)
-    $unselectedRejected = $false
-    try {
-        $null = Get-PackagedScaleFacePickPattern `
-            -StdoutPath $unselectedFacePickPath `
-            -EntityId 2097165 `
-            -FaceId 1
-    }
-    catch {
-        $unselectedRejected = $_.Exception.Message -like '*selected product object row*'
-        if (-not $unselectedRejected) {
-            throw
+    # The new primitive controls can reflow the selected Cube onto a
+    # different hierarchy page. Exercise the real pager resolver with a
+    # transport-boundary fixture, never a fabricated selected-row receipt.
+    & {
+        $scaleFacePickLogPath = Join-Path $temporaryRoot "scale-face-pick-identity.log"
+        $layout0 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=0.0 panel_y=0.0 panel_width=320.0 panel_height=400.0 row_start_y=20.0 footer_y=366.0 available_row_height=30.0 line_height=20.0 requested_page=0 page=0 page_count=2 first_visible=0 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=1.'
+        $layout1 = $layout0 -replace 'requested_page=0 page=0','requested_page=1 page=1' -replace 'first_visible=0','first_visible=1'
+        $groundRow = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=111 name=Ground display=Ground label_lines=1 hidden=0 selected=0 page=0 page_count=2 row_index=0 first_visible=0 visible_count=1 available_row_height=30.0 line_height=20.0 natural_height=28.0 row_x=10.0 row_y=20.0 row_width=100.0 row_height=28.0 visible_line_capacity=1 formatter=bounded-text text_x=18.0 text_y=25.0 hitbox_uses_same_row_rect=1 clicked=0.'
+        $cubeRow = $groundRow -replace 'entity=111 name=Ground display=Ground','entity=2097165 name=New Cube display=New Cube' -replace 'selected=0 page=0','selected=1 page=1' -replace 'row_index=0 first_visible=0','row_index=1 first_visible=1'
+        $pager0 = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=0 page_count=2 can_previous=0 can_next=1 previous_rect=30.0,305.0,74.0,24.0 next_rect=184.0,305.0,74.0,24.0.'
+        $pager1 = $pager0 -replace 'page=0','page=1' -replace 'can_previous=0 can_next=1','can_previous=1 can_next=0'
+        $state = [pscustomobject]@{ Clicks = 0; Selected = $true }
+        function Send-HenkaBackgroundFramebufferClickAndWait {
+            param($Handle,$FramebufferWidth,$FramebufferHeight,$FramebufferX,$FramebufferY,$StdoutPath,$Description)
+            if ($Description -notmatch 'Navigating to Scene Objects page 2' -or
+                [Math]::Abs($FramebufferX-221.0) -gt 0.1 -or [Math]::Abs($FramebufferY-317.0) -gt 0.1) {
+                throw 'Face pick sought stale or incorrect live pager geometry.'
+            }
+            $state.Clicks++
+            $row = if ($state.Selected) { $cubeRow } else { $cubeRow.Replace('selected=1','selected=0') }
+            [IO.File]::AppendAllText($StdoutPath, (@($layout1,$row,$pager1) -join "`r`n") + "`r`n",$encoding)
         }
+        [IO.File]::WriteAllText($scaleFacePickLogPath,(@($layout0,$groundRow,$pager0) -join "`r`n")+"`r`n",$encoding)
+        $pickArgs = @{ StdoutPath=$scaleFacePickLogPath; EntityId=2097165; FaceId=1;
+            Handle=[IntPtr]::Zero; FramebufferWidth=1280; FramebufferHeight=720 }
+        $scaleFacePickPattern = Get-PackagedScaleFacePickPattern @pickArgs
+        $scaleFacePickRecord = 'Native authoring component picked: name=New Cube visual=New Cube mode=face active=1 selected=1 source_state=HENKA_NATIVE_EDITABLE_SOURCE.'
+        if ($state.Clicks -ne 1 -or -not [Regex]::IsMatch($scaleFacePickRecord,$scaleFacePickPattern) -or
+            [Regex]::IsMatch($scaleFacePickRecord.Replace('active=1','active=2'),$scaleFacePickPattern) -or
+            [Regex]::IsMatch($scaleFacePickRecord.Replace('name=New Cube visual=New Cube','name=Cube visual=Cube'),$scaleFacePickPattern)) {
+            throw 'Scale face pick did not establish the exact current paged object and face.'
+        }
+        # A historical selected row and a current unselected row must never
+        # authorize a pick, even if a stale legacy selected log is present.
+        $state.Selected = $false
+        $legacy = 'HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=2097165 name=New Cube display=New Cube lines=1 hidden=0 selected=1 x=30.0 y=20.0 width=100.0 height=28.0.'
+        [IO.File]::WriteAllText($scaleFacePickLogPath,(@($layout1,$cubeRow,$legacy,$pager1,$layout0,$groundRow,$pager0) -join "`r`n")+"`r`n",$encoding)
+        $unselectedRejected = $false
+        try { $null = Get-PackagedScaleFacePickPattern @pickArgs }
+        catch {
+            $unselectedRejected = $_.Exception.Message -like '*selected product object row*'
+            if (-not $unselectedRejected) { throw }
+        }
+        if (-not $unselectedRejected -or $state.Clicks -ne 2) {
+            throw 'Scale face pick accepted stale selected identity instead of the current unselected row.'
+        }
+        Write-Output '[pass] Scale face-pick validation seeks actual current page and rejects wrong face, name, and stale selected identity'
     }
-    if (-not $unselectedRejected) {
-        throw "The Scale gizmo checker accepted identity telemetry for an unselected or absent target entity."
-    }
-    Write-Output "[pass] Scale gizmo face-pick validation follows the selected product entity name and rejects wrong-entity, wrong-face, and stale-selection records"
 
     # Producer's current modeling_toolbar schema includes options_only after
     # selected. Fixture is based on the exact hosted diagnostic line, with

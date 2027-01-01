@@ -506,7 +506,7 @@ function Get-HenkaSceneObjectsOneLinePanelHeightFromRow {
 
 function Find-HenkaSceneObjectsRowAuthorityThroughPager {
     param(
-        [Parameter(Mandatory = $true)][string]$Name,
+        [string]$Name = "",
         [Parameter(Mandatory = $true)][string]$Entity,
         [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
         [Parameter(Mandatory = $true)][int]$FramebufferWidth,
@@ -515,11 +515,11 @@ function Find-HenkaSceneObjectsRowAuthorityThroughPager {
         [Parameter(Mandatory = $true)][string]$StdoutPath
     )
 
-    $escapedName = [Regex]::Escape($Name)
+    $namePattern = if ([string]::IsNullOrEmpty($Name)) { '.+?' } else { [Regex]::Escape($Name) }
     $escapedEntity = [Regex]::Escape($Entity)
     $number = '[-0-9.]+'
     $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority ' +
-        'entity=(?<entity>' + $escapedEntity + ') name=' + $escapedName + ' display=(?<display>[^\r\n]*) ' +
+        'entity=(?<entity>' + $escapedEntity + ') name=(?<name>' + $namePattern + ') display=(?<display>[^\r\n]*) ' +
         'label_lines=(?<lines>\d+) hidden=(?<hidden>[01]) selected=(?<selected>[01]) ' +
         'page=(?<page>\d+) page_count=(?<pageCount>\d+) row_index=(?<rowIndex>\d+) ' +
         'first_visible=\d+ visible_count=\d+ available_row_height=(?<availableRowHeight>' + $number + ')' +

@@ -127,14 +127,27 @@ function Get-PackagedScaleFacePickPattern {
     param(
         [Parameter(Mandatory = $true)][string]$StdoutPath,
         [Parameter(Mandatory = $true)][uint32]$EntityId,
-        [Parameter(Mandatory = $true)][uint32]$FaceId
+        [Parameter(Mandatory = $true)][uint32]$FaceId,
+        [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
+        [Parameter(Mandatory = $true)][int]$FramebufferWidth,
+        [Parameter(Mandatory = $true)][int]$FramebufferHeight
     )
 
-    $entity = [Regex]::Escape([string]$EntityId)
-    $rowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=' + $entity +
-        ' name=(?<name>.+?) display=[^\r\n]* selected=1 x=[-+0-9.eE]+ y=[-+0-9.eE]+ width=[-+0-9.eE]+ height=[-+0-9.eE]+\.$'
-    $selectedObjectRow = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern
-    if ($null -eq $selectedObjectRow) {
+    # A selected entity need not be visible on the current hierarchy page.
+    # Use the same fresh product-owned pager and row authority as the other
+    # packaged Scene Objects interactions; never accept historical row state.
+    $layout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $layout) {
+        throw "The product did not report a current Scene Objects layout before the face pick."
+    }
+    $selectedObjectRow = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Entity ([string]$EntityId) -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $layout.Panel -StdoutPath $StdoutPath
+    if ($null -eq $selectedObjectRow -or
+        $selectedObjectRow.Groups['entity'].Value -ne [string]$EntityId -or
+        $selectedObjectRow.Groups['selected'].Value -ne '1' -or
+        $selectedObjectRow.Groups['hidden'].Value -ne '0') {
         throw "The product did not report a selected product object row for entity $EntityId before the face pick."
     }
 
@@ -371,6 +384,12 @@ function Invoke-PackagedScaleGizmoWorkflow {
     }
 
     if ([int]$toolbar.selected -lt 1) {
+        # Establish current selected-object row authority first. Then obtain
+        # a fresh projected face after any required page-navigation input.
+        $pickPattern = Get-PackagedScaleFacePickPattern `
+            -StdoutPath $StdoutPath `
+            -EntityId $EntityId -FaceId $FaceId `
+            -Handle $Handle -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight
         $faceFrameInitialRecord = [long][IO.File]::ReadAllLines($EventPath).Length
         $faceFrameLogOffset = Get-FileLengthSafe -Path $StdoutPath
         $faceKeyDown = Send-PackagedScaleEventAndWaitConsumed `
@@ -415,10 +434,6 @@ function Invoke-PackagedScaleGizmoWorkflow {
             $faceDepth -lt 0.0 -or $faceDepth -gt 1.0) {
             throw "The product-projected Cube face lies outside the active viewport or behind the camera (depth=$faceDepth)."
         }
-        $pickPattern = Get-PackagedScaleFacePickPattern `
-            -StdoutPath $StdoutPath `
-            -EntityId $EntityId `
-            -FaceId $FaceId
         $pickOffset = Get-FileLengthSafe -Path $StdoutPath
         Send-PackagedScaleUiClick `
             -Handle $Handle `
