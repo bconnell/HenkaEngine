@@ -490,6 +490,9 @@ struct henka_mesh
     struct henka_renderer* renderer;
     bool asset_manager_owned;
     bool stream_owned;
+    /* Source-owned color multiplier; ordinary procedural/default uploads and
+     * explicit material-driven stream colors retain their legacy policy. */
+    bool source_vertex_colors;
     uint32_t part_count;
     henka_mesh_part parts[HENKA_MESH_MAX_PRIMITIVE_PARTS];
     /* These fields mirror part zero for existing terrain/authoring callers.

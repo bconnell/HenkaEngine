@@ -64,6 +64,9 @@ typedef struct henka_model_scene_primitive
     uint32_t index_count;
     uint32_t mesh_index;
     int material_index;
+    /* True when the source explicitly supplies vertex color; absent glTF
+     * attributes retain neutral white. This is independent of material. */
+    bool has_vertex_colors;
 } henka_model_scene_primitive;
 
 typedef struct henka_model_scene_node
@@ -135,6 +138,10 @@ typedef struct henka_model_data
     uint32_t index_count;
     bool has_material;
     henka_model_material_source material_source;
+    /* Opt in to base-color multiplication by the uploaded vertex colors.
+     * Zero-initialize manually constructed model descriptors; loaders set
+     * this only for explicit source attributes. */
+    bool has_vertex_colors;
 } henka_model_data;
 
 /* Optional OBJ authoring provenance. One sparse span per original planar,

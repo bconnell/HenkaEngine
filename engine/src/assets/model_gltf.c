@@ -62,6 +62,7 @@ typedef struct henka_gltf_builder
     henka_model_vertex* vertices;
     size_t count;
     size_t capacity;
+    bool has_vertex_colors;
 } henka_gltf_builder;
 
 static bool henka_gltf_validate_extensions(const henka_gltf_context* context);
@@ -1004,6 +1005,7 @@ static bool henka_gltf_parse_primitive(const henka_gltf_context* context, const 
         return false;
     }
     base_vertex_count = builder->count;
+    if (color_accessor >= 0) builder->has_vertex_colors = true;
     for (index = 0U; index < output_count; ++index)
     {
         size_t sequence_index = index;
@@ -1218,7 +1220,7 @@ static bool henka_gltf_parse_material(
         return false;
     }
 
-    out_source->material = henka_material_default();
+    out_source->material = henka_gltf_material_default();
     if (henka_gltf_find_member(material_object, material_end, "name", &value, &value_end))
     {
         if (!henka_gltf_read_string(value, value_end, name, sizeof(name), NULL)) return false;
@@ -1399,6 +1401,7 @@ static henka_result henka_gltf_parse_context(henka_gltf_context* context, henka_
     }
     out_model->vertices = builder.vertices;
     out_model->vertex_count = (uint32_t)builder.count;
+    out_model->has_vertex_colors = builder.has_vertex_colors;
     out_model->indices = henka_malloc(builder.count * sizeof(*out_model->indices));
     if (out_model->indices == NULL)
     {
@@ -1605,6 +1608,7 @@ static bool henka_gltf_parse_scene_meshes(
             output = &scene->primitives[scene->primitive_count++];
             output->vertices = builder.vertices;
             output->vertex_count = (uint32_t)builder.count;
+            output->has_vertex_colors = builder.has_vertex_colors;
             output->indices = henka_malloc(builder.count * sizeof(*output->indices));
             if (output->indices == NULL) return false;
             for (vertex_index = 0U; vertex_index < builder.count; ++vertex_index)

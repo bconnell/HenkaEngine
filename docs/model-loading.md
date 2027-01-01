@@ -196,9 +196,17 @@ Material mapping uses the shared scene material and asset-manager contracts. Hen
 
 `henka_assets_load_gltf_mesh_with_material` returns a material instance using imported glTF scalar controls and source-relative image dependencies through the descriptor-aware texture cache.
 
+Omitted glTF metallic and roughness factors default to one, including primitives
+without an assigned material. The emissive color is multiplied by unit strength
+unless an explicit emissive-strength extension overrides it. Native authoring
+material defaults are unchanged.
+
 Supported material data includes:
 
 - core glTF PBR metallic-roughness factors;
+- explicit glTF `COLOR_0` as a mesh-owned multiplier for the lit base RGB/alpha,
+  including texture and factor multiplication and MASK shadow coverage; primitives
+  without that attribute retain neutral white, even when sharing a material.
 - alpha mode;
 - double-sided state;
 - `KHR_materials_ior`;
