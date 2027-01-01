@@ -890,78 +890,6 @@ bool cloudShellGroundBlocked(float radius, vec2 localRay)
     return (localRay.x == 0.0 && localRay.y < 0.0) ||
         (cloudSphereRoots(radius, 0.0, localRay.x, localRay.y, ground) && ground.x > 0.0);
 }
-float cloudCurvedDensity(vec3 p, vec4 shape, vec4 motion, float radius)
-{
-    vec2 localRay;
-    if (!cloudShellLocalRay(radius, p, vec3(0.0, 1.0, 0.0), localRay)) return 0.0;
-    return cloudDensityAt(vec3(p.x, localRay.x, p.z), shape, motion);
-}
-float cloudTransmissionCurved(vec3 origin, vec3 ray, vec4 shape, vec4 motion)
-{
-    if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return 1.0;
-    float radius = environmentAtmosphereOptics.w * 1000.0;
-    vec2 localRay;
-    if (!cloudShellLocalRay(radius, origin, ray, localRay)) return 0.0;
-    if (cloudShellGroundBlocked(radius, localRay)) return 0.0;
-    vec4 intervals;
-    int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);
-    ivec2 counts = cloudShellSampleCounts(intervals, count, 3);
-    float tau = 0.0;
-    for (int i = 0; i < 3; ++i)
-    {
-        if (i >= counts.x + counts.y) break;
-        vec2 sampleInfo = cloudShellSample(intervals, counts, i);
-        tau += cloudCurvedDensity(origin + ray * sampleInfo.x, shape, motion, radius) * sampleInfo.y;
-    }
-    return exp(-clamp(tau / max(shape.w, 1.0), 0.0, 16.0));
-}
-float cloudCurvedExtinction()
-{
-    vec4 p = environmentAtmosphere;
-    return (p.x + p.y * (0.65 + 0.35 * p.w)) * p.z /
-        max(environmentAtmosphereOptics.z * 1000.0, 1.0);
-}
-vec3 cloudCompositeCurved(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
-    vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)
-{
-    if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return sky;
-    float radius = environmentAtmosphereOptics.w * 1000.0;
-    vec2 localRay;
-    if (!cloudShellLocalRay(radius, origin, ray, localRay)) return sky;
-    vec4 intervals;
-    int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);
-    ivec2 counts = cloudShellSampleCounts(intervals, count, steps);
-    float trans = 1.0;
-    vec3 light = vec3(0.0);
-    vec3 ambient = vec3(0.045, 0.065, 0.10) *
-        mix(0.15, 1.0, smoothstep(-0.15, 0.15, sun.y));
-    float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);
-    vec3 solarSource = solar * phase * smoothstep(0.0, 0.08, sun.y);
-    vec3 lunarSource = lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);
-    bool sunActive = any(greaterThan(solarSource, vec3(0.0)));
-    bool moonActive = any(greaterThan(lunarSource, vec3(0.0)));
-    for (int i = 0; i < 12; ++i)
-    {
-        if (i >= counts.x + counts.y || trans < 0.002) break;
-        vec2 sampleInfo = cloudShellSample(intervals, counts, i);
-        vec3 p = origin + ray * sampleInfo.x;
-        float density = cloudCurvedDensity(p, shape, motion, radius);
-        float a = 1.0 - exp(-clamp(density * sampleInfo.y / max(shape.w, 1.0), 0.0, 16.0));
-        if (a > 0.0001)
-        {
-            vec3 source = ambient;
-            if (sunActive) source += solarSource * cloudTransmissionCurved(p, sun, shape, motion);
-            if (moonActive) source += lunarSource * cloudTransmissionCurved(p, moon, shape, motion);
-            light += trans * a * source;
-            trans *= 1.0 - a;
-        }
-    }
-    // Match the original cloud branch's atmospheric attenuation intent.
-    // The existing analytical extinction estimate is an approximation.
-    float visibility = exp(-min(cloudCurvedExtinction() * intervals.x, 32.0));
-    return max(mix(sky, sky * trans + light, visibility), vec3(0.0));
-}
-
 bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span)
 {
     span = vec2(0.0);
@@ -978,25 +906,76 @@ bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span
     span = vec2(max(min(a,b), 0.0), max(a,b));
     return span.y > span.x;
 }
+// The two geometries share one density and optical integration loop.
+// Planar accumulation preserves the historical order and sample positions.
+bool cloudSamplePosition(vec3 origin, vec3 ray, float distance, float radius, out vec3 p)
+{
+    p = origin + ray * distance;
+    if (environmentCurvedClouds)
+    {
+        vec2 height;
+        if (!cloudShellLocalRay(radius, p, vec3(0.0, 1.0, 0.0), height)) return false;
+        p.y = height.x;
+    }
+    return true;
+}
 float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)
 {
-    if (environmentCurvedClouds) return cloudTransmissionCurved(origin, ray, shape, motion);
-    vec2 span;
-    if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;
-    float ds = (span.y - span.x) / 3.0;
+    vec4 intervals = vec4(0.0);
+    ivec2 counts = ivec2(3, 0);
+    float ds = 0.0;
+    float radius = environmentAtmosphereOptics.w * 1000.0;
+    if (environmentCurvedClouds)
+    {
+        if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return 1.0;
+        vec2 localRay;
+        if (!cloudShellLocalRay(radius, origin, ray, localRay)) return 0.0;
+        if (cloudShellGroundBlocked(radius, localRay)) return 0.0;
+        int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);
+        counts = cloudShellSampleCounts(intervals, count, 3);
+    }
+    else
+    {
+        vec2 span;
+        if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;
+        intervals.xy = span;
+        ds = (span.y - span.x) / 3.0;
+    }
     float tau = 0.0;
     for (int i = 0; i < 3; ++i)
-        tau += cloudDensityAt(origin + ray * (span.x + (float(i) + 0.5) * ds), shape, motion);
-    return exp(-clamp(tau * ds / max(shape.w, 1.0), 0.0, 16.0));
+    {
+        if (i >= counts.x + counts.y) break;
+        vec2 sampleInfo = environmentCurvedClouds ? cloudShellSample(intervals, counts, i) :
+            vec2(intervals.x + (float(i) + 0.5) * ds, 1.0);
+        vec3 p;
+        if (cloudSamplePosition(origin, ray, sampleInfo.x, radius, p))
+            tau += cloudDensityAt(p, shape, motion) * sampleInfo.y;
+    }
+    if (!environmentCurvedClouds) tau *= ds;
+    return exp(-clamp(tau / max(shape.w, 1.0), 0.0, 16.0));
 }
 vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)
 {
+    vec4 intervals = vec4(0.0);
+    ivec2 counts = ivec2(steps, 0);
+    float ds = 0.0;
+    float radius = environmentAtmosphereOptics.w * 1000.0;
     if (environmentCurvedClouds)
-        return cloudCompositeCurved(sky, origin, ray, sun, solar, moon, lunar, shape, motion, steps);
-    vec2 span;
-    if (!cloudInterval(origin, ray, shape, motion, span)) return sky;
-    float ds = (span.y - span.x) / float(steps);
+    {
+        if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return sky;
+        vec2 localRay;
+        if (!cloudShellLocalRay(radius, origin, ray, localRay)) return sky;
+        int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);
+        counts = cloudShellSampleCounts(intervals, count, steps);
+    }
+    else
+    {
+        vec2 span;
+        if (!cloudInterval(origin, ray, shape, motion, span)) return sky;
+        intervals.xy = span;
+        ds = (span.y - span.x) / float(steps);
+    }
     float trans = 1.0;
     vec3 light = vec3(0.0);
     vec3 ambient = vec3(0.045, 0.065, 0.10) *
@@ -1008,18 +987,32 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     bool moonActive = any(greaterThan(lunarSource, vec3(0.0)));
     for (int i = 0; i < 12; ++i)
     {
-        if (i >= steps || trans < 0.002) break;
-        vec3 p = origin + ray * (span.x + (float(i) + 0.5) * ds);
-        float density = cloudDensityAt(p, shape, motion);
-        float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));
+        if (i >= counts.x + counts.y || trans < 0.002) break;
+        vec2 sampleInfo = environmentCurvedClouds ? cloudShellSample(intervals, counts, i) :
+            vec2(intervals.x + (float(i) + 0.5) * ds, ds);
+        vec3 p;
+        bool valid = cloudSamplePosition(origin, ray, sampleInfo.x, radius, p);
+        float density = valid ? cloudDensityAt(p, shape, motion) : 0.0;
+        float a = 1.0 - exp(-clamp(density * sampleInfo.y / max(shape.w, 1.0), 0.0, 16.0));
         if (a > 0.0001)
         {
+            // Shadows originate at the true world point, not the density
+            // coordinates whose y component is radial altitude.
+            vec3 sampleWorld = origin + ray * sampleInfo.x;
             vec3 source = ambient;
-            if (sunActive) source += solarSource * cloudTransmission(p, sun, shape, motion);
-            if (moonActive) source += lunarSource * cloudTransmission(p, moon, shape, motion);
+            if (sunActive) source += solarSource * cloudTransmission(sampleWorld, sun, shape, motion);
+            if (moonActive) source += lunarSource * cloudTransmission(sampleWorld, moon, shape, motion);
             light += trans * a * source;
             trans *= 1.0 - a;
         }
+    }
+    if (environmentCurvedClouds)
+    {
+        vec4 p = environmentAtmosphere;
+        float extinction = (p.x + p.y * (0.65 + 0.35 * p.w)) * p.z /
+            max(environmentAtmosphereOptics.z * 1000.0, 1.0);
+        float visibility = exp(-min(extinction * intervals.x, 32.0));
+        return max(mix(sky, sky * trans + light, visibility), vec3(0.0));
     }
     return max(sky * trans + light, vec3(0.0));
 }

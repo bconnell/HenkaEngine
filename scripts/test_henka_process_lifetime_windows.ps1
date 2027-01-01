@@ -228,7 +228,7 @@ exit $LASTEXITCODE
     try {
         Invoke-HenkaNativeCapture `
             -FilePath "powershell.exe" `
-            -Arguments @("-NoProfile", "-Command", "Write-Output 'timeout-regression-ready'; Start-Sleep -Seconds 30") `
+            -Arguments @("-NoProfile", "-Command", "Write-Output 'timeout-regression-ready'; Write-Output ('x' * 2500); Write-Output 'timeout-regression-last-progress'; Start-Sleep -Seconds 30") `
             -WorkingDirectory $RepositoryRoot `
             -Label "Run bounded captured-process timeout regression" `
             -TimeoutMilliseconds 1000 | Out-Null
@@ -236,7 +236,9 @@ exit $LASTEXITCODE
     catch {
         $timeoutObserved =
             $_.Exception.Message -match "exceeded timeout 1000ms" -and
-            $_.Exception.Message -match "timeout-regression-ready"
+            $_.Exception.Message -match "timeout-regression-ready" -and
+            $_.Exception.Message -match "timeout-regression-last-progress" -and
+            $_.Exception.Message -match "\[omitted middle\]"
     }
     $timeoutStopwatch.Stop()
     if (-not $timeoutObserved -or $timeoutStopwatch.ElapsedMilliseconds -gt 10000) {
