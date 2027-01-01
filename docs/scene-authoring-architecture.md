@@ -405,7 +405,10 @@ Reparenting explicitly selects `HENKA_SCENE_PARENT_KEEP_LOCAL` or
 updates that would make a bounded TRS transform non-representable are rejected
 before the relationship changes. The current TRS foundation accepts uniform
 parent scale for hierarchy composition; shear-producing non-uniform parent
-scale is not approximated. Destroying a parent promotes its direct children to
+scale is not approximated. Scene Document insertion, reparenting, parent
+pose edits and Save share the same parent-scale admission, so new authored
+links cannot publish a hierarchy that this bounded runtime rejects. Historical
+structurally readable files remain available for explicit repair. Destroying a parent promotes its direct children to
 roots while preserving their world transforms, and stale parent handles cannot
 be reused.
 

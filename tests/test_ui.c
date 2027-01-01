@@ -7,6 +7,7 @@
 #include <henka/ui.h>
 #include <henka/ui_icons.h>
 #include "../engine/src/ui/ui_internal.h"
+#include "../engine/src/core/memory_internal.h"
 
 static void henka_test_ui_theme_is_light_by_default_and_context_local(void)
 {
@@ -366,6 +367,181 @@ static void henka_test_ui_overlay_triangle_primitive(void)
     henka_ui_destroy(ui);
 }
 
+static void henka_test_ui_ordered_linear_gradient(void)
+{
+    henka_ui_context* ui = NULL;
+    henka_ui_frame_desc frame = {0};
+    henka_ui_draw_vertex vertices[18];
+    size_t count = 0U;
+    const henka_vec4 red = {1.0f, 0.0f, 0.0f, 0.25f};
+    const henka_vec4 green = {0.0f, 1.0f, 0.0f, 0.75f};
+    const henka_ui_rect bounds = {16.0f, 20.0f, 128.0f, 80.0f};
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    frame.framebuffer_width = 640;
+    frame.framebuffer_height = 480;
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    {
+        henka_result allocation_result;
+        henka_memory_test_fail_after(0U);
+        allocation_result = henka_ui_overlay_linear_gradient(ui, bounds, red, green, false);
+        henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(allocation_result == HENKA_ERROR_OUT_OF_MEMORY);
+        HENKA_TEST_ASSERT(ui->draw_quad_count == 0U);
+    }
+    HENKA_TEST_ASSERT(henka_ui_overlay_rect(ui, bounds, red) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_overlay_linear_gradient(ui, bounds,
+        red, green, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_overlay_linear_gradient(ui, bounds,
+        red, green, true) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_overlay_linear_gradient(ui, bounds,
+        red, (henka_vec4){NAN, 0.0f, 0.0f, 1.0f}, true) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(ui->draw_quad_count == 3U);
+    HENKA_TEST_ASSERT(henka_ui_context_build_quad_vertices(ui, vertices,
+        18U, &count) == HENKA_SUCCESS && count == 18U);
+    for (size_t index = 0U; index < 6U; ++index)
+    {
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].r, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].a, 0.25f, 0.0001f);
+    }
+    for (size_t index = 6U; index < 12U; ++index)
+    {
+        const bool left = vertices[index].x == bounds.x;
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].r, left ? 1.0f : 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].g, left ? 0.0f : 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].a, left ? 0.25f : 0.75f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].glyph_coverage, 0.0f, 0.0001f);
+    }
+    for (size_t index = 12U; index < 18U; ++index)
+    {
+        const bool top = vertices[index].y == bounds.y;
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].r, top ? 1.0f : 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].g, top ? 0.0f : 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].a, top ? 0.25f : 0.75f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].glyph_coverage, 0.0f, 0.0001f);
+    }
+    /* Corrupted queued endpoint data must fail the entire output batch,
+     * not publish a prefix before reaching the invalid gradient. */
+    vertices[0].x = -73.0f;
+    ui->draw_quads[2].payload.gradient_end.x = NAN;
+    HENKA_TEST_ASSERT(henka_ui_context_build_quad_vertices(ui, vertices,
+        18U, &count) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(count == 0U && vertices[0].x == -73.0f);
+    ui->draw_quads[2].payload.gradient_end = green;
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    henka_ui_destroy(ui);
+}
+
+/* Explicit material-linear conversion at the display-space HSV boundary. */
+static void henka_test_ui_color_space_round_trip(void)
+{
+    henka_vec3 rgb = {0}, hsv = {0};
+    const henka_vec3 material = {0.02f, 0.18f, 0.72f};
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb((henka_vec3){0.0f,0.0f,0.5f},&rgb) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x, 0.21404114f, 0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y, rgb.x, 0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z, rgb.x, 0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb((henka_vec3){1.0f,1.0f,1.0f},&rgb) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x,1.0f,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y,0.0f,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,0.0f,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv(material,&hsv) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb(hsv,&rgb) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x,material.x,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y,material.y,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,material.z,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv((henka_vec3){0.0031308f,0.0031308f,0.0031308f},&hsv) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hsv.z,0.040449936f,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hsv.y,0.0f,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv((henka_vec3){NAN,0.0f,1.0f},&hsv) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hsv.z,0.040449936f,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb((henka_vec3){0.0f,1.0f,2.0f},&rgb) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,material.z,0.000001f);
+    for (unsigned int r=0U; r<=16U; ++r)
+    for (unsigned int g=0U; g<=16U; ++g)
+    for (unsigned int b=0U; b<=16U; ++b)
+    {
+        const henka_vec3 reference = {(float)r/16.0f,(float)g/16.0f,(float)b/16.0f};
+        HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv(reference,&hsv)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb(hsv,&rgb)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x,reference.x,0.000001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y,reference.y,0.000001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,reference.z,0.000001f);
+    }
+}
+
+/* HSV control edits caller-owned display-space draft values, never a material. */
+static void henka_test_ui_hsv_picker_capture_and_rollback(void)
+{
+    henka_ui_context* ui = NULL;
+    henka_ui_frame_desc frame = {0};
+    const henka_ui_rect sv = {20.0f, 20.0f, 100.0f, 100.0f};
+    const henka_ui_rect hue = {140.0f, 20.0f, 20.0f, 120.0f};
+    henka_vec3 color = {0.0f, 0.2f, 0.4f};
+    bool changed = true;
+    henka_result result;
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    henka_ui_set_visible(ui, true);
+    frame.framebuffer_width = 640;
+    frame.framebuffer_height = 480;
+    frame.mouse_position = (henka_vec2){70.0f, 45.0f};
+    frame.mouse_left_pressed = true;
+    frame.mouse_left_down = true;
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    result = henka_ui_hsv_picker(ui, "sv", "hue", sv, hue, &color, &changed);
+    henka_memory_test_disable_failures();
+    HENKA_TEST_ASSERT(result == HENKA_ERROR_OUT_OF_MEMORY);
+    HENKA_TEST_ASSERT(!changed && !ui->active_id_set && ui->draw_quad_count == 0U);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.y, 0.2f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_ui_hsv_picker(ui, "sv", "hue", sv, hue, &color, &changed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(changed && ui->active_id_set && strcmp(ui->active_id, "sv") == 0);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.y, 0.5f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.z, 0.75f, 0.0001f);
+    HENKA_TEST_ASSERT(ui->draw_quad_count >= 8U);
+    HENKA_TEST_ASSERT(ui->draw_quads[0].kind == HENKA_UI_DRAW_QUAD_GRADIENT_HORIZONTAL);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[0].payload.gradient_end.x, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[0].payload.gradient_end.y, 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[1].color.w, 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[1].payload.gradient_end.w, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[7].payload.gradient_end.x, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[7].payload.gradient_end.z, 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    frame.mouse_left_pressed = false;
+    frame.mouse_left_down = false;
+    frame.mouse_left_released = true;
+    frame.mouse_position = (henka_vec2){155.0f, 160.0f};
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_hsv_picker(ui, "sv", "hue", sv, hue, &color, &changed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(changed && !ui->active_id_set);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.x, 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.y, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.z, 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    frame.mouse_position = (henka_vec2){150.0f, 80.0f};
+    frame.mouse_left_pressed = true;
+    frame.mouse_left_down = true;
+    frame.mouse_left_released = false;
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_hsv_picker(ui, "sv", "hue", sv, hue, &color, &changed) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(changed && strcmp(ui->active_id, "hue") == 0);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.x, 0.5f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[0].payload.gradient_end.x, 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[0].payload.gradient_end.y, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(ui->draw_quads[0].payload.gradient_end.z, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.y, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(color.z, 0.0f, 0.0001f);
+    {
+        henka_vec3 bad = {NAN, 0.5f, 0.5f};
+        const size_t before = ui->draw_quad_count;
+        HENKA_TEST_ASSERT(henka_ui_hsv_picker(ui, "sv", "hue", sv, hue, &bad, &changed) == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(!changed && isnan(bad.x) && ui->draw_quad_count == before);
+        HENKA_TEST_ASSERT(henka_ui_hsv_picker(ui, "sv", "sv", sv, hue, &color, &changed) == HENKA_ERROR_INVALID_ARGUMENT);
+        HENKA_TEST_ASSERT(henka_ui_hsv_picker(ui, "sv", "hue", sv, sv, &color, &changed) == HENKA_ERROR_INVALID_ARGUMENT);
+    }
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    henka_ui_destroy(ui);
+}
+
 static void henka_test_ui_text_field_focus_and_bounded_edits(void)
 {
     henka_ui_context* ui = NULL;
@@ -665,6 +841,9 @@ void henka_test_ui(void)
     henka_test_ui_bitmap_fallback_scale_is_resolution_independent();
     henka_test_ui_overlay_circle_primitives();
     henka_test_ui_overlay_triangle_primitive();
+    henka_test_ui_ordered_linear_gradient();
+    henka_test_ui_hsv_picker_capture_and_rollback();
+    henka_test_ui_color_space_round_trip();
     henka_test_ui_text_field_focus_and_bounded_edits();
     bool toggle_value;
     henka_result result;

@@ -778,8 +778,10 @@ henka_result henka_ui_context_build_quad_vertices(
         const double right = (double)quad->bounds.x + (double)quad->bounds.width;
         const double bottom = (double)quad->bounds.y + (double)quad->bounds.height;
         const bool glyph = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH;
+        const bool gradient = quad->kind == HENKA_UI_DRAW_QUAD_GRADIENT_HORIZONTAL ||
+            quad->kind == HENKA_UI_DRAW_QUAD_GRADIENT_VERTICAL;
 
-        if ((quad->kind != HENKA_UI_DRAW_QUAD_SOLID && !glyph) ||
+        if ((quad->kind != HENKA_UI_DRAW_QUAD_SOLID && !glyph && !gradient) ||
             !isfinite(quad->bounds.x) || !isfinite(quad->bounds.y) ||
             !isfinite(quad->bounds.width) || !isfinite(quad->bounds.height) ||
             !isfinite(right) || !isfinite(bottom) ||
@@ -788,11 +790,15 @@ henka_result henka_ui_context_build_quad_vertices(
             quad->bounds.width < 0.0f || quad->bounds.height < 0.0f ||
             !isfinite(quad->color.x) || !isfinite(quad->color.y) ||
             !isfinite(quad->color.z) || !isfinite(quad->color.w) ||
-            (glyph && (!isfinite(quad->u0) || !isfinite(quad->v0) ||
-                !isfinite(quad->u1) || !isfinite(quad->v1) ||
-                quad->u0 < 0.0f || quad->v0 < 0.0f ||
-                quad->u1 > 1.0f || quad->v1 > 1.0f ||
-                quad->u0 > quad->u1 || quad->v0 > quad->v1)))
+            (gradient && (!isfinite(quad->payload.gradient_end.x) ||
+                !isfinite(quad->payload.gradient_end.y) ||
+                !isfinite(quad->payload.gradient_end.z) ||
+                !isfinite(quad->payload.gradient_end.w))) ||
+            (glyph && (!isfinite(quad->payload.glyph.u0) || !isfinite(quad->payload.glyph.v0) ||
+                !isfinite(quad->payload.glyph.u1) || !isfinite(quad->payload.glyph.v1) ||
+                quad->payload.glyph.u0 < 0.0f || quad->payload.glyph.v0 < 0.0f ||
+                quad->payload.glyph.u1 > 1.0f || quad->payload.glyph.v1 > 1.0f ||
+                quad->payload.glyph.u0 > quad->payload.glyph.u1 || quad->payload.glyph.v0 > quad->payload.glyph.v1)))
         {
             return HENKA_ERROR_INVALID_ARGUMENT;
         }
@@ -805,19 +811,25 @@ henka_result henka_ui_context_build_quad_vertices(
         const float y0 = quad->bounds.y;
         const float x1 = (float)((double)quad->bounds.x + (double)quad->bounds.width);
         const float y1 = (float)((double)quad->bounds.y + (double)quad->bounds.height);
-        const float u0 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->u0 : 0.0f;
-        const float v0 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->v0 : 0.0f;
-        const float u1 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->u1 : 0.0f;
-        const float v1 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->v1 : 0.0f;
+        const float u0 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->payload.glyph.u0 : 0.0f;
+        const float v0 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->payload.glyph.v0 : 0.0f;
+        const float u1 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->payload.glyph.u1 : 0.0f;
+        const float v1 = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH ? quad->payload.glyph.v1 : 0.0f;
         const bool glyph = quad->kind == HENKA_UI_DRAW_QUAD_GLYPH;
+        const bool horizontal = quad->kind == HENKA_UI_DRAW_QUAD_GRADIENT_HORIZONTAL;
+        const bool vertical = quad->kind == HENKA_UI_DRAW_QUAD_GRADIENT_VERTICAL;
+        const henka_vec4 top_left = quad->color;
+        const henka_vec4 top_right = horizontal ? quad->payload.gradient_end : top_left;
+        const henka_vec4 bottom_right = (horizontal || vertical) ? quad->payload.gradient_end : top_left;
+        const henka_vec4 bottom_left = vertical ? quad->payload.gradient_end : top_left;
         henka_ui_draw_vertex* vertices = &out_vertices[index * 6U];
 
-        henka_ui_draw_vertex_set(&vertices[0U], x0, y0, u0, v0, quad->color, glyph);
-        henka_ui_draw_vertex_set(&vertices[1U], x1, y0, u1, v0, quad->color, glyph);
-        henka_ui_draw_vertex_set(&vertices[2U], x1, y1, u1, v1, quad->color, glyph);
-        henka_ui_draw_vertex_set(&vertices[3U], x0, y0, u0, v0, quad->color, glyph);
-        henka_ui_draw_vertex_set(&vertices[4U], x1, y1, u1, v1, quad->color, glyph);
-        henka_ui_draw_vertex_set(&vertices[5U], x0, y1, u0, v1, quad->color, glyph);
+        henka_ui_draw_vertex_set(&vertices[0U], x0, y0, u0, v0, top_left, glyph);
+        henka_ui_draw_vertex_set(&vertices[1U], x1, y0, u1, v0, top_right, glyph);
+        henka_ui_draw_vertex_set(&vertices[2U], x1, y1, u1, v1, bottom_right, glyph);
+        henka_ui_draw_vertex_set(&vertices[3U], x0, y0, u0, v0, top_left, glyph);
+        henka_ui_draw_vertex_set(&vertices[4U], x1, y1, u1, v1, bottom_right, glyph);
+        henka_ui_draw_vertex_set(&vertices[5U], x0, y1, u0, v1, bottom_left, glyph);
     }
     *out_vertex_count = required_vertices;
     return HENKA_SUCCESS;
@@ -1218,11 +1230,11 @@ static henka_result henka_ui_draw_font_text_with_limits(
         quad->bounds = (henka_ui_rect){
             (float)gx, (float)gy, (float)width, (float)height};
         quad->color = color;
-        quad->u0 = (float)glyph_info.atlas_x / (float)font_info.atlas_width;
-        quad->u1 = (float)((double)glyph_info.atlas_x + glyph_info.bitmap_width) /
+        quad->payload.glyph.u0 = (float)glyph_info.atlas_x / (float)font_info.atlas_width;
+        quad->payload.glyph.u1 = (float)((double)glyph_info.atlas_x + glyph_info.bitmap_width) /
             (float)font_info.atlas_width;
-        quad->v0 = (float)glyph_info.atlas_y / (float)font_info.atlas_height;
-        quad->v1 = (float)((double)glyph_info.atlas_y + glyph_info.bitmap_height) /
+        quad->payload.glyph.v0 = (float)glyph_info.atlas_y / (float)font_info.atlas_height;
+        quad->payload.glyph.v1 = (float)((double)glyph_info.atlas_y + glyph_info.bitmap_height) /
             (float)font_info.atlas_height;
         context->draw_quad_count += 1U;
     }

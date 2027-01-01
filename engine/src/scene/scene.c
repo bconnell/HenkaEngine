@@ -995,6 +995,12 @@ static bool henka_scene_transform_scale_is_uniform(henka_transform transform)
         fabsf(scale_x - scale_z) <= tolerance * fmaxf(1.0f, maximum);
 }
 
+henka_result henka_scene_parent_transform_validate(henka_transform transform)
+{
+    return henka_scene_transform_scale_is_uniform(transform)
+        ? HENKA_SUCCESS : HENKA_ERROR_INVALID_ARGUMENT;
+}
+
 static henka_transform henka_scene_compose_hierarchy_transform(
     henka_transform parent,
     henka_transform local)
