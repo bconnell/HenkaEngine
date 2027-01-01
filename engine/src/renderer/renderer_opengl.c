@@ -264,6 +264,8 @@ typedef struct henka_opengl_renderer_state
     uint64_t temporal_jitter_index;
     float temporal_jitter_x;
     float temporal_jitter_y;
+    henka_vec2 previous_temporal_jitter;
+    henka_vec2 temporal_jitter_delta;
     const struct henka_scene* previous_scene;
     uint64_t previous_scene_content_revision;
     bool previous_scene_valid;
@@ -4323,7 +4325,7 @@ static henka_result henka_opengl_create_point_shadow_target(
 static henka_result henka_opengl_create_render_programs(
     henka_opengl_renderer_state* state)
 {
-    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "weatherPresentationOnly", "precipitationProjection", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationRainSlope", "precipitationRainRadiance", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
+    static const char* tone_uniforms[] = {"hdrTexture", "bloomTexture", "historyTexture", "historyDepthTexture", "motionTexture", "reactiveTexture", "depthTexture", "roughnessTexture", "projection", "exposure", "useBloom", "bloomStrength", "useTemporalHistory", "useMotionVectors", "useReactiveMask", "useAmbientOcclusion", "aoRadius", "aoThickness", "aoFalloff", "aoBias", "aoIntensity", "useScreenSpaceIndirect", "ssgiRadius", "ssgiThickness", "ssgiIntensity", "ssgiMaxRadiance", "ssrThickness", "ssrMaxDistance", "ssrEdgeFade", "temporalBlend", "temporalJitterDelta", "sharpenStrength", "useRenderedGrade", "useScreenSpaceReflections", "weatherPresentationOnly", "precipitationProjection", "precipitationStrength", "precipitationCamera", "precipitationRight", "precipitationUp", "precipitationForward", "precipitationRainOffset", "precipitationRainSlope", "precipitationRainRadiance", "precipitationSnowOffset", "rainShelterTexture", "snowShelterTexture", "rainShelterMatrix", "snowShelterMatrix", "precipitationSamplePlanes"};
     static const char* bloom_extract_uniforms[] = {"hdrTexture", "threshold"};
     static const char* bloom_blur_uniforms[] = {"sourceTexture", "direction"};
     static const char* ibl_conversion_uniforms[] = {"equirectangularTexture", "rotation", "viewProjection"};
@@ -4347,14 +4349,16 @@ static henka_result henka_opengl_create_render_programs(
         "void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
     static const char* const tone_fragment[] = {
         "#version 330 core\n",
-        "in vec2 uv; uniform sampler2D hdrTexture; uniform sampler2D bloomTexture; uniform sampler2D historyTexture; uniform sampler2D historyDepthTexture; uniform sampler2D motionTexture; uniform sampler2D reactiveTexture; uniform sampler2D depthTexture; uniform sampler2D roughnessTexture; uniform mat4 projection; uniform float exposure; uniform bool useBloom; uniform float bloomStrength; uniform bool useTemporalHistory; uniform bool useMotionVectors; uniform bool useReactiveMask; uniform bool useAmbientOcclusion; uniform float aoRadius; uniform float aoThickness; uniform float aoFalloff; uniform float aoBias; uniform float aoIntensity; uniform float ssrThickness; uniform float ssrMaxDistance; uniform float ssrRoughness; uniform float ssrEdgeFade; uniform float temporalBlend; uniform float sharpenStrength; uniform bool useRenderedGrade; uniform bool useScreenSpaceReflections; out vec4 outColor;\n",
+        "in vec2 uv; uniform sampler2D hdrTexture; uniform sampler2D bloomTexture; uniform sampler2D historyTexture; uniform sampler2D historyDepthTexture; uniform sampler2D motionTexture; uniform sampler2D reactiveTexture; uniform sampler2D depthTexture; uniform sampler2D roughnessTexture; uniform mat4 projection; uniform float exposure; uniform bool useBloom; uniform float bloomStrength; uniform bool useTemporalHistory; uniform bool useMotionVectors; uniform bool useReactiveMask; uniform bool useAmbientOcclusion; uniform float aoRadius; uniform float aoThickness; uniform float aoFalloff; uniform float aoBias; uniform float aoIntensity; uniform float ssrThickness; uniform float ssrMaxDistance; uniform float ssrRoughness; uniform float ssrEdgeFade; uniform float temporalBlend; uniform vec2 temporalJitterDelta; uniform float sharpenStrength; uniform bool useRenderedGrade; uniform bool useScreenSpaceReflections; out vec4 outColor;\n",
         "uniform bool weatherPresentationOnly; uniform mat4 precipitationProjection; uniform vec4 precipitationStrength; uniform vec3 precipitationCamera; uniform vec3 precipitationRight; uniform vec3 precipitationUp; uniform vec3 precipitationForward; uniform vec3 precipitationRainOffset; uniform vec2 precipitationRainSlope; uniform vec3 precipitationRainRadiance; uniform vec3 precipitationSnowOffset; uniform sampler2D rainShelterTexture; uniform sampler2D snowShelterTexture; uniform mat4 rainShelterMatrix; uniform mat4 snowShelterMatrix; uniform vec3 precipitationSamplePlanes;\n",
         "float materialRoughnessAt(vec2 at){ return clamp(texture(roughnessTexture, at).r, 0.045, 1.0); }\n",
         "#define ssrRoughness materialRoughnessAt(at)\n",
         "uniform bool useScreenSpaceIndirect; uniform float ssgiRadius; uniform float ssgiThickness; uniform float ssgiIntensity; uniform float ssgiMaxRadiance;",
         "vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0); }\n",
         "vec3 presentColor(vec3 hdr){ return pow(aces(max(hdr * exp2(exposure), vec3(0.0))), vec3(1.0/2.2)); }\n",
-        "vec3 clampHistory(vec3 history, vec2 at, vec2 texel){ vec3 lower=vec3(1e6); vec3 upper=vec3(-1e6); for(int y=-1;y<=1;++y){ for(int x=-1;x<=1;++x){ vec2 sampleUv=clamp(at+vec2(x,y)*texel,vec2(0.001),vec2(0.999)); vec3 sampleColor=presentColor(texture(hdrTexture,sampleUv).rgb); lower=min(lower,sampleColor); upper=max(upper,sampleColor); } } return clamp(history,lower,upper); }\n",
+        "vec3 gradedPresentation(vec3 hdr){ vec3 c=presentColor(hdr); return useRenderedGrade ? clamp(pow(max(c,vec3(0.0)),vec3(0.92))*vec3(1.02,1.0,0.98),vec3(0.0),vec3(1.0)) : c; }\n",
+        "vec3 localPresentation(vec2 at, vec3 correction){ return clamp(gradedPresentation(texture(hdrTexture,at).rgb)+correction,vec3(0.0),vec3(1.0)); }\n",
+        "vec3 clampHistory(vec3 history, vec2 at, vec2 texel, vec3 current, vec3 correction){ vec3 lower=current; vec3 upper=current; for(int y=-1;y<=1;++y){ for(int x=-1;x<=1;++x){ vec2 sampleUv=clamp(at+vec2(x,y)*texel,vec2(0.001),vec2(0.999)); vec3 sampleColor=localPresentation(sampleUv,correction); lower=min(lower,sampleColor); upper=max(upper,sampleColor); } } return clamp(history,lower,upper); }\n",
         "float depthNeighborhoodConfidence(vec2 at, vec2 texel, float depth){ float lower=1.0; float upper=0.0; for(int y=-1;y<=1;++y){ for(int x=-1;x<=1;++x){ float sampleDepth=texture(depthTexture,clamp(at+vec2(x,y)*texel,vec2(0.001),vec2(0.999))).r; lower=min(lower,sampleDepth); upper=max(upper,sampleDepth); } } float tolerance=0.012+0.04*max(abs(depth-0.5),0.0); return depth >= lower-tolerance && depth <= upper+tolerance ? 1.0 : 0.0; }\n",
         "vec3 viewPositionWithProjection(mat4 p, vec2 at, float depth){ vec4 view=inverse(p)*vec4(at*2.0-1.0,depth*2.0-1.0,1.0); return view.xyz/max(view.w,0.0001); }\n",
         "vec3 viewPosition(vec2 at, float depth){ return viewPositionWithProjection(projection, at, depth); }\n",
@@ -4492,8 +4496,8 @@ static henka_result henka_opengl_create_render_programs(
         "    }\n",
         "    return clamp(color, vec3(0.0), vec3(1.0));\n",
         "}\n",
-        "vec3 sharpen(vec2 at, vec2 texel, vec3 color, float strength){ vec3 crossNeighborhood = (presentColor(texture(hdrTexture, clamp(at+vec2(texel.x,0.0),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at-vec2(texel.x,0.0),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at+vec2(0.0,texel.y),vec2(0.001),vec2(0.999))).rgb) + presentColor(texture(hdrTexture, clamp(at-vec2(0.0,texel.y),vec2(0.001),vec2(0.999))).rgb)) * 0.25; return clamp(color + (color-crossNeighborhood)*clamp(strength,0.0,0.2),vec3(0.0),vec3(1.0)); }\n",
-        "void main(){ vec3 hdrColor = texture(hdrTexture, uv).rgb; vec2 texel = 1.0 / vec2(textureSize(depthTexture, 0)); float currentDepth = texture(depthTexture, uv).r; PrecipitationCoverage coverage = precipitationCoverage(uv, currentDepth); if (!weatherPresentationOnly || coverage.rain > 0.0) hdrColor = presentationSurfaceRadiance(hdrColor, uv, texel, currentDepth); vec3 color; if (weatherPresentationOnly) { color = texture(historyTexture, uv).rgb; } else { color = presentColor(hdrColor); if (useRenderedGrade) color = clamp(pow(max(color, vec3(0.0)), vec3(0.92)) * vec3(1.02, 1.0, 0.98), vec3(0.0), vec3(1.0)); if (useTemporalHistory && currentDepth < 0.9999) { vec2 historyUv = uv; vec2 motion = useMotionVectors ? texture(motionTexture, uv).rg : vec2(0.0); if (useMotionVectors) historyUv = clamp(uv - motion, vec2(0.001), vec2(0.999)); float reprojectedDepth = texture(historyDepthTexture, historyUv).r; float depthTolerance = 0.012 + 0.04 * max(abs(currentDepth-0.5),0.0); float depthConfidence = reprojectedDepth < 0.9999 && abs(currentDepth - reprojectedDepth) <= depthTolerance ? depthNeighborhoodConfidence(historyUv, texel, reprojectedDepth) : 0.0; float reactive = useReactiveMask ? texture(reactiveTexture, uv).r : 0.0; float motionResponsiveness = useMotionVectors ? clamp(length(motion) * 12.0, 0.0, 0.75) : 0.0; float historyWeight = clamp(temporalBlend, 0.0, 0.25) * depthConfidence * (1.0-reactive) * (1.0-motionResponsiveness); vec3 historyColor = clampHistory(texture(historyTexture, historyUv).rgb, uv, 1.0 / vec2(textureSize(hdrTexture, 0))); color = mix(color, historyColor, historyWeight); } color = sharpen(uv, texel, color, useTemporalHistory ? sharpenStrength : 0.0); } color = precipitationComposite(color, hdrColor, currentDepth, coverage); outColor = vec4(color, 1.0); }\n"};
+        "vec3 sharpen(vec2 at, vec2 texel, vec3 color, vec3 correction, float strength){ vec3 crossNeighborhood=(localPresentation(clamp(at+vec2(texel.x,0.0),vec2(0.001),vec2(0.999)),correction)+localPresentation(clamp(at-vec2(texel.x,0.0),vec2(0.001),vec2(0.999)),correction)+localPresentation(clamp(at+vec2(0.0,texel.y),vec2(0.001),vec2(0.999)),correction)+localPresentation(clamp(at-vec2(0.0,texel.y),vec2(0.001),vec2(0.999)),correction))*0.25; return clamp(color+(color-crossNeighborhood)*clamp(strength,0.0,0.2),vec3(0.0),vec3(1.0)); }\n",
+        "void main(){ vec3 hdrColor = texture(hdrTexture, uv).rgb; vec2 texel = 1.0 / vec2(textureSize(depthTexture, 0)); float currentDepth = texture(depthTexture, uv).r; PrecipitationCoverage coverage = precipitationCoverage(uv, currentDepth); if (!weatherPresentationOnly || coverage.rain > 0.0) hdrColor = presentationSurfaceRadiance(hdrColor, uv, texel, currentDepth); vec3 color; if (weatherPresentationOnly) { color = texture(historyTexture, uv).rgb; } else { color = gradedPresentation(hdrColor); vec3 correction=color-gradedPresentation(texture(hdrTexture,uv).rgb); if(useTemporalHistory) color=sharpen(uv,texel,color,correction,sharpenStrength); if (useTemporalHistory && currentDepth < 0.9999) { vec2 historyUv = uv; vec2 motion = useMotionVectors ? texture(motionTexture, uv).rg : vec2(0.0); vec2 physicalMotion=useMotionVectors ? motion+temporalJitterDelta : vec2(0.0); vec2 rawDepthUv=uv-motion; vec2 rawHistoryUv=useMotionVectors ? uv-physicalMotion : uv; bool reprojectionInside=all(greaterThanEqual(rawDepthUv,vec2(0.0))) && all(lessThanEqual(rawDepthUv,vec2(1.0))) && all(greaterThanEqual(rawHistoryUv,vec2(0.0))) && all(lessThanEqual(rawHistoryUv,vec2(1.0))); vec2 depthUv=clamp(rawDepthUv,vec2(0.001),vec2(0.999)); historyUv=clamp(rawHistoryUv,vec2(0.001),vec2(0.999)); float reprojectedDepth = texture(historyDepthTexture, depthUv).r; float depthTolerance = 0.012 + 0.04 * max(abs(currentDepth-0.5),0.0); float depthConfidence = reprojectionInside && reprojectedDepth < 0.9999 && abs(currentDepth - reprojectedDepth) <= depthTolerance ? depthNeighborhoodConfidence(depthUv, texel, reprojectedDepth) : 0.0; float reactive = useReactiveMask ? texture(reactiveTexture, uv).r : 0.0; float pixelMotion=length(physicalMotion/texel); float motionResponsiveness=smoothstep(0.10,0.60,pixelMotion); float historyWeight=mix(clamp(temporalBlend,0.0,0.95),0.08,motionResponsiveness)*depthConfidence*(1.0-reactive); vec3 historyColor = clampHistory(texture(historyTexture, historyUv).rgb, uv, 1.0 / vec2(textureSize(hdrTexture, 0)),color,correction); color = mix(color, historyColor, historyWeight); } } color = precipitationComposite(color, hdrColor, currentDepth, coverage); outColor = vec4(color, 1.0); }\n"};
     static const char* bloom_extract_fragment =
         "#version 330 core\n"
         "in vec2 uv; uniform sampler2D hdrTexture; uniform float threshold; out vec4 outColor;\n"
@@ -5778,7 +5782,8 @@ static void henka_opengl_present_hdr(
         &state->tone_shader_data,
         "useTemporalHistory",
         use_temporal_history);
-    henka_set_uniform_float_owned(state->tone_program, &state->tone_shader_data, "temporalBlend", 0.08f);
+    henka_set_uniform_float_owned(state->tone_program, &state->tone_shader_data, "temporalBlend", 0.6f);
+    henka_set_uniform_vec2_owned(state->tone_program, &state->tone_shader_data, "temporalJitterDelta", state->temporal_jitter_delta);
     henka_set_uniform_float_owned(state->tone_program, &state->tone_shader_data, "sharpenStrength", 0.08f);
     henka_set_uniform_bool_owned(
         state->tone_program,
@@ -8114,9 +8119,15 @@ henka_result henka_opengl_renderer_draw_scene(
             temporal_camera_motion.projection_delta);
         henka_opengl_invalidate_temporal_history(state, cut_reason);
     }
-    if (!state->reflection_probe_capture_active &&
-        !state->previous_view_projection_valid)
-        state->previous_view_projection = current_view_projection;
+    if (!state->reflection_probe_capture_active)
+    {
+        state->temporal_jitter_delta = state->previous_view_projection_valid ?
+            (henka_vec2){state->temporal_jitter_x-state->previous_temporal_jitter.x,
+                         state->temporal_jitter_y-state->previous_temporal_jitter.y} :
+            (henka_vec2){0.0f,0.0f};
+        if (!state->previous_view_projection_valid)
+            state->previous_view_projection = current_view_projection;
+    }
     henka_opengl_prepare_transparent_sort(state, scene, view);
     g_gl.ActiveTexture(GL_TEXTURE0);
 
@@ -9260,6 +9271,7 @@ henka_result henka_opengl_renderer_draw_scene(
         }
         state->previous_view_projection = current_view_projection;
         state->previous_view_projection_valid = true;
+        state->previous_temporal_jitter = (henka_vec2){state->temporal_jitter_x,state->temporal_jitter_y};
         state->previous_cut_camera = scene->camera;
         state->previous_cut_camera_valid = true;
         state->previous_scene = scene;

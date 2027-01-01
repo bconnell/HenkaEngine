@@ -720,6 +720,16 @@ henka_enable_project_warnings(henka_weather_temporal_history_tests)
 add_test(NAME henka_weather_temporal_history_tests COMMAND henka_weather_temporal_history_tests)
 set_tests_properties(henka_weather_temporal_history_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 
+# Compare settled temporal edge reconstruction with its current-only
+# control and an independently rendered higher-resolution reference.
+add_executable(henka_temporal_edge_quality_tests test_temporal_edge_quality.c)
+target_include_directories(henka_temporal_edge_quality_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_temporal_edge_quality_tests PRIVATE henka)
+henka_enable_project_warnings(henka_temporal_edge_quality_tests)
+add_test(NAME henka_temporal_edge_quality_tests COMMAND henka_temporal_edge_quality_tests)
+set_tests_properties(henka_temporal_edge_quality_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+
 # Native HDR saturation and nonnegative bloom radiance regression.
 add_executable(henka_bloom_radiance_tests test_bloom_radiance.c)
 target_include_directories(henka_bloom_radiance_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
