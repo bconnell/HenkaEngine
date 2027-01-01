@@ -18,7 +18,8 @@ typedef enum sandbox3d_authoring_asset_ui_action
     SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE,
     SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
     SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS,
-    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL
+    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL,
+    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE
 } sandbox3d_authoring_asset_ui_action;
 
 typedef struct sandbox3d_authoring_asset_ui_request
@@ -27,6 +28,7 @@ typedef struct sandbox3d_authoring_asset_ui_request
     const char* name;
     sandbox3d_authoring_primitive_desc primitive;
     size_t history_steps;
+    const sandbox3d_authoring_profile_desc* profile;
 } sandbox3d_authoring_asset_ui_request;
 
 typedef struct sandbox3d_authoring_asset_ui

@@ -221,6 +221,7 @@ try
         "henka.authoring_extrude_faces",
         "henka.authoring_sculpt_dab",
         "henka.authoring_simplify",
+        "henka.authoring_create_profile",
         "henka.authoring_undo",
         "henka.authoring_redo",
         "henka.capture_frame",
@@ -607,6 +608,48 @@ try
             $reopened.Value.result.structuredContent.state.scene_token -cne $sceneToken) {
             throw "Saved persistent identity or edited topology was lost during reload."
         }
+
+        # Create a non-canned authored radial profile only in the owned
+        # persisted test scene, after the existing save/reload gate.
+        $profileBase=$reopened.Value.result.structuredContent.state
+        $profileArgs=@{scene_token=$sceneToken;render_revision=[UInt64]$profileBase.render_revision;
+            asset_name=$profileBase.profile_asset_name;points=@(@(1,-2),@(1.5,-1),@(2,1),@(1.8,2),@(1.4,2),@(1.1,0),@(0.8,-1.5));
+            segments=8;closed=$false;smooth_sides=$true;validation_pair_budget=36;working_byte_budget=1}
+        $profileJson=$profileArgs | ConvertTo-Json -Compress -Depth 6
+        $budgetRejected=Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":91,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_create_profile`",`"arguments`":$profileJson,$meta}}"
+        if (-not $budgetRejected.Value.result.isError) { throw "Profile admitted an insufficient working budget." }
+        $profileUnchanged=Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":92,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.observe`",`"arguments`":{},$meta}}"
+        Assert-McpSuccess $profileUnchanged 92 "observe rejected profile"
+        if ([int]$profileUnchanged.Value.result.structuredContent.state.object_count -ne [int]$profileBase.object_count) {
+            throw "Rejected profile mutated the scene."
+        }
+        $profileArgs.render_revision=[UInt64]$profileUnchanged.Value.result.structuredContent.state.render_revision
+        $profileArgs.working_byte_budget=67108864
+        $profileJson=$profileArgs | ConvertTo-Json -Compress -Depth 6
+        $createdProfile=Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":93,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_create_profile`",`"arguments`":$profileJson,$meta}}"
+        Assert-McpSuccess $createdProfile 93 "native authored profile"
+        $resultProfile=$createdProfile.Value.result.structuredContent.state
+        if ([int]$resultProfile.vertices -ne 58 -or [int]$resultProfile.edges -ne 112 -or [int]$resultProfile.faces -ne 56 -or [UInt64]$resultProfile.document_id -eq 0) {
+            throw "Profile creation did not publish the requested native topology."
+        }
+        $profileObserved=Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":94,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.observe`",`"arguments`":{},$meta}}"
+        Assert-McpSuccess $profileObserved 94 "observe authored profile"
+        $profileState=$profileObserved.Value.result.structuredContent.state
+        $profileObject=@($profileState.objects) | Where-Object { [UInt64]$_.document_id -eq [UInt64]$resultProfile.document_id } | Select-Object -First 1
+        if ($null -eq $profileObject -or [int]$profileObject.authoring.topology.faces -ne 56 -or
+            [int]$profileState.object_count -ne ([int]$profileBase.object_count+1)) {
+            throw "Native profile did not enter the authoritative scene."
+        }
+        $saveProfile=Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":95,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.save_scene`",`"arguments`":{`"scene_token`":`"$sceneToken`"},$meta}}"
+        Assert-McpSuccess $saveProfile 95 "save authored profile scene"
+        if ($saveProfile.Value.result.structuredContent.state.state -ne 'saved') { throw "Profile scene was not saved." }
+        $profileSavedHash=(Get-FileHash -LiteralPath $savedScene).Hash
+        $activeAssetReload=Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":96,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.reload_scene`",`"arguments`":{`"scene_token`":`"$sceneToken`"},$meta}}"
+        if (-not $activeAssetReload.Value.result.isError -or (Get-FileHash -LiteralPath $savedScene).Hash -cne $profileSavedHash) {
+            throw "Active asset reload did not preserve the canonical saved scene."
+        }
+        Write-Host "Native MCP authored profile identity $($resultProfile.document_id) topology 58/112/56 and safe active-asset save/reload guard PASS"
+
     }
 
     $exit = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":17,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.exit`",`"arguments`":{},$meta}}"

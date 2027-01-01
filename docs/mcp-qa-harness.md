@@ -17,9 +17,10 @@ authority.
 | Selected-object camera focus | Verified in native Linux and Windows editor fixtures; current successor validation remains required | Existing editor Focus Camera action with persistent selection identity |
 | Clean candidate exit | Available | Henka engine lifecycle |
 | Face component editing (mode, selection, extrusion) | Available | Live authoring bridge and canonical mesh operation |
-| Framebuffer capture | Verified in actual native Linux editor; Windows gate pending | Shared renderer queue and atomic create-new publication |
+| Framebuffer capture | Actual Linux editor and Windows package workflow verified | Shared renderer queue and atomic create-new publication |
 | Undo and redo through canonical authoring history | Available | Live authoring bridge and canonical history |
-| Save and reload workflow | Actual native Linux editor save, reload and dirty-confirmation verified; Windows gate pending | Canonical native Save and Reload scene transition |
+| Profile creation | Native asset controller and bounded visible draft, actual caller verification below | Scene Objects profile creation and existing editable part publication |
+| Save and reload workflow | Actual Linux editor save, reload and dirty-confirmation verified; Windows package workflow passed | Canonical native Save and Reload scene transition |
 
 The initial adapter is intentionally small. A tool is added only when the
 same operation is available through a supported Henka product path. As applicable
@@ -114,7 +115,7 @@ The receipt establishes completed framebuffer file publication, not display
 presentation, and is not desktop screen capture. The launcher owns the output
 directory and retention policy. The native renderer regression and protocol
 suite exercise successful publication, collision rollback and rejected paths;
-the actual native Linux MCP editor also published a valid 1280×720 frame, rejected an existing destination without changing it, then captured a subsequent frame and closed cleanly. Windows integration remains pending.
+the actual native Linux MCP editor also published a valid 1280×720 frame, rejected an existing destination without changing it, then captured a subsequent frame and closed cleanly. The Windows package workflow passed this integration.
 
 ### `henka.save_scene` and `henka.reload_scene`
 
@@ -128,7 +129,7 @@ perform Save As or claim those other edits were persisted. Reload requests the
 existing scene transition; a clean scene reports `reloaded` after the canonical
 operation succeeds. A dirty scene opens the existing confirmation and returns
 `confirmation_required`. The adapter does not synthesize Save, Discard or
-Cancel, or silently discard any edits. The native Linux editor fixture saved an edited 68-face object, reloaded it with the same persistent identity, and then reported confirmation_required for a subsequent unsaved 72-face edit without changing saved bytes. Windows integration remains pending.
+Cancel, or silently discard any edits. The native Linux editor fixture saved an edited 68-face object, reloaded it with the same persistent identity, and then reported confirmation_required for a subsequent unsaved 72-face edit without changing saved bytes. The Windows package workflow passed this integration.
 
 ### `henka.authoring_set_selection_mode`
 
@@ -267,3 +268,8 @@ renderer.
 ### Explicit triangle simplification
 
 `henka.authoring_simplify` accepts the selected persistent `document_id`, the exact `geometry_revision` observed on that object, `target_triangles`, finite nonnegative `max_position_displacement` and `max_uv_displacement`, `minimum_normal_dot` in `(0,1]`, and explicit boolean `triangulate_first`. The native strict Simplify recipe rejects if protected features or the caller's error budgets prevent its target. The canonical authoring preview/commit/history boundary owns the edit. The response reports source/result face count, target and prior/resulting revisions. A stale revision, incompatible geometry, active preview or competing editor mode rejects without publishing a source change. It never assigns a runtime LOD automatically or writes a file; an explicit subsequent save uses the existing scene authority.
+
+
+### `henka.authoring_create_profile`
+
+Create one editable radial profile through the same native asset controller as Scene Objects. Use the current saved `scene_token`, exact observed `render_revision` and `profile_asset_name` (sent as `asset_name`), an ordered array of `[radius,height]` pairs, `segments`, `closed`, `smooth_sides`, `validation_pair_budget` and `working_byte_budget`. Length is bounded by the existing request transport and explicitly measured geometry and work admission, rather than an additional point quota. Radius is positive and height finite; the section must be simple. The current token, revision, name and editor ownership are checked before creating; the tool does not use a supplied path or save automatically. The response returns the actual newly selected document identity, resulting revision and topology counts. A nonpositive radius or insufficient working budget is rejected without publishing a part. The working-byte budget admits the estimated source/clone storage and face payload, and known impossible resource requests are rejected; it is not an allocator or renderer memory guarantee. This produces an editable HAMS asset, not a retained parametric recipe, automatic cross-section reconstruction or a complete LOD workflow. Saving uses the canonical scene action. Reload is intentionally rejected while a live asset document is active; a separate cold editor launch restores the saved profile identity and topology. The Linux software-rendered editor verified creation, rejected budgets, tracked capture, save and cold reopen, and separate visible editor input. Windows package validation is still required.

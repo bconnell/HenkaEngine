@@ -29,6 +29,7 @@ typedef struct test_host_state
     size_t face_selections;
     size_t extrusions;
     size_t sculpt_dabs;
+    size_t profiles;
     size_t simplifications;
     size_t undoes;
     size_t redoes;
@@ -213,6 +214,19 @@ static henka_result test_simplify(void* user_data,uint64_t document_id,uint64_t 
         options->max_position_displacement!=0.5||options->max_uv_displacement!=0.25||
         options->minimum_normal_dot!=0.75||!triangulate_first)return HENKA_ERROR_INVALID_ARGUMENT;
     (void)snprintf(out_json,capacity,"{\"success\":true,\"result_triangles\":80}");return HENKA_SUCCESS;
+}
+
+static henka_result test_profile(void* user_data,const char* token,uint64_t revision,
+    const char* asset_name,const henka_vec2* points,size_t count,size_t segments,
+    bool closed,bool smooth,size_t budget,uint64_t bytes,char* out_json,size_t capacity)
+{
+    test_host_state* state=user_data;++state->profiles;
+    if(strcmp(token,"abcd")||revision!=23U||strcmp(asset_name,"test")||!points||
+        count!=3U||segments!=8U||closed||!smooth||budget!=10U||bytes!=67108864U||
+        points[0].x!=1.0f||points[0].y!=-2.0f||points[1].x!=1.5f||
+        points[1].y!=0.0f||points[2].x!=1.0f||points[2].y!=2.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    (void)snprintf(out_json,capacity,"{\"success\":true,\"document_id\":88}");return HENKA_SUCCESS;
 }
 
 static henka_result test_exit(void* user_data, char* out_json, size_t capacity)
@@ -457,6 +471,7 @@ int main(void)
     host.request_exit = test_exit;
     host.sculpt_dab = test_sculpt_dab;
     host.simplify=test_simplify;
+    host.create_profile=test_profile;
     memset(oversized, 'x', sizeof(oversized));
     oversized[sizeof(oversized) - 1U] = '\0';
 
@@ -492,6 +507,7 @@ int main(void)
         !expect_contains(response, "henka.authoring_extrude_faces", "face extrusion tool discovery") ||
         !expect_contains(response, "henka.authoring_sculpt_dab", "symmetric sculpt tool discovery") ||
         !expect_contains(response,"henka.authoring_simplify","simplify tool discovery") ||
+        !expect_contains(response,"henka.authoring_create_profile","profile tool discovery") ||
         !expect_contains(response, "henka.authoring_undo", "authoring undo tool discovery") ||
         !expect_contains(response, "henka.authoring_redo", "authoring redo tool discovery") ||
         !expect_contains(response, "additionalProperties\":false", "bounded tool schema")) goto cleanup;
@@ -609,6 +625,12 @@ int main(void)
     if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":78,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0,\"triangulate_first\":true}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
     if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":79,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":-0.2,\"minimum_normal_dot\":0.75,\"triangulate_first\":true}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
     if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":80,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0.75,\"triangulate_first\":\"true\"}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":81,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_create_profile\",\"arguments\":{\"scene_token\":\"abcd\",\"render_revision\":23,\"asset_name\":\"test\",\"points\":[[1,-2],[1.5,0],[1,2]],\"segments\":8,\"closed\":false,\"smooth_sides\":true,\"validation_pair_budget\":10,\"working_byte_budget\":67108864}}}",response,sizeof(response))!=HENKA_SUCCESS || state.profiles!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":82,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_create_profile\",\"arguments\":{\"scene_token\":\"abcd\",\"render_revision\":23,\"asset_name\":\"test\",\"points\":[[1,-2,7],[1,2]],\"segments\":8,\"closed\":false,\"smooth_sides\":true,\"validation_pair_budget\":10,\"working_byte_budget\":67108864}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.profiles!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":83,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_create_profile\",\"arguments\":{\"scene_token\":\"abcd\",\"render_revision\":23,\"asset_name\":\"test\",\"points\":[[1,-2],[\"1\",2]],\"segments\":8,\"closed\":false,\"smooth_sides\":true,\"validation_pair_budget\":10,\"working_byte_budget\":67108864}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.profiles!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":84,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_create_profile\",\"arguments\":{\"scene_token\":\"abcd\",\"render_revision\":23,\"asset_name\":\"test\",\"points\":[[0,-2],[1,2]],\"segments\":8,\"closed\":false,\"smooth_sides\":true,\"validation_pair_budget\":10,\"working_byte_budget\":67108864}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.profiles!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":85,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_create_profile\",\"arguments\":{\"scene_token\":\"abcd\",\"render_revision\":23,\"asset_name\":\"test\",\"points\":[[1,-2],[1,2]],\"segments\":8,\"closed\":true,\"smooth_sides\":true,\"validation_pair_budget\":10,\"working_byte_budget\":67108864}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.profiles!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":86,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_create_profile\",\"arguments\":{\"scene_token\":\"abcd\",\"render_revision\":23,\"asset_name\":\"test\",\"points\":[[1,-2],[1,2]],\"segments\":2,\"closed\":false,\"smooth_sides\":true,\"validation_pair_budget\":10,\"working_byte_budget\":67108864}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.profiles!=1U) goto cleanup;
     if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_sculpt_dab\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"mode\":\"grab\",\"center_x\":1,\"center_y\":2,\"center_z\":3,\"radius\":2,\"strength\":0.5,\"direction_x\":0.25,\"direction_y\":0,\"direction_z\":0,\"symmetry_axes\":1,\"preserve_features\":false}}}",response,sizeof(response)) != HENKA_SUCCESS ||
         state.sculpt_dabs!=1U || !expect_balanced_json(response,"valid sculpt JSON") ||
         !expect_contains(response,"changed_vertices\":2","sculpt receipt")) goto cleanup;

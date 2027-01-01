@@ -50,6 +50,9 @@ static henka_result sandbox3d_authoring_asset_ui_action_to_primitive_kind(
         case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL:
             *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL;
             return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE;
+            return HENKA_SUCCESS;
         case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS:
             *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_GRASS;
             return HENKA_SUCCESS;
@@ -126,13 +129,11 @@ henka_result sandbox3d_authoring_asset_ui_execute(
         return result;
     }
 
-    result = sandbox3d_authoring_asset_document_add_primitive(
-        ui->document,
-        request->name,
-        kind,
-        &request->primitive,
-        request->history_steps,
-        &part_index);
+    result = kind==SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE?
+        sandbox3d_authoring_asset_document_add_profile(ui->document,request->name,
+            request->profile,request->history_steps,&part_index):
+        sandbox3d_authoring_asset_document_add_primitive(ui->document,request->name,
+            kind,&request->primitive,request->history_steps,&part_index);
     if (result != HENKA_SUCCESS)
     {
         return result;

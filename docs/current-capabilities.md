@@ -1229,12 +1229,20 @@ Application-local automation input ownership separates deterministic test pointe
 Screenshot captures record application state. Visual inspection remains required
 for editor feel, rendering, and modeling quality.
 
-The local [MCP QA harness](mcp-qa-harness.md) exposes thirteen bounded tools for
+The local [MCP QA harness](mcp-qa-harness.md) exposes sixteen bounded tools for
 observation, persistent selection, selected-object camera focus, component mode,
-face selection, extrusion, undo, redo, opt-in tracked framebuffer capture and
-receipt, scoped scene Save/Reload, and clean exit. Native camera focus and tracked capture passed actual Linux editor checks, including
-new-only publication, collision recovery and receipt readback; integrated Windows
-acceptance for the capture tools remains pending. Native Linux scene save/reload retained edited topology and correctly required confirmation on dirty reload. Windows persistence-tool acceptance remains pending.
+face selection, extrusion, sculpting, strict simplification, radial-profile creation,
+undo, redo, opt-in tracked framebuffer capture and receipt, scoped scene
+Save/Reload, and clean exit. Native camera focus and tracked capture passed
+actual Linux editor checks including new-only publication, collision recovery
+and receipt readback, and the existing Windows package workflow passed the
+capture/scene persistence checks. Native Linux scene save/reload retained
+edited topology and correctly required confirmation on dirty reload. Radial
+profile creation additionally passed native Linux editor checks through both
+MCP and visible Scene Objects controls, including rejected admission, tracked
+software-rendered capture, saved identity and cold reopen. The active asset
+document prevents unsafe in-process scene reload. The successor Windows
+package gates remain required.
 
 See [building.md](building.md), [package-provenance.md](package-provenance.md), [repository-integrity.md](repository-integrity.md), and [showcase-assets.md](showcase-assets.md).
 

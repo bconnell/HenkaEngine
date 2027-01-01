@@ -115,6 +115,23 @@ henka_result henka_authoring_mesh_create_quad_sphere(
 henka_result henka_authoring_mesh_create_grid(
     const henka_authoring_mesh_desc* desc,float width,float depth,
     size_t columns,size_t rows,henka_authoring_mesh** out_mesh);
+/* Exact minimum native capacities and conservative section edge-pair
+ * admission budget; no allocation. Both outputs reset on invalid input or
+ * arithmetic/storage overflow. Use larger capacities for editable reserve. */
+henka_result henka_authoring_revolved_profile_requirements(size_t point_count,size_t segments,
+    bool closed,henka_authoring_mesh_desc* out,size_t* out_pair_budget);
+/* Revolve a simple caller-authored radial cross-section about local Y.
+ * Points are (positive radius, height); endpoints are not repeated. A
+ * closed profile wraps to the first point (no axis caps); an open profile
+ * closes with planar caps to the axis at each endpoint. Both windings
+ * are accepted and oriented outward. UV V follows profile arc length.
+ * validation_pair_budget is the caller's maximum profile edge-pair
+ * checks, including the implicit cap/axis edges. Invalid/intersecting
+ * profiles, exhausted capacity/work, or failure publish no mesh. */
+henka_result henka_authoring_mesh_create_revolved_profile(
+    const henka_authoring_mesh_desc* desc,const henka_vec2* points,
+    size_t point_count,size_t segments,bool closed,bool smooth_sides,
+    size_t validation_pair_budget,henka_authoring_mesh** out_mesh);
 /* Open mouth with a closed floor. Thickness is radial along the tapered
  * wall and vertical at the floor. The outer height is centered on Y. */
 henka_result henka_authoring_mesh_create_vessel(const henka_authoring_mesh_desc* desc,

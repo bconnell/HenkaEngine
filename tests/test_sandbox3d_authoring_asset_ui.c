@@ -361,7 +361,8 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CAPSULE,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
             SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS,
-            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL};
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL,
+            SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE};
         const sandbox3d_authoring_primitive_kind kinds[] = {
             SANDBOX3D_AUTHORING_PRIMITIVE_GRID,
             SANDBOX3D_AUTHORING_PRIMITIVE_TUBE,
@@ -369,11 +370,14 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
             SANDBOX3D_AUTHORING_PRIMITIVE_CAPSULE,
             SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
             SANDBOX3D_AUTHORING_PRIMITIVE_GRASS,
-            SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL};
-        const char* names[] = {"grid","tube","torus","capsule","tree","grass","vessel"};
+            SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL,
+            SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE};
+        const char* names[] = {"grid","tube","torus","capsule","tree","grass","vessel","profile"};
+        const henka_vec2 points[]={{1,-2},{1.5f,-1},{2,1},{1.8f,2},{1.4f,2},{1.1f,0},{.8f,-1.5f}};
+        const sandbox3d_authoring_profile_desc profile={points,7U,8U,36U,UINT64_C(67108864),false,true};
         sandbox3d_authoring_asset_controller* controller=NULL;
         enum { count=sizeof(actions)/sizeof(actions[0]) };
-        _Static_assert(count==7 && sizeof(kinds)/sizeof(kinds[0])==count &&
+        _Static_assert(count==8 && sizeof(kinds)/sizeof(kinds[0])==count &&
             sizeof(names)/sizeof(names[0])==count,"All production primitives must round trip");
         henka_authoring_mesh_counts before[count];
         HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_create(&controller)==HENKA_SUCCESS);
@@ -382,7 +386,30 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
         for (size_t i=0;i<count;++i)
         {
             size_t index=SIZE_MAX;
+            if(actions[i]==SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE)
+            {
+                sandbox3d_authoring_profile_desc denied=profile;
+                denied.validation_pair_budget--;
+                HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_add_profile(
+                    controller,engine,scene,"production_primitives",&denied,&index)==HENKA_ERROR_LIMIT);
+                HENKA_TEST_ASSERT(index==SIZE_MAX && sandbox3d_authoring_asset_document_get_part_count(
+                    sandbox3d_authoring_asset_controller_get_document(controller))==i);
+                denied=profile;denied.working_byte_budget=1U;
+                HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_add_profile(
+                    controller,engine,scene,"production_primitives",&denied,&index)==HENKA_ERROR_LIMIT);
+                HENKA_TEST_ASSERT(index==SIZE_MAX && sandbox3d_authoring_asset_document_get_part_count(
+                    sandbox3d_authoring_asset_controller_get_document(controller))==i);
+                const henka_vec2 crossed[]={{1,-1},{2,1},{1,1},{2,-1}};
+                denied=(sandbox3d_authoring_profile_desc){crossed,4U,8U,6U,UINT64_C(67108864),true,true};
+                HENKA_TEST_ASSERT(sandbox3d_authoring_asset_controller_add_profile(
+                    controller,engine,scene,"production_primitives",&denied,&index)==HENKA_ERROR_INVALID_ARGUMENT);
+                HENKA_TEST_ASSERT(index==SIZE_MAX && sandbox3d_authoring_asset_document_get_part_count(
+                    sandbox3d_authoring_asset_controller_get_document(controller))==i);
+            }
             const henka_result create_result =
+                actions[i]==SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE?
+                sandbox3d_authoring_asset_controller_add_profile(
+                    controller,engine,scene,"production_primitives",&profile,&index):
                 sandbox3d_authoring_asset_controller_add_primitive(
                     controller,engine,scene,"production_primitives",
                     actions[i],names[i],&index);
@@ -404,6 +431,8 @@ void henka_test_sandbox3d_authoring_asset_ui(void)
                 sandbox3d_authoring_asset_controller_get_document(controller),index);
             HENKA_TEST_ASSERT(part!=NULL);
             before[i]=henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(part));
+            if(kinds[i]==SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE)
+                HENKA_TEST_ASSERT(before[i].vertices==58U && before[i].edges==112U && before[i].faces==56U);
             HENKA_TEST_ASSERT(audit_primitive_faces(part,scene,kinds[i]));
             henka_authoring_modifier_recipe recipe={0};
             recipe.count=2;
