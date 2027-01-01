@@ -205,6 +205,73 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
             sandbox3d_play_session_stop(session)!=HENKA_SUCCESS ||
             sandbox3d_play_session_start(session)!=HENKA_SUCCESS) goto cleanup;
     }
+    if (owned)
+    {
+        /* A genuine fixed-step character controller receives fractional
+         * camera-relative speed, not a digital threshold. Invalid context
+         * replacement must retain the admitted previous input. */
+        failure_phase = "analog movement ownership and neutralization";
+        for (tick_index=0;tick_index<90U;++tick_index)
+            if (sandbox3d_play_session_tick(session)!=HENKA_SUCCESS) goto cleanup;
+        const henka_vec3 observer={0.0f,1.0f,4.0f};
+        henka_transform before,after,other;
+        if (henka_scene_get_entity_transform(scene,player_entity,&before)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_set_input_context_with_stick(session,test_character_controller_input_query,
+                &input,observer,(henka_vec2){0.0f,-0.5f},false)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_set_input_context_with_stick(session,NULL,NULL,observer,
+                (henka_vec2){NAN,0.0f},false)!=HENKA_ERROR_INVALID_ARGUMENT ||
+            sandbox3d_play_session_set_input_context_with_stick(session,NULL,NULL,observer,
+                (henka_vec2){1.0f,1.0f},false)!=HENKA_ERROR_INVALID_ARGUMENT) goto cleanup;
+        for (tick_index=0;tick_index<60U;++tick_index)
+            if (sandbox3d_play_session_tick(session)!=HENKA_SUCCESS) goto cleanup;
+        if (henka_scene_get_entity_transform(scene,player_entity,&after)!=HENKA_SUCCESS ||
+            henka_scene_get_entity_transform(scene,other_entity,&other)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS) goto cleanup;
+        fprintf(stderr,"Analog measured dx=%.9f dz=%.9f forward=%.9f other=(%.6f,%.6f)\n",
+            (double)after.position.x-before.position.x,(double)after.position.z-before.position.z,
+            motion.forward_speed,(double)other.position.x,(double)other.position.z);
+        if (fabs((double)after.position.x-before.position.x-1.0)>0.02 ||
+            fabs((double)after.position.z-before.position.z)>0.001 ||
+            motion.forward_speed<=0.0 || motion.forward_speed>=2.0 || fabs(other.position.x)>0.001 ||
+            fabs(other.position.z-8.0)>0.001) goto cleanup;
+        fprintf(stderr,"Analog half stick: measured forward speed %.6f, travel %.6f\n",
+            motion.forward_speed,(double)after.position.x-before.position.x);
+        /* Digital forward wins over the opposing full stick. */
+        const double half_distance=(double)after.position.x-before.position.x;
+        before=after;
+        input.forward=true;
+        if (sandbox3d_play_session_set_input_context_with_stick(session,test_character_controller_input_query,
+                &input,observer,(henka_vec2){0.0f,1.0f},false)!=HENKA_SUCCESS) goto cleanup;
+        for (tick_index=0;tick_index<60U;++tick_index)
+            if(sandbox3d_play_session_tick(session)!=HENKA_SUCCESS) goto cleanup;
+        if (henka_scene_get_entity_transform(scene,player_entity,&after)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS ||
+            fabs((double)after.position.x-before.position.x-2.0)>0.02 ||
+            fabs(2.0*half_distance-((double)after.position.x-before.position.x))>0.03 ||
+            motion.forward_speed<=0.0) goto cleanup;
+        input.forward=false;
+        if (sandbox3d_play_session_set_input_context(session,NULL,NULL,observer)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_tick(session)!=HENKA_SUCCESS ||
+            henka_scene_get_entity_transform(scene,player_entity,&before)!=HENKA_SUCCESS) goto cleanup;
+        for (tick_index=0;tick_index<60U;++tick_index)
+            if(sandbox3d_play_session_tick(session)!=HENKA_SUCCESS) goto cleanup;
+        if (henka_scene_get_entity_transform(scene,player_entity,&after)!=HENKA_SUCCESS ||
+            fabs((double)after.position.x-before.position.x)>0.001 ||
+            fabs((double)after.position.z-before.position.z)>0.001 ||
+            sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS ||
+            motion.planar_speed>0.001) goto cleanup;
+        failure_phase="owner-only controller jump";
+        if (sandbox3d_play_session_set_input_context_with_stick(session,NULL,NULL,observer,
+                (henka_vec2){0.0f,0.0f},true)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_tick(session)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS ||
+            motion.grounded||motion.velocity.y<=0.0f||
+            henka_scene_get_entity_transform(scene,other_entity,&other)!=HENKA_SUCCESS||
+            fabs(other.position.y-before.position.y)>0.01f||
+            sandbox3d_play_session_stop(session)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_set_input_context(session,test_character_controller_input_query,&input,observer)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_start(session)!=HENKA_SUCCESS) goto cleanup;
+    }
     failure_phase = "stride activation";
     henka_skeleton_bone bone={0};
     (void)snprintf(bone.name,sizeof(bone.name),"pelvis");

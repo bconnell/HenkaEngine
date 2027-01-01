@@ -129,6 +129,7 @@ typedef struct henka_input_state
     henka_vec2 mouse_delta;
     henka_vec2 mouse_wheel_delta;
     henka_input_pinch pinch;
+    henka_gamepad_snapshot gamepad;
     char text_input[HENKA_INPUT_MAX_TEXT_INPUT_BYTES];
     size_t text_input_size;
     bool text_input_overflowed;
@@ -597,6 +598,16 @@ void henka_platform_set_multi_window_available(
     struct henka_platform* platform,
     bool available);
 henka_result henka_platform_poll_events(struct henka_platform* platform, henka_input_state* input, henka_platform_frame_state* out_state);
+henka_result henka_platform_list_gamepads(const struct henka_platform* platform,uint32_t* ids,size_t capacity,size_t* out_count);
+henka_result henka_platform_select_gamepad(struct henka_platform* platform,uint32_t device_id);
+void henka_platform_suspend_gamepad(struct henka_platform* platform);
+henka_result henka_platform_list_controllers(const struct henka_platform* platform,uint32_t* ids,size_t capacity,size_t* out_count);
+henka_result henka_platform_read_raw_controller(const struct henka_platform* platform,bool input_owned,
+    uint32_t id,henka_raw_controller_info* info,int16_t* axes,size_t axis_capacity,
+    uint8_t* buttons,size_t button_capacity,uint8_t* hats,size_t hat_capacity);
+henka_result henka_platform_select_raw_controller(struct henka_platform* platform,
+    uint32_t id,const henka_raw_controller_layout* layout);
+
 henka_result henka_platform_create_tool_window(
     struct henka_platform* platform,
     const henka_tool_window_desc* desc,

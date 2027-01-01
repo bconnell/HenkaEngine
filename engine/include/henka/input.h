@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include <henka/math.h>
 #include <henka/result.h>
@@ -116,6 +117,105 @@ typedef struct henka_input_pinch
     float logarithmic_scale;
 } henka_input_pinch;
 henka_input_pinch henka_input_get_pinch(const struct henka_engine* engine);
+/* Mapped gamepad input is device-local and independent of platform button
+ * indices. Sticks use X right/Y down in [-1,1]; triggers use [0,1]. */
+typedef enum henka_gamepad_button
+{
+    HENKA_GAMEPAD_SOUTH = 1U << 0,
+    HENKA_GAMEPAD_EAST = 1U << 1,
+    HENKA_GAMEPAD_WEST = 1U << 2,
+    HENKA_GAMEPAD_NORTH = 1U << 3,
+    HENKA_GAMEPAD_BACK = 1U << 4,
+    HENKA_GAMEPAD_START = 1U << 5,
+    HENKA_GAMEPAD_LEFT_STICK = 1U << 6,
+    HENKA_GAMEPAD_RIGHT_STICK = 1U << 7,
+    HENKA_GAMEPAD_LEFT_SHOULDER = 1U << 8,
+    HENKA_GAMEPAD_RIGHT_SHOULDER = 1U << 9,
+    HENKA_GAMEPAD_DPAD_UP = 1U << 10,
+    HENKA_GAMEPAD_DPAD_DOWN = 1U << 11,
+    HENKA_GAMEPAD_DPAD_LEFT = 1U << 12,
+    HENKA_GAMEPAD_DPAD_RIGHT = 1U << 13
+} henka_gamepad_button;
+
+typedef struct henka_gamepad_snapshot
+{
+    bool available; /* Platform gamepad subsystem initialized. */
+    bool connected; /* A mapped device is owned by this instance. */
+    bool admitted;  /* Focus/ownership and neutral rearming allow input. */
+    uint32_t device_id; /* Connection-scoped identity; zero means none. */
+    uint16_t vendor_id, product_id;
+    henka_vec2 raw_move, raw_look;
+    henka_vec2 move, look;
+    float left_trigger, right_trigger;
+    uint32_t buttons_down, buttons_pressed, buttons_released;
+    bool raw_calibrated; /* Explicit per-engine mapping; never guessed. */
+} henka_gamepad_snapshot;
+
+/* The default input profile applies radial dead zone 0.16 and response
+ * exponents 1.0 (move), 1.55 (look). Call the conditioning helper for
+ * alternative preferences. Invalid arguments preserve the output. */
+henka_result henka_input_condition_gamepad_stick(henka_vec2 raw,
+    float dead_zone, float response_exponent, henka_vec2* out);
+henka_gamepad_snapshot henka_input_get_gamepad(const struct henka_engine* engine);
+/* Clear current gameplay input and require neutral rearming, without
+ * disconnecting the selected controller. Applications use this at their
+ * own modal, tool and scene-transition ownership boundaries. */
+void henka_input_suspend_gamepad(struct henka_engine* engine);
+
+/* List mapped connection IDs, with a count-only query when ids == NULL and
+ * capacity == 0. A too-small buffer returns LIMIT without partial output. */
+henka_result henka_input_list_gamepads(const struct henka_engine* engine,
+    uint32_t* ids, size_t capacity, size_t* out_count);
+/* Zero permits automatic selection. Nonzero explicitly selects a mapped live
+ * connection; failed requests retain the active device. */
+henka_result henka_input_select_gamepad(struct henka_engine* engine,uint32_t device_id);
+
+/* A connection-scoped device identity and raw control counts. GUID is a
+ * 32-character SDL device-family identifier plus terminator, not a serial
+ * number. No input is sampled during a metadata-only query. */
+typedef struct henka_raw_controller_info
+{
+    uint32_t device_id;
+    uint16_t vendor_id, product_id;
+    char guid[33];
+    size_t axis_count, button_count, hat_count;
+    bool mapped;
+} henka_raw_controller_info;
+
+#define HENKA_RAW_CONTROLLER_STICK_AXIS_COUNT 4U
+#define HENKA_RAW_CONTROLLER_BUTTON_COUNT 14U
+typedef struct henka_raw_controller_layout
+{
+    /* Absolute raw axis indices in move-x, move-y, look-x, look-y order.
+     * Four distinct centered axes are required; inversion is explicit. */
+    int stick_axes[HENKA_RAW_CONTROLLER_STICK_AXIS_COUNT];
+    uint32_t inverted_axis_mask;
+    /* Each index corresponds to the bit position in henka_gamepad_button.
+     * -1 leaves that button unmapped. An optional hat maps the four D-pad
+     * directions and must not duplicate button mappings for those bits. */
+    int buttons[HENKA_RAW_CONTROLLER_BUTTON_COUNT];
+    int dpad_hat;
+} henka_raw_controller_layout;
+
+henka_result henka_input_list_controllers(const struct henka_engine* engine,
+    uint32_t* ids,size_t capacity,size_t* out_count);
+/* The owner can query metadata with all arrays NULL and capacities zero.
+ * Otherwise provide all present control arrays with sufficient capacities;
+ * insufficient capacity or lost focus leaves caller memory unchanged.
+ * Raw axes are SDL signed 16-bit values, button values are 0/1 and hat
+ * values are directional bit masks. Only explicitly requested devices
+ * are sampled, and no physical samples are exposed during owned automation. */
+henka_result henka_input_read_raw_controller(const struct henka_engine* engine,
+    uint32_t device_id,henka_raw_controller_info* info,
+    int16_t* axes,size_t axis_capacity,uint8_t* buttons,size_t button_capacity,
+    uint8_t* hats,size_t hat_capacity);
+/* Use a user-measured layout on an explicitly identified live device.
+ * The mapping is instance-owned, not a global SDL database change; invalid
+ * mappings preserve the prior active controller. Analog triggers are not
+ * guessed in the raw fallback. SDL mapped input remains the default. */
+henka_result henka_input_select_raw_controller(struct henka_engine* engine,
+    uint32_t device_id,const henka_raw_controller_layout* layout);
+
 /* Borrowed UTF-8 text received during the current frame. The buffer is
  * bounded, application-local, and replaced at the next frame boundary. */
 const char* henka_input_get_text_input(const struct henka_engine* engine);

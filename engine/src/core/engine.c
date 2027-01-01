@@ -355,6 +355,8 @@ static void henka_input_reset_frame_state(henka_input_state* input)
     input->pinch.began = false;
     input->pinch.ended = false;
     input->pinch.logarithmic_scale = 0.0f;
+    input->gamepad.buttons_pressed = 0U;
+    input->gamepad.buttons_released = 0U;
     input->text_input_size = 0U;
     input->text_input[0] = '\0';
     input->text_input_overflowed = false;
@@ -2799,6 +2801,59 @@ henka_vec2 henka_input_get_mouse_wheel_delta(const henka_engine* engine)
 henka_input_pinch henka_input_get_pinch(const henka_engine* engine)
 {
     return engine == NULL ? (henka_input_pinch){0} : engine->input.pinch;
+}
+
+henka_gamepad_snapshot henka_input_get_gamepad(const henka_engine* engine)
+{
+    return engine == NULL ? (henka_gamepad_snapshot){0} : engine->input.gamepad;
+}
+
+void henka_input_suspend_gamepad(henka_engine* engine)
+{
+    if(engine==NULL)return;
+    henka_platform_suspend_gamepad(engine->platform);
+    henka_gamepad_snapshot* pad=&engine->input.gamepad;
+    pad->admitted=false;
+    pad->raw_move=pad->raw_look=pad->move=pad->look=(henka_vec2){0.0f,0.0f};
+    pad->left_trigger=pad->right_trigger=0.0f;
+    pad->buttons_down=pad->buttons_pressed=pad->buttons_released=0U;
+}
+
+henka_result henka_input_list_gamepads(const henka_engine* engine,
+    uint32_t* ids,size_t capacity,size_t* out_count)
+{
+    if (engine == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_platform_list_gamepads(engine->platform,ids,capacity,out_count);
+}
+
+henka_result henka_input_select_gamepad(henka_engine* engine,uint32_t device_id)
+{
+    if (engine == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result=henka_platform_select_gamepad(engine->platform,device_id);
+    if (result == HENKA_SUCCESS) engine->input.gamepad=(henka_gamepad_snapshot){0};
+    return result;
+}
+
+henka_result henka_input_list_controllers(const henka_engine* engine,uint32_t* ids,size_t capacity,size_t* out_count)
+{
+    return engine==NULL?HENKA_ERROR_INVALID_ARGUMENT:
+        henka_platform_list_controllers(engine->platform,ids,capacity,out_count);
+}
+henka_result henka_input_read_raw_controller(const henka_engine* engine,
+    uint32_t id,henka_raw_controller_info* info,int16_t* axes,size_t axis_capacity,
+    uint8_t* buttons,size_t button_capacity,uint8_t* hats,size_t hat_capacity)
+{
+    return engine==NULL?HENKA_ERROR_INVALID_ARGUMENT:
+        henka_platform_read_raw_controller(engine->platform,engine->input.automation_input_owned,
+            id,info,axes,axis_capacity,buttons,button_capacity,hats,hat_capacity);
+}
+henka_result henka_input_select_raw_controller(henka_engine* engine,
+    uint32_t id,const henka_raw_controller_layout* layout)
+{
+    if(engine==NULL)return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result=henka_platform_select_raw_controller(engine->platform,id,layout);
+    if(result==HENKA_SUCCESS)engine->input.gamepad=(henka_gamepad_snapshot){0};
+    return result;
 }
 
 const char* henka_input_get_text_input(const henka_engine* engine)

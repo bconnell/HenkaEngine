@@ -156,6 +156,14 @@ henka_result sandbox3d_play_session_set_input_context(
     sandbox3d_play_input_query input_query,
     void* input_user_data,
     henka_vec3 observer_position);
+/* A conditioned movement stick is copied with the admitted input context.
+ * Non-finite or non-unit-disc input is rejected without changing context.
+ * The legacy setter above supplies a neutral stick. */
+henka_result sandbox3d_play_session_set_input_context_with_stick(
+    sandbox3d_play_session* session,
+    sandbox3d_play_input_query input_query,
+    void* input_user_data,
+    henka_vec3 observer_position, henka_vec2 movement_stick, bool gamepad_jump);
 /* Explicit opt-in: one authored root controller receives camera-relative input.
  * ID zero retains historical free-fly/world-relative behavior. */
 henka_result sandbox3d_play_session_set_player_controller(

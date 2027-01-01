@@ -116,6 +116,8 @@ struct sandbox3d_game_authoring
     henka_audio_system* audio_system;
     henka_asset_manager* audio_asset_manager;
     sandbox3d_game_authoring_input_query play_input_query;
+    henka_vec2 play_movement_stick;
+    bool play_gamepad_jump;
     void* play_input_user_data;
     henka_vec3 play_observer_position;
     bool play_observer_position_valid;
@@ -8443,11 +8445,11 @@ henka_result sandbox3d_game_authoring_start_play(
     }
     if (result == HENKA_SUCCESS && authoring->play_observer_position_valid)
     {
-        result = sandbox3d_play_session_set_input_context(
+        result = sandbox3d_play_session_set_input_context_with_stick(
             play_session,
             authoring->play_input_query,
             authoring->play_input_user_data,
-            authoring->play_observer_position);
+            authoring->play_observer_position,authoring->play_movement_stick,authoring->play_gamepad_jump);
     }
     if (result==HENKA_SUCCESS && authoring->runtime_scope)
     {
@@ -8541,24 +8543,38 @@ henka_result sandbox3d_game_authoring_set_play_input_context(
     void* input_user_data,
     henka_vec3 observer_position)
 {
+    return sandbox3d_game_authoring_set_play_input_context_with_stick(authoring,input_query,input_user_data,
+        observer_position,(henka_vec2){0.0f,0.0f},false);
+}
+
+henka_result sandbox3d_game_authoring_set_play_input_context_with_stick(
+    sandbox3d_game_authoring* authoring,
+    sandbox3d_game_authoring_input_query input_query,
+    void* input_user_data,
+    henka_vec3 observer_position, henka_vec2 movement_stick, bool gamepad_jump)
+{
     if (authoring == NULL ||
+        !isfinite(movement_stick.x) || !isfinite(movement_stick.y) ||
+        hypot((double)movement_stick.x,(double)movement_stick.y)>1.000001 ||
         !isfinite(observer_position.x) ||
         !isfinite(observer_position.y) ||
         !isfinite(observer_position.z))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    authoring->play_movement_stick = movement_stick;
+    authoring->play_gamepad_jump = gamepad_jump;
     authoring->play_input_query = input_query;
     authoring->play_input_user_data = input_user_data;
     authoring->play_observer_position = observer_position;
     authoring->play_observer_position_valid = true;
     if (authoring->play_session != NULL)
     {
-        return sandbox3d_play_session_set_input_context(
+        return sandbox3d_play_session_set_input_context_with_stick(
             authoring->play_session,
             input_query,
             input_user_data,
-            observer_position);
+            observer_position,movement_stick,gamepad_jump);
     }
     return HENKA_SUCCESS;
 }
@@ -9054,6 +9070,8 @@ henka_result sandbox3d_game_authoring_stop_play(
         (prior==SANDBOX3D_PLAY_SESSION_RUNNING || prior==SANDBOX3D_PLAY_SESSION_PAUSED);
     sandbox3d_play_session_destroy(authoring->play_session);
     authoring->play_session = NULL;
+    authoring->play_movement_stick=(henka_vec2){0.0f,0.0f};
+    authoring->play_gamepad_jump=false;
     sandbox3d_scene_document_bridge_destroy(authoring->play_bridge);
     authoring->play_bridge = NULL;
     henka_scene_destroy(authoring->play_scene);
