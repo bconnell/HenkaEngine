@@ -78,6 +78,7 @@ uniform float iblPrefilterMaxLod;
 uniform float iblDiagnosticPrefilterLod;
 uniform bool useIBL;
 uniform bool useDynamicIBL;
+uniform bool useIblBrdfLut;
 uniform int iblDiagnosticMode;
 const int IBL_DIAGNOSTIC_NORMAL_COLOR = 1;
 const int IBL_DIAGNOSTIC_DIFFUSE_ONLY = 2;
@@ -1245,12 +1246,11 @@ void main()
                     ? clamp(iblDiagnosticPrefilterLod, 0.0, 1024.0)
                     : clamp(surfaceRoughness, 0.0, 1.0) *
                       clamp(iblPrefilterMaxLod, 0.0, 1024.0)).rgb;
-        vec3 diagnosticFresnel = fresnelSchlick(diagnosticNDotV, f0);
         vec2 diagnosticBrdf = texture(
             iblBrdfLut,
             vec2(diagnosticNDotV, 1.0 - surfaceRoughness)).rg;
         color = diagnosticEnvironment *
-            (diagnosticFresnel * diagnosticBrdf.x + diagnosticBrdf.y) *
+            (f0 * diagnosticBrdf.x + diagnosticBrdf.y) *
             (0.35 + 0.65 * (1.0 - surfaceRoughness));
     }
     if (iblDiagnosticMode != 0)
@@ -1467,13 +1467,13 @@ void main()
             {
                 environmentSpecular = sampleEnvironment(blurredReflectionDirection);
             }
-            vec2 brdf = useIBL ? texture(iblBrdfLut, vec2(nDotV, 1.0 - surfaceRoughness)).rg : vec2(1.0, 0.0);
+            vec2 brdf = useIblBrdfLut ? texture(iblBrdfLut, vec2(nDotV, 1.0 - surfaceRoughness)).rg : vec2(1.0, 0.0);
             /* The split-sum LUT already integrates the Schlick angular
              * response into A and B. F0*A+B reproduces that integral;
              * applying view Fresnel again double-weights grazing light.
              * The non-integrated analytical/live fallback still uses its
              * direct view-dependent approximation. */
-            vec3 environmentSpecularFresnel = useIBL ? f0 : environmentFresnel;
+            vec3 environmentSpecularFresnel = useIblBrdfLut ? f0 : environmentFresnel;
             color += min(
                 environmentDiffuse * ((1.0 - surfaceTransmission) * (1.0 - surfaceMetallic) * albedo * diffuseEnergyWeight / PI) *
                     baseLayerTransmission * occlusion * 0.55 +

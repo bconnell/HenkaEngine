@@ -291,6 +291,17 @@ if ($relax.View.Split(',')[5] -ne $refined.Source.Split(',')[5]) { throw 'Relax 
 Save-ModelFrame 'modifier-relax'
 Assert-ModelSource (Invoke-ModelControl native_modifier_cancel) $refined.Source
 $null = Invoke-ModelControl native_modifier_clear
+# The safe default is the current tessellated triangle count with zero
+# displacement budgets, so a user must explicitly request reduction.
+$simplify = Invoke-ModelControl native_simplify_choose
+if ($simplify.Kind -ne 18) { throw 'Simplify was not reachable from the direct control.' }
+$null = Invoke-ModelControl native_modifier_add
+$simplifyNoop = Invoke-ModelControl native_modifier_preview
+Assert-ModelPreview $simplifyNoop $refined.Source
+if ($simplifyNoop.View -ne $refined.Source) { throw 'Default simplification silently changed the mesh.' }
+Assert-ModelSource (Invoke-ModelControl native_modifier_cancel) $refined.Source
+$null = Invoke-ModelControl native_modifier_clear
+Write-Host '[pass] Native Simplify control and no-reduction default preserve source.'
 $null = Invoke-ModelControl native_modifier_expand
 $null = Invoke-ModelControl authoring_priority_mode_vertex
 $all = Invoke-ModelControl authoring_select_all_top

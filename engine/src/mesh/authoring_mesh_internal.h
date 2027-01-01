@@ -22,6 +22,12 @@ henka_result henka_authoring_mesh_apply_face_loop_updates_internal(
     const henka_authoring_face_loop_update* updates,
     size_t update_count);
 
+/* Removes a set of distinct unreferenced vertices from a private candidate
+ * after validating the entire set and all face/edge references. A single
+ * graph scan avoids repeating the orphan check for every collapse. */
+henka_result henka_authoring_mesh_remove_unreferenced_vertices_internal(
+    henka_authoring_mesh* mesh,const henka_authoring_vertex_id* ids,size_t count);
+
 /* Reverses one face's corner winding on a candidate mesh. The undirected
  * edge relation is unchanged, so existing edge IDs and adjacency stay valid. */
 henka_result henka_authoring_mesh_reverse_face_winding_internal(

@@ -263,3 +263,7 @@ confirmation rules.
 The MCP adapter is an interoperability and validation surface. It is not a
 replacement for the editor, the Action API, the Scene Document, or the
 renderer.
+
+### Explicit triangle simplification
+
+`henka.authoring_simplify` accepts the selected persistent `document_id`, the exact `geometry_revision` observed on that object, `target_triangles`, finite nonnegative `max_position_displacement` and `max_uv_displacement`, `minimum_normal_dot` in `(0,1]`, and explicit boolean `triangulate_first`. The native strict Simplify recipe rejects if protected features or the caller's error budgets prevent its target. The canonical authoring preview/commit/history boundary owns the edit. The response reports source/result face count, target and prior/resulting revisions. A stale revision, incompatible geometry, active preview or competing editor mode rejects without publishing a source change. It never assigns a runtime LOD automatically or writes a file; an explicit subsequent save uses the existing scene authority.

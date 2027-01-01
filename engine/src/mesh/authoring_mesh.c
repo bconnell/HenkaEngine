@@ -1862,6 +1862,52 @@ henka_result henka_authoring_mesh_remove_vertex(henka_authoring_mesh* mesh, henk
     return HENKA_SUCCESS;
 }
 
+henka_result henka_authoring_mesh_remove_unreferenced_vertices_internal(
+    henka_authoring_mesh* mesh,const henka_authoring_vertex_id* ids,size_t count)
+{
+    if(mesh==NULL||ids==NULL||count==0U||count>mesh->active_vertices)return HENKA_ERROR_INVALID_ARGUMENT;
+    bool* selected=henka_calloc(mesh->desc.max_vertices,sizeof(*selected));
+    if(selected==NULL)return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_result result=HENKA_ERROR_INVALID_ARGUMENT;
+    for(size_t i=0;i<count;++i)
+    {
+        const size_t slot=authoring_vertex_slot(mesh,ids[i]);
+        if(slot>=mesh->desc.max_vertices||!mesh->vertices[slot].active||selected[slot])goto cleanup;
+        selected[slot]=true;
+    }
+    for(size_t i=0;i<mesh->desc.max_faces;++i)
+    {
+        const henka_authoring_face* face=&mesh->faces[i];if(!face->active)continue;
+        for(size_t j=0;j<face->corner_count;++j)
+        {
+            const size_t slot=authoring_vertex_slot(mesh,face->vertices[j]);
+            if(slot>=mesh->desc.max_vertices||selected[slot])goto cleanup;
+        }
+    }
+    for(size_t i=0;i<mesh->desc.max_edges;++i)
+    {
+        const henka_authoring_edge* edge=&mesh->edges[i];if(!edge->active)continue;
+        for(size_t j=0;j<2U;++j)
+        {
+            const size_t slot=authoring_vertex_slot(mesh,edge->vertices[j]);
+            if(slot>=mesh->desc.max_vertices||selected[slot])goto cleanup;
+        }
+    }
+    /* No fallible operation follows validation. Lookup removal cannot fail
+     * because these active, unique ids were resolved before publication. */
+    for(size_t i=0;i<count;++i)
+    {
+        const size_t slot=authoring_vertex_slot(mesh,ids[i]);
+        (void)authoring_id_lookup_remove(mesh->vertex_lookup,mesh->vertex_lookup_capacity,ids[i]);
+        memset(&mesh->vertices[slot],0,sizeof(mesh->vertices[slot]));
+        if(slot<mesh->next_free_vertex_slot)mesh->next_free_vertex_slot=slot;
+        --mesh->active_vertices;
+    }
+    result=HENKA_SUCCESS;
+cleanup:
+    henka_free(selected);return result;
+}
+
 const henka_authoring_vertex* henka_authoring_mesh_get_vertex(const henka_authoring_mesh* mesh, henka_authoring_vertex_id id)
 {
     const henka_authoring_vertex* vertex = authoring_vertex_const(mesh, id);

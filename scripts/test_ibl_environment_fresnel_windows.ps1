@@ -16,7 +16,8 @@ function Test-EnvironmentTransmissionFresnel {
 function Test-EnvironmentSpecularFresnel {
     param([string]$Source)
 
-    return [regex]::IsMatch($Source, 'vec3 environmentSpecularFresnel\s*=\s*useIBL\s*\?\s*f0\s*:\s*environmentFresnel\s*;') -and
+    return [regex]::IsMatch($Source, 'vec3 environmentSpecularFresnel\s*=\s*useIblBrdfLut\s*\?\s*f0\s*:\s*environmentFresnel\s*;') -and
+        [regex]::IsMatch($Source, 'vec2 brdf\s*=\s*useIblBrdfLut\s*\?\s*texture\(iblBrdfLut,\s*vec2\(nDotV,\s*1\.0\s*-\s*surfaceRoughness\)\)\.rg\s*:\s*vec2\(1\.0,\s*0\.0\)') -and
         [regex]::IsMatch($Source, 'environmentSpecular\s*\*\s*\(environmentSpecularFresnel\s*\*\s*brdf\.x\s*\+\s*brdf\.y\)')
 }
 
@@ -59,6 +60,9 @@ if ($shader -match 'safeAmbient\s*\*\s*\(\(1\.0\s*-\s*surfaceTransmission\).*?(?
     $missing += 'direct-light Fresnel reused by ambient fallback'
 }
 
+if ($shader -notmatch 'diagnosticEnvironment\s*\*\s*\(f0\s*\*\s*diagnosticBrdf\.x\s*\+\s*diagnosticBrdf\.y\)') {
+    $missing += 'specular diagnostic must use the integrated F0 coefficient'
+}
 if ($missing.Count -gt 0) {
     throw "IBL environment Fresnel contract failed: $($missing -join ', ')"
 }
@@ -74,15 +78,20 @@ if (Test-EnvironmentTransmissionFresnel -Source $negativeEnvironmentBlock) {
     throw 'IBL transmission Fresnel negative control unexpectedly passed.'
 }
 
-$doubleWeightedSpecular = $environmentBlock.Replace('useIBL ? f0 : environmentFresnel', 'environmentFresnel')
+$doubleWeightedSpecular = $environmentBlock.Replace('useIblBrdfLut ? f0 : environmentFresnel', 'environmentFresnel')
 if ($doubleWeightedSpecular -ceq $environmentBlock -or (Test-EnvironmentSpecularFresnel -Source $doubleWeightedSpecular)) {
     throw 'Double-weighted static Fresnel negative control unexpectedly passed.'
 }
-$missingFallback = $environmentBlock.Replace('useIBL ? f0 : environmentFresnel', 'f0')
+$missingFallback = $environmentBlock.Replace('useIblBrdfLut ? f0 : environmentFresnel', 'f0')
 if ($missingFallback -ceq $environmentBlock -or (Test-EnvironmentSpecularFresnel -Source $missingFallback)) {
     throw 'Lost analytical/live Fresnel negative control unexpectedly passed.'
 }
 
+$mismatchedLookup = $environmentBlock.Replace('vec2 brdf = useIblBrdfLut ?', 'vec2 brdf = useIBL ?')
+if ($mismatchedLookup -ceq $environmentBlock -or (Test-EnvironmentSpecularFresnel -Source $mismatchedLookup)) {
+    throw 'Static-only LUT lookup negative control unexpectedly passed.'
+}
 Write-Output 'IBL environment Fresnel contract passed.'
+Write-Output 'Shared LUT lookup negative control passed.'
 Write-Output 'IBL double-weighted Fresnel and missing-fallback negative controls passed.'
 Write-Output 'IBL transmission Fresnel negative control passed.'
