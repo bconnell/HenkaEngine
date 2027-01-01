@@ -3472,6 +3472,13 @@ try {
                     -TimeoutMilliseconds 6000)) {
                 throw "The visible default-scene Add Cube control did not publish a canonical primitive Scene Document object."
             }
+            if (-not (Wait-FileContainsAfterOffset `
+                    -Path $stdoutPath `
+                    -Pattern 'DEFAULT_SCENE_ADD_CUBE_FRAMING framed=1 base_y=-?0\.0000\.' `
+                    -StartingOffset $addCubeOffset `
+                    -TimeoutMilliseconds 6000)) {
+                throw "The visible default-scene Add Cube was not framed on the starter ground plane."
+            }
             if ((Get-Content -LiteralPath $stdoutPath -Raw) -match 'Native asset document: name=NativeAsset action=created parts=0\.') {
                 throw "The ordinary default-scene Add Cube path created an asset document instead of using the canonical scene operation."
             }

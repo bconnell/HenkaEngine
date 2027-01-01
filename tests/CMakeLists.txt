@@ -1904,6 +1904,45 @@ add_test(
     COMMAND henka_authoring_quad_recovery_tests
 )
 
+add_executable(henka_subdivision_boundary_tests test_subdivision_boundary.c)
+target_link_libraries(henka_subdivision_boundary_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_subdivision_boundary_tests)
+add_test(NAME henka_subdivision_boundary_tests COMMAND henka_subdivision_boundary_tests)
+
+add_executable(henka_sandbox3d_editor_memory_status_tests
+    ../examples/sandbox3d/editor_memory_status.c
+    test_editor_memory_status.c
+)
+target_include_directories(henka_sandbox3d_editor_memory_status_tests PRIVATE ../examples/sandbox3d)
+target_link_libraries(henka_sandbox3d_editor_memory_status_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_editor_memory_status_tests)
+add_test(NAME henka_sandbox3d_editor_memory_status_tests COMMAND henka_sandbox3d_editor_memory_status_tests)
+
+add_executable(henka_sandbox3d_editor_numeric_fields_tests
+    ../examples/sandbox3d/editor_numeric_fields.c
+    test_editor_numeric_fields.c
+)
+target_include_directories(henka_sandbox3d_editor_numeric_fields_tests PRIVATE ../examples/sandbox3d)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(henka_sandbox3d_editor_numeric_fields_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_sandbox3d_editor_numeric_fields_tests)
+add_test(NAME henka_sandbox3d_editor_numeric_fields_tests COMMAND henka_sandbox3d_editor_numeric_fields_tests)
+
+add_executable(henka_sandbox3d_capture_options_tests
+    ../examples/sandbox3d/capture_options.c
+    test_capture_options.c
+)
+target_include_directories(henka_sandbox3d_capture_options_tests PRIVATE
+    ../examples/sandbox3d
+    ${PROJECT_SOURCE_DIR}/engine/include
+)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(henka_sandbox3d_capture_options_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_sandbox3d_capture_options_tests)
+add_test(NAME henka_sandbox3d_capture_options_tests COMMAND henka_sandbox3d_capture_options_tests)
+
 add_executable(henka_sandbox3d_realism_detail_tests
     ../examples/sandbox3d/realism_detail.c
     test_realism_detail.c

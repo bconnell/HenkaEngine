@@ -16457,6 +16457,9 @@ typedef struct modeling_subdivide_edge_plan
     henka_authoring_vertex_id first_vertex_id;
     henka_authoring_vertex_id second_vertex_id;
     henka_authoring_vertex_id midpoint_id;
+    henka_authoring_edge_id source_edge_id;
+    bool hard;
+    bool seam;
     henka_vec3 position;
     henka_vec2 uv;
     uint32_t material_region;
@@ -16486,6 +16489,8 @@ henka_result henka_authoring_mesh_subdivide_faces(
     size_t edge_capacity;
     size_t edge_bytes;
     size_t update_bytes;
+    size_t update_capacity;
+    size_t neighbor_count = 0U;
     size_t corner_vertex_bytes;
     size_t corner_index_bytes;
     size_t corner_uv_bytes;
@@ -16587,7 +16592,8 @@ henka_result henka_authoring_mesh_subdivide_faces(
         return HENKA_ERROR_LIMIT;
     }
     if (!henka_checked_size_multiply(face_count, sizeof(*plans), &plan_bytes) ||
-        !henka_checked_size_multiply(face_count, sizeof(*updates), &update_bytes) ||
+        !henka_checked_size_add(face_count, total_corner_count, &update_capacity) ||
+        !henka_checked_size_multiply(update_capacity, sizeof(*updates), &update_bytes) ||
         !henka_checked_size_multiply(total_corner_count, sizeof(*outer_data), &corner_vertex_bytes) ||
         !henka_checked_size_multiply(total_corner_count, sizeof(*edge_index_data), &corner_index_bytes) ||
         !henka_checked_size_multiply(total_corner_count, sizeof(*source_uv_data), &corner_uv_bytes))
@@ -16674,6 +16680,15 @@ henka_result henka_authoring_mesh_subdivide_faces(
                 edge->first_vertex_id = source->vertices[corner];
                 edge->second_vertex_id = source->vertices[next];
                 edge->midpoint_id = HENKA_AUTHORING_INVALID_ID;
+                edge->source_edge_id = source->edges[corner];
+                const henka_authoring_edge* original_edge = henka_authoring_mesh_get_edge(mesh, edge->source_edge_id);
+                if (original_edge == NULL || original_edge->face_count > 2U)
+                {
+                    result = HENKA_ERROR_INVALID_ARGUMENT;
+                    goto cleanup;
+                }
+                edge->hard = original_edge->hard;
+                edge->seam = original_edge->seam;
                 edge->position = henka_vec3_scale(
                     henka_vec3_add(vertex->position, next_vertex->position), 0.5f);
                 edge->uv = (henka_vec2){
@@ -16690,13 +16705,51 @@ henka_result henka_authoring_mesh_subdivide_faces(
         updates[index].face_id = plan->face_id;
         updates[index].remove = true;
     }
+    /* A partial subdivision remains conforming: every incident unselected
+     * face must receive the same midpoint on a selected source edge. Merely
+     * removing the selected faces leaves T-junctions and shading cracks. */
+    for (index = 0U; index < edge_plan_count; ++index)
+    {
+        const henka_authoring_edge* original_edge = henka_authoring_mesh_get_edge(mesh, edge_plans[index].source_edge_id);
+        if (original_edge == NULL || original_edge->face_count > 2U) { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        for (size_t adjacent = 0U; adjacent < original_edge->face_count; ++adjacent)
+        {
+            const henka_authoring_face_id adjacent_id = original_edge->faces[adjacent];
+            bool exists = false;
+            for (other_index = 0U; other_index < face_count + neighbor_count; ++other_index)
+                if (updates[other_index].face_id == adjacent_id) { exists = true; break; }
+            if (!exists)
+            {
+                if (face_count + neighbor_count >= update_capacity) { result = HENKA_ERROR_LIMIT; goto cleanup; }
+                updates[face_count + neighbor_count++].face_id = adjacent_id;
+            }
+        }
+    }
+    for (index = face_count; index < face_count + neighbor_count; ++index)
+    {
+        const henka_authoring_face* neighbor = henka_authoring_mesh_get_face(mesh, updates[index].face_id);
+        size_t wanted = neighbor != NULL ? neighbor->corner_count : 0U;
+        if (neighbor == NULL) { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        for (corner = 0U; corner < neighbor->corner_count; ++corner)
+            for (other_index = 0U; other_index < edge_plan_count; ++other_index)
+                if (neighbor->edges[corner] == edge_plans[other_index].source_edge_id)
+                { if (!henka_checked_size_add(wanted, 1U, &wanted)) { result = HENKA_ERROR_LIMIT; goto cleanup; } break; }
+        if (wanted > desc.max_face_corners) { result = HENKA_ERROR_LIMIT; goto cleanup; }
+        size_t vb, ub;
+        if (!henka_checked_size_multiply(wanted, sizeof(henka_authoring_vertex_id), &vb) ||
+            !henka_checked_size_multiply(wanted, sizeof(henka_vec2), &ub)) { result = HENKA_ERROR_LIMIT; goto cleanup; }
+        updates[index].vertices = henka_malloc(vb);
+        updates[index].uvs = henka_malloc(ub);
+        if (!updates[index].vertices || !updates[index].uvs) { result = HENKA_ERROR_OUT_OF_MEMORY; goto cleanup; }
+        updates[index].corner_count = wanted;
+        updates[index].material_region = neighbor->material_region;
+        updates[index].smooth = neighbor->smooth;
+    }
     result = henka_authoring_mesh_clone(mesh, &candidate);
     if (result != HENKA_SUCCESS)
     {
         goto cleanup;
     }
-    result = henka_authoring_mesh_apply_face_loop_updates_internal(
-        candidate, updates, face_count);
     for (index = 0U; result == HENKA_SUCCESS && index < edge_plan_count; ++index)
     {
         modeling_subdivide_edge_plan* edge = &edge_plans[index];
@@ -16707,6 +16760,31 @@ henka_result henka_authoring_mesh_subdivide_faces(
             edge->material_region,
             &edge->midpoint_id);
     }
+    for (index = face_count; result == HENKA_SUCCESS && index < face_count + neighbor_count; ++index)
+    {
+        const henka_authoring_face* neighbor = henka_authoring_mesh_get_face(mesh, updates[index].face_id);
+        henka_authoring_vertex_id* vertices = (henka_authoring_vertex_id*)updates[index].vertices;
+        henka_vec2* uvs = (henka_vec2*)updates[index].uvs;
+        size_t output_corner = 0U;
+        for (corner = 0U; corner < neighbor->corner_count; ++corner)
+        {
+            const size_t next = (corner + 1U) % neighbor->corner_count;
+            vertices[output_corner] = neighbor->vertices[corner];
+            uvs[output_corner++] = neighbor->uvs[corner];
+            for (other_index = 0U; other_index < edge_plan_count; ++other_index)
+                if (neighbor->edges[corner] == edge_plans[other_index].source_edge_id)
+                {
+                    vertices[output_corner] = edge_plans[other_index].midpoint_id;
+                    uvs[output_corner++] = (henka_vec2){
+                        (neighbor->uvs[corner].x + neighbor->uvs[next].x) * 0.5f,
+                        (neighbor->uvs[corner].y + neighbor->uvs[next].y) * 0.5f};
+                    break;
+                }
+        }
+        if (output_corner != updates[index].corner_count) result = HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (result == HENKA_SUCCESS)
+        result = henka_authoring_mesh_apply_face_loop_updates_internal(candidate, updates, face_count + neighbor_count);
     for (index = 0U; result == HENKA_SUCCESS && index < face_count; ++index)
     {
         result = henka_authoring_mesh_add_vertex(
@@ -16754,6 +16832,21 @@ henka_result henka_authoring_mesh_subdivide_faces(
             }
         }
     }
+    /* Preserve hard/seam intent on both halves, even when the original
+     * edge was removed together with its selected incident faces. */
+    for (index = 0U; result == HENKA_SUCCESS && index < edge_plan_count; ++index)
+    {
+        const modeling_subdivide_edge_plan* edge = &edge_plans[index];
+        const henka_authoring_edge_id halves[2] = {
+            modeling_find_edge_between_vertices(candidate, edge->first_vertex_id, edge->midpoint_id),
+            modeling_find_edge_between_vertices(candidate, edge->midpoint_id, edge->second_vertex_id)};
+        for (size_t half = 0U; result == HENKA_SUCCESS && half < 2U; ++half)
+        {
+            if (halves[half] == HENKA_AUTHORING_INVALID_ID) { result = HENKA_ERROR_INVALID_ARGUMENT; break; }
+            result = henka_authoring_mesh_set_edge_hard(candidate, halves[half], edge->hard);
+            if (result == HENKA_SUCCESS) result = henka_authoring_mesh_set_edge_seam(candidate, halves[half], edge->seam);
+        }
+    }
     if (result == HENKA_SUCCESS &&
         (!henka_authoring_mesh_validate(candidate) ||
          !modeling_face_geometry_is_valid(candidate)))
@@ -16778,6 +16871,14 @@ cleanup:
     henka_authoring_mesh_destroy(candidate);
     henka_free(plans);
     henka_free(edge_plans);
+    if (updates != NULL)
+    {
+        for (index = face_count; index < face_count + neighbor_count; ++index)
+        {
+            henka_free((void*)updates[index].vertices);
+            henka_free((void*)updates[index].uvs);
+        }
+    }
     henka_free(updates);
     henka_free(outer_data);
     henka_free(edge_index_data);

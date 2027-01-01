@@ -30,8 +30,11 @@
 #endif
 
 #include "camera_tools.h"
+#include "capture_options.h"
 #include "editor_automation_frame_capture.h"
 #include "editor_controls.h"
+#include "editor_numeric_fields.h"
+#include "editor_memory_status.h"
 #include "editor_preferences.h"
 #include "editor_scale_control.h"
 #include "editor_utility_settings_layout.h"
@@ -108,7 +111,6 @@ static void sandbox3d_mcp_close_protocol(void)
 
 #define SANDBOX3D_MAX_MATERIAL_EDITOR_BINDINGS 256U
 #define SANDBOX3D_MAX_SCENE_NAME_BYTES 1024U
-#define SANDBOX3D_MAX_LOOP_CUT_COUNT 1024U
 #define SANDBOX3D_CAPTURE_OUTPUT_PATH_BYTES 1024U
 #define SANDBOX3D_AUTOMATION_USER_DATA_PATH_BYTES 1024U
 #define SANDBOX3D_SSGI_PERFORMANCE_SAMPLE_LIMIT 32U
@@ -152,64 +154,6 @@ typedef enum sandbox3d_layout_mode
     SANDBOX3D_LAYOUT_FULL,
     SANDBOX3D_LAYOUT_COUNT
 } sandbox3d_layout_mode;
-
-typedef enum sandbox3d_terrain_capture_view
-{
-    SANDBOX3D_TERRAIN_CAPTURE_VIEW_WIDE = 0,
-    SANDBOX3D_TERRAIN_CAPTURE_VIEW_CORNER,
-    SANDBOX3D_TERRAIN_CAPTURE_VIEW_CLOSE
-} sandbox3d_terrain_capture_view;
-
-typedef enum sandbox3d_physics_capture_view
-{
-    SANDBOX3D_PHYSICS_CAPTURE_VIEW_WIDE = 0,
-    SANDBOX3D_PHYSICS_CAPTURE_VIEW_CLOSE
-} sandbox3d_physics_capture_view;
-
-typedef enum sandbox3d_showcase_capture_view
-{
-    SANDBOX3D_SHOWCASE_CAPTURE_VIEW_WIDE = 0,
-    SANDBOX3D_SHOWCASE_CAPTURE_VIEW_FRONT,
-    SANDBOX3D_SHOWCASE_CAPTURE_VIEW_THREE_QUARTER,
-    SANDBOX3D_SHOWCASE_CAPTURE_VIEW_PROFILE
-} sandbox3d_showcase_capture_view;
-
-typedef enum sandbox3d_realism_reference_capture_view
-{
-    SANDBOX3D_REALISM_REFERENCE_CAPTURE_VIEW_WIDE = 0,
-    SANDBOX3D_REALISM_REFERENCE_CAPTURE_VIEW_CLOSE
-} sandbox3d_realism_reference_capture_view;
-
-typedef enum sandbox3d_realism_reference_kind
-{
-    SANDBOX3D_REALISM_REFERENCE_KIND_PBR = 0,
-    SANDBOX3D_REALISM_REFERENCE_KIND_LIGHTING,
-    SANDBOX3D_REALISM_REFERENCE_KIND_HDR,
-    SANDBOX3D_REALISM_REFERENCE_KIND_SSS,
-    SANDBOX3D_REALISM_REFERENCE_KIND_SSGI,
-    SANDBOX3D_REALISM_REFERENCE_KIND_SSGI_MOTION,
-    SANDBOX3D_REALISM_REFERENCE_KIND_SSGI_PERFORMANCE,
-    SANDBOX3D_REALISM_REFERENCE_KIND_NORMAL_MAP,
-    SANDBOX3D_REALISM_REFERENCE_KIND_COLOR_SPACE,
-    SANDBOX3D_REALISM_REFERENCE_KIND_ENERGY,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_NORMAL_COLOR,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_DIFFUSE_ONLY,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SPECULAR_ONLY,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SIMPLE_ENVIRONMENT,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_EMPTY_ENVIRONMENT,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ROTATION,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_MIP,
-    SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ORDINARY_MIP,
-    SANDBOX3D_REALISM_REFERENCE_KIND_SCENE_PROBE
-} sandbox3d_realism_reference_kind;
-
-typedef enum sandbox3d_sss_reference_variant
-{
-    SANDBOX3D_SSS_REFERENCE_VARIANT_OPAQUE = 0,
-    SANDBOX3D_SSS_REFERENCE_VARIANT_THIN,
-    SANDBOX3D_SSS_REFERENCE_VARIANT_THICK
-} sandbox3d_sss_reference_variant;
 
 typedef enum sandbox3d_utility_view
 {
@@ -531,6 +475,7 @@ typedef struct sandbox3d_state
     bool typography_scale_failure_reported;
     bool editor_display_metrics_failure_reported;
     henka_ui_context* ui;
+    sandbox3d_editor_memory_status memory_status;
     henka_ui_context* native_panel_ui;
     henka_window_id native_panel_window_id;
     henka_ui_context* detached_panel_ui[SANDBOX3D_WORKSPACE_PANEL_COUNT];
@@ -6999,479 +6944,6 @@ static sandbox3d_layout_mode sandbox3d_parse_layout_mode(const char* value)
     }
 
     return SANDBOX3D_LAYOUT_INSPECT;
-}
-
-static bool sandbox3d_parse_terrain_capture_view(
-    const char* value,
-    sandbox3d_terrain_capture_view* out_view)
-{
-    if (value == NULL || out_view == NULL)
-    {
-        return false;
-    }
-    if (strcmp(value, "wide") == 0)
-    {
-        *out_view = SANDBOX3D_TERRAIN_CAPTURE_VIEW_WIDE;
-        return true;
-    }
-    if (strcmp(value, "corner") == 0)
-    {
-        *out_view = SANDBOX3D_TERRAIN_CAPTURE_VIEW_CORNER;
-        return true;
-    }
-    if (strcmp(value, "close") == 0)
-    {
-        *out_view = SANDBOX3D_TERRAIN_CAPTURE_VIEW_CLOSE;
-        return true;
-    }
-    return false;
-}
-
-static bool sandbox3d_parse_physics_capture_view(
-    const char* value,
-    sandbox3d_physics_capture_view* out_view)
-{
-    if (value == NULL || out_view == NULL)
-    {
-        return false;
-    }
-    if (strcmp(value, "wide") == 0)
-    {
-        *out_view = SANDBOX3D_PHYSICS_CAPTURE_VIEW_WIDE;
-        return true;
-    }
-    if (strcmp(value, "close") == 0)
-    {
-        *out_view = SANDBOX3D_PHYSICS_CAPTURE_VIEW_CLOSE;
-        return true;
-    }
-    return false;
-}
-
-static bool sandbox3d_parse_showcase_capture_view(
-    const char* value,
-    sandbox3d_showcase_capture_view* out_view)
-{
-    if (value == NULL || out_view == NULL)
-    {
-        return false;
-    }
-    if (strcmp(value, "wide") == 0)
-    {
-        *out_view = SANDBOX3D_SHOWCASE_CAPTURE_VIEW_WIDE;
-        return true;
-    }
-    if (strcmp(value, "front") == 0)
-    {
-        *out_view = SANDBOX3D_SHOWCASE_CAPTURE_VIEW_FRONT;
-        return true;
-    }
-    if (strcmp(value, "three-quarter") == 0)
-    {
-        *out_view = SANDBOX3D_SHOWCASE_CAPTURE_VIEW_THREE_QUARTER;
-        return true;
-    }
-    if (strcmp(value, "profile") == 0)
-    {
-        *out_view = SANDBOX3D_SHOWCASE_CAPTURE_VIEW_PROFILE;
-        return true;
-    }
-    return false;
-}
-
-static bool sandbox3d_parse_realism_reference_capture_view(
-    const char* value,
-    sandbox3d_realism_reference_capture_view* out_view)
-{
-    if (value == NULL || out_view == NULL)
-    {
-        return false;
-    }
-    if (strcmp(value, "wide") == 0)
-    {
-        *out_view = SANDBOX3D_REALISM_REFERENCE_CAPTURE_VIEW_WIDE;
-        return true;
-    }
-    if (strcmp(value, "close") == 0)
-    {
-        *out_view = SANDBOX3D_REALISM_REFERENCE_CAPTURE_VIEW_CLOSE;
-        return true;
-    }
-    return false;
-}
-
-static bool sandbox3d_parse_realism_reference_kind(
-    const char* value,
-    sandbox3d_realism_reference_kind* out_kind)
-{
-    if (value == NULL || out_kind == NULL)
-    {
-        return false;
-    }
-    if (strcmp(value, "lighting") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_LIGHTING;
-        return true;
-    }
-    if (strcmp(value, "hdr") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_HDR;
-        return true;
-    }
-    if (strcmp(value, "sss") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_SSS;
-        return true;
-    }
-    if (strcmp(value, "ssgi") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_SSGI;
-        return true;
-    }
-    if (strcmp(value, "ssgi_motion") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_SSGI_MOTION;
-        return true;
-    }
-    if (strcmp(value, "ssgi_performance") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_SSGI_PERFORMANCE;
-        return true;
-    }
-    if (strcmp(value, "normal_map") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_NORMAL_MAP;
-        return true;
-    }
-    if (strcmp(value, "color_space") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_COLOR_SPACE;
-        return true;
-    }
-    if (strcmp(value, "energy") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_ENERGY;
-        return true;
-    }
-    if (strcmp(value, "ibl") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL;
-        return true;
-    }
-    if (strcmp(value, "ibl_normal") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_NORMAL_COLOR;
-        return true;
-    }
-    if (strcmp(value, "ibl_diffuse") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_DIFFUSE_ONLY;
-        return true;
-    }
-    if (strcmp(value, "ibl_specular") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SPECULAR_ONLY;
-        return true;
-    }
-    if (strcmp(value, "ibl_simple") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SIMPLE_ENVIRONMENT;
-        return true;
-    }
-    if (strcmp(value, "ibl_empty") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_EMPTY_ENVIRONMENT;
-        return true;
-    }
-    if (strcmp(value, "ibl_rotation") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ROTATION;
-        return true;
-    }
-    if (strcmp(value, "ibl_mip") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_MIP;
-        return true;
-    }
-    if (strcmp(value, "ibl_ordinary_mip") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ORDINARY_MIP;
-        return true;
-    }
-    if (strcmp(value, "scene_probe") == 0)
-    {
-        *out_kind = SANDBOX3D_REALISM_REFERENCE_KIND_SCENE_PROBE;
-        return true;
-    }
-    return false;
-}
-
-static bool sandbox3d_is_ibl_reference_kind(
-    sandbox3d_realism_reference_kind kind)
-{
-    return kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_NORMAL_COLOR ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_DIFFUSE_ONLY ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SPECULAR_ONLY ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SIMPLE_ENVIRONMENT ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_EMPTY_ENVIRONMENT ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ROTATION ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_MIP ||
-        kind == SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ORDINARY_MIP;
-}
-
-static henka_ibl_diagnostic_mode sandbox3d_get_ibl_diagnostic_mode(
-    sandbox3d_realism_reference_kind kind)
-{
-    switch (kind)
-    {
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_NORMAL_COLOR:
-            return HENKA_IBL_DIAGNOSTIC_NORMAL_COLOR;
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_DIFFUSE_ONLY:
-            return HENKA_IBL_DIAGNOSTIC_DIFFUSE_ONLY;
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SPECULAR_ONLY:
-            return HENKA_IBL_DIAGNOSTIC_SPECULAR_ONLY;
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SIMPLE_ENVIRONMENT:
-            return HENKA_IBL_DIAGNOSTIC_SIMPLE_ENVIRONMENT;
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_EMPTY_ENVIRONMENT:
-            return HENKA_IBL_DIAGNOSTIC_EMPTY_ENVIRONMENT;
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_MIP:
-            return HENKA_IBL_DIAGNOSTIC_SPECULAR_ONLY;
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ORDINARY_MIP:
-            return HENKA_IBL_DIAGNOSTIC_NONE;
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL:
-        default:
-            return HENKA_IBL_DIAGNOSTIC_NONE;
-    }
-}
-
-static const char* sandbox3d_ibl_diagnostic_label(
-    sandbox3d_realism_reference_kind kind)
-{
-    switch (kind)
-    {
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_NORMAL_COLOR:
-            return "normal_color";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_DIFFUSE_ONLY:
-            return "diffuse_only";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SPECULAR_ONLY:
-            return "specular_only";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SIMPLE_ENVIRONMENT:
-            return "simple_environment";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_EMPTY_ENVIRONMENT:
-            return "empty_environment";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ROTATION:
-            return "environment_rotation";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_MIP:
-            return "forced_prefilter_mip";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ORDINARY_MIP:
-            return "none";
-        case SANDBOX3D_REALISM_REFERENCE_KIND_IBL:
-        default:
-            return "none";
-    }
-}
-
-static bool sandbox3d_parse_sss_reference_variant(
-    const char* value,
-    sandbox3d_sss_reference_variant* out_variant)
-{
-    if (value == NULL || out_variant == NULL)
-    {
-        return false;
-    }
-    if (strcmp(value, "opaque") == 0)
-    {
-        *out_variant = SANDBOX3D_SSS_REFERENCE_VARIANT_OPAQUE;
-        return true;
-    }
-    if (strcmp(value, "thin") == 0)
-    {
-        *out_variant = SANDBOX3D_SSS_REFERENCE_VARIANT_THIN;
-        return true;
-    }
-    if (strcmp(value, "thick") == 0)
-    {
-        *out_variant = SANDBOX3D_SSS_REFERENCE_VARIANT_THICK;
-        return true;
-    }
-    return false;
-}
-
-static const char* sandbox3d_sss_reference_variant_name(
-    sandbox3d_sss_reference_variant variant)
-{
-    switch (variant)
-    {
-        case SANDBOX3D_SSS_REFERENCE_VARIANT_OPAQUE: return "opaque";
-        case SANDBOX3D_SSS_REFERENCE_VARIANT_THIN: return "thin";
-        case SANDBOX3D_SSS_REFERENCE_VARIANT_THICK: return "thick";
-        default: return "invalid";
-    }
-}
-
-static bool sandbox3d_parse_capture_exposure(
-    const char* value,
-    float* out_exposure)
-{
-    char* end = NULL;
-    float exposure;
-
-    if (value == NULL || out_exposure == NULL || value[0] == '\0')
-    {
-        return false;
-    }
-    exposure = strtof(value, &end);
-    if (end == value || end == NULL || *end != '\0' ||
-        !isfinite(exposure) || exposure < -16.0f || exposure > 16.0f)
-    {
-        return false;
-    }
-    *out_exposure = exposure;
-    return true;
-}
-
-static bool sandbox3d_parse_loop_cut_factor(
-    const char* text,
-    float* out_factor)
-{
-    char* end = NULL;
-    float factor;
-
-    if (text == NULL || out_factor == NULL || text[0] == '\0')
-    {
-        return false;
-    }
-
-    errno = 0;
-    factor = strtof(text, &end);
-    if (errno == ERANGE || end == NULL || *end != '\0' ||
-        !isfinite(factor) || factor <= 0.0f || factor >= 1.0f)
-    {
-        return false;
-    }
-
-    *out_factor = factor;
-    return true;
-}
-
-static bool sandbox3d_parse_loop_cut_count(
-    const char* text,
-    size_t* out_count)
-{
-    char* end = NULL;
-    unsigned long count;
-
-    if (text == NULL || out_count == NULL || text[0] == '\0')
-    {
-        return false;
-    }
-
-    errno = 0;
-    count = strtoul(text, &end, 10);
-    if (errno == ERANGE || end == NULL || *end != '\0' || count == 0UL ||
-        count > (unsigned long)SANDBOX3D_MAX_LOOP_CUT_COUNT)
-    {
-        return false;
-    }
-
-    *out_count = (size_t)count;
-    return true;
-}
-
-static bool sandbox3d_parse_edge_slide_factor(
-    const char* text,
-    float* out_factor)
-{
-    char* end = NULL;
-    float factor;
-
-    if (text == NULL || out_factor == NULL || text[0] == '\0')
-    {
-        return false;
-    }
-
-    errno = 0;
-    factor = strtof(text, &end);
-    if (errno == ERANGE || end == NULL || *end != '\0' ||
-        !isfinite(factor) || factor <= -1.0f || factor >= 1.0f)
-    {
-        return false;
-    }
-
-    *out_factor = factor;
-    return true;
-}
-
-static bool sandbox3d_parse_edge_split_factor(
-    const char* text,
-    float* out_factor)
-{
-    char* end = NULL;
-    float factor;
-
-    if (text == NULL || out_factor == NULL || text[0] == '\0')
-    {
-        return false;
-    }
-
-    errno = 0;
-    factor = strtof(text, &end);
-    if (errno == ERANGE || end == NULL || *end != '\0' ||
-        !isfinite(factor) || factor <= 0.0f || factor >= 1.0f)
-    {
-        return false;
-    }
-
-    *out_factor = factor;
-    return true;
-}
-
-static bool sandbox3d_parse_vertex_smooth_factor(
-    const char* text,
-    float* out_factor)
-{
-    char* end = NULL;
-    float factor;
-
-    if (text == NULL || out_factor == NULL || text[0] == '\0')
-    {
-        return false;
-    }
-
-    errno = 0;
-    factor = strtof(text, &end);
-    if (errno == ERANGE || end == NULL || *end != '\0' ||
-        !isfinite(factor) || factor < 0.0f || factor > 1.0f)
-    {
-        return false;
-    }
-
-    *out_factor = factor;
-    return true;
-}
-
-static bool sandbox3d_parse_finite_float(
-    const char* text,
-    float* out_value)
-{
-    char* end = NULL;
-    float value;
-
-    if (text == NULL || out_value == NULL || text[0] == '\0')
-    {
-        return false;
-    }
-
-    errno = 0;
-    value = strtof(text, &end);
-    if (errno == ERANGE || end == NULL || *end != '\0' || !isfinite(value))
-    {
-        return false;
-    }
-
-    *out_value = value;
-    return true;
 }
 
 static void sandbox3d_sync_audio_authoring_fields(
@@ -20315,6 +19787,10 @@ static bool sandbox3d_add_primitive_object(henka_engine* engine, sandbox3d_state
     request.params.add_primitive.primitive = HENKA_ACTION_PRIMITIVE_CUBE;
     request.params.add_primitive.name = "New Cube";
     request.params.add_primitive.transform = henka_transform_identity();
+    /* The product starter floor's physics plane is y=0. The unit box
+     * has half-unit extents: place its base on that plane, not its center. */
+    if (sandbox3d_default_scene_requested(state))
+        request.params.add_primitive.transform.position.y = 0.5f;
     request.params.add_primitive.visible = true;
     if (!sandbox3d_execute_action(state, &request, &result))
     {
@@ -20329,7 +19805,7 @@ static bool sandbox3d_add_primitive_object(henka_engine* engine, sandbox3d_state
     material.name = "New Cube Material";
     material.type = HENKA_MATERIAL_TYPE_LIT;
     material.shader = state->basic_shader;
-    material.base_color = (henka_vec4){0.72f, 0.82f, 0.96f, 1.0f};
+    material.base_color = (henka_vec4){0.32f, 0.46f, 0.66f, 1.0f};
     material.roughness = 0.46f;
     material.metallic = 0.0f;
     material.use_lighting = true;
@@ -27931,6 +27407,45 @@ static unsigned int sandbox3d_workspace_panel_border_mask(
         touches_right_splitter);
 }
 
+/* Reuses the header's measured empty space, never extends its height. */
+static void sandbox3d_draw_engine_memory_status(sandbox3d_state* state,
+    henka_ui_rect frame,const sandbox3d_editor_scene_view_header_layout* header)
+{
+    uint64_t now=0U;
+    char label[80];
+    sandbox3d_editor_memory_text text={0};
+    henka_ui_rect chip={0};
+    int width=0,height=0;
+    if (henka_time_monotonic_now_ns(&now)==HENKA_SUCCESS)
+        sandbox3d_editor_memory_status_refresh(&state->memory_status,now);
+    else state->memory_status=(sandbox3d_editor_memory_status){0};
+    sandbox3d_editor_memory_status_text(&state->memory_status,&text);
+    const int printed=snprintf(label,sizeof(label),"RAM %s",text.resident);
+    if (printed<0||(size_t)printed>=sizeof(label)||
+        henka_ui_measure_text_for_context(state->ui,label,1.0f,&width,&height)!=HENKA_SUCCESS||
+        !sandbox3d_editor_memory_status_rect(frame,header,(float)width+2.0f*HENKA_UI_BUTTON_TEXT_HORIZONTAL_PADDING,&chip)||
+        (float)height>chip.height)
+    {
+        state->memory_status.details_open=false;
+        return;
+    }
+    if (henka_ui_navigation_button(state->ui,"engine_instance_memory",chip,label))
+        state->memory_status.details_open=!state->memory_status.details_open;
+    if (state->memory_status.details_open ||
+        (state->diagnostics.mouse_framebuffer_valid&&henka_ui_rect_contains(chip,henka_ui_get_mouse_position(state->ui))))
+    {
+        const henka_ui_overlay_value values[]={
+            {"Instance RAM",text.resident},{"Peak RAM",text.peak},
+            {"Private commit",text.private_commit},{"Host available",text.host_available},
+            {"Tracked allocations",text.tracked_allocations},{"GPU memory","Unavailable"}};
+        const float height_available=fminf(192.0f,frame.height-header->height-12.0f);
+        const float width_available=fminf(320.0f,frame.width-16.0f);
+        if (height_available>0.0f&&width_available>0.0f)
+            (void)henka_ui_overlay_values(state->ui,(henka_ui_rect){frame.x+frame.width-width_available-8.0f,
+                frame.y+header->height+4.0f,width_available,height_available},values,sizeof(values)/sizeof(values[0]));
+    }
+}
+
 static void sandbox3d_draw_scene_viewport_frame(
     henka_engine* engine,
     sandbox3d_state* state,
@@ -28214,6 +27729,7 @@ static void sandbox3d_draw_scene_viewport_frame(
             }
         }
     }
+    sandbox3d_draw_engine_memory_status(state,bounds,header);
 }
 
 static void sandbox3d_draw_terrain_mode_banner(
@@ -31635,6 +31151,7 @@ static void sandbox3d_draw_scene_objects_panel(
                 SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_BOX,
                 "box");
 
+        const bool framed = created && sandbox3d_focus_camera_on_selected(state);
         if (created && use_product_scene_operation)
         {
             henka_scene_document_id document_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
@@ -31659,15 +31176,24 @@ static void sandbox3d_draw_scene_objects_panel(
                     (unsigned long long)sandbox3d_get_real_selected_entity(state),
                     (unsigned long long)document_id);
                 fflush(stdout);
+                henka_bounds created_bounds;
+                const bool bounds_ready = sandbox3d_get_selected_bounds(state, &created_bounds);
+                if (bounds_ready && sandbox3d_automation_input_is_owned())
+                {
+                    printf("DEFAULT_SCENE_ADD_CUBE_FRAMING framed=%u base_y=%.4f.\n",
+                        framed ? 1U : 0U, created_bounds.center.y-created_bounds.extents.y);
+                    fflush(stdout);
+                }
                 sandbox3d_set_status(
                     state,
-                    false,
-                    "Created and selected a product-native cube.");
+                    !framed,
+                    framed ? "Created, selected and framed a product-native cube."
+                        : "Created cube; camera framing was unavailable.");
             }
         }
         else if (created)
         {
-            sandbox3d_set_status(state, false, "Created and selected a native-authored box part.");
+            sandbox3d_set_status(state, !framed, framed ? "Created, selected and framed a native-authored box part." : "Created box part; camera framing was unavailable.");
         }
         else
         {
@@ -45685,7 +45211,7 @@ static void sandbox3d_draw_utility_panel(
                 page->content_height = state->terrain_world != NULL && state->terrain_render != NULL
                     ? 486.0f + 22.0f : 68.0f + 26.0f;
                 group_width = 334.0f; break;
-            case SANDBOX3D_UTILITY_DIAGNOSTICS: page->content_height = 642.0f + 22.0f; break;
+            case SANDBOX3D_UTILITY_DIAGNOSTICS: page->content_height = 798.0f + 22.0f; break;
             case SANDBOX3D_UTILITY_TRANSFORM_QA: page->content_height = 280.0f + 24.0f; group_width = 306.0f; break;
             case SANDBOX3D_UTILITY_PHYSICS_QA: break;
             default: break;
@@ -48093,6 +47619,19 @@ static void sandbox3d_draw_utility_panel(
                 snprintf(row_value, sizeof(row_value), "Closed | Route %s", henka_window_event_route_to_string(diagnostics.last_window_event_route));
             }
             sandbox3d_utility_scroll_row(state->ui, scroll_viewport, x_left, y_start + 642.0f, panel_bounds.width - 28.0f, "Native", row_value);
+            {
+                uint64_t now=0U;
+                sandbox3d_editor_memory_text memory={0};
+                if(henka_time_monotonic_now_ns(&now)==HENKA_SUCCESS) sandbox3d_editor_memory_status_refresh(&state->memory_status,now);
+                else state->memory_status=(sandbox3d_editor_memory_status){0};
+                sandbox3d_editor_memory_status_text(&state->memory_status,&memory);
+                sandbox3d_utility_scroll_row(state->ui,scroll_viewport,x_left,y_start+668.0f,panel_bounds.width-28.0f,"Instance RAM",memory.resident);
+                sandbox3d_utility_scroll_row(state->ui,scroll_viewport,x_left,y_start+694.0f,panel_bounds.width-28.0f,"Peak RAM",memory.peak);
+                sandbox3d_utility_scroll_row(state->ui,scroll_viewport,x_left,y_start+720.0f,panel_bounds.width-28.0f,"Private commit",memory.private_commit);
+                sandbox3d_utility_scroll_row(state->ui,scroll_viewport,x_left,y_start+746.0f,panel_bounds.width-28.0f,"Host available",memory.host_available);
+                sandbox3d_utility_scroll_row(state->ui,scroll_viewport,x_left,y_start+772.0f,panel_bounds.width-28.0f,"Tracked allocations",memory.tracked_allocations);
+                sandbox3d_utility_scroll_row(state->ui,scroll_viewport,x_left,y_start+798.0f,panel_bounds.width-28.0f,"GPU memory","Unavailable");
+            }
             break;
         }
 
@@ -49932,6 +49471,9 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
         ground_material.metallic_roughness_texture = NULL;
         ground_material.use_texture = false;
         ground_material.normal_scale = 0.0f;
+        /* Matte neutral graphite is an editor starter material, not a
+         * change to authored scenes or textured realism fixtures. */
+        ground_material.base_color = (henka_vec4){0.16f, 0.18f, 0.20f, 1.0f};
     }
 
     cube_material = henka_material_default();

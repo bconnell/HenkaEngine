@@ -17,6 +17,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <psapi.h>
 #else
 #include <unistd.h>
 #include <sys/statvfs.h>
@@ -66,6 +67,66 @@ static void resources_read_linux_memory(henka_system_resources* out)
      * Do not manufacture a process-specific figure from host statistics. */
 }
 #endif
+
+henka_result henka_process_memory_query(henka_process_memory* out)
+{
+    henka_process_memory result = {0};
+    if (out == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+#if defined(_WIN32)
+    {
+        PROCESS_MEMORY_COUNTERS_EX counters = {0};
+        counters.cb = (DWORD)sizeof(counters);
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(),
+            (PROCESS_MEMORY_COUNTERS*)&counters, (DWORD)sizeof(counters)))
+        {
+            result.resident_bytes = (uint64_t)counters.WorkingSetSize;
+            result.peak_resident_bytes = (uint64_t)counters.PeakWorkingSetSize;
+            result.private_commit_bytes = (uint64_t)counters.PrivateUsage;
+            result.known_fields = HENKA_PROCESS_RESIDENT | HENKA_PROCESS_PEAK_RESIDENT |
+                HENKA_PROCESS_PRIVATE_COMMIT;
+        }
+    }
+#elif defined(__linux__)
+    {
+        FILE* file = fopen("/proc/self/status", "r");
+        char line[256];
+        if (file != NULL)
+        {
+            while (fgets(line, (int)sizeof(line), file) != NULL)
+            {
+                unsigned long long kb;
+                uint64_t bytes;
+                if (sscanf(line, "VmRSS: %llu kB", &kb) == 1 &&
+                    resource_multiply((uint64_t)kb, UINT64_C(1024), &bytes))
+                {
+                    result.resident_bytes = bytes;
+                    result.known_fields |= HENKA_PROCESS_RESIDENT | HENKA_PROCESS_RESIDENT_ESTIMATED;
+                }
+                else if (sscanf(line, "VmHWM: %llu kB", &kb) == 1 &&
+                    resource_multiply((uint64_t)kb, UINT64_C(1024), &bytes))
+                {
+                    result.peak_resident_bytes = bytes;
+                    result.known_fields |= HENKA_PROCESS_PEAK_RESIDENT | HENKA_PROCESS_RESIDENT_ESTIMATED;
+                }
+                if ((result.known_fields & (HENKA_PROCESS_RESIDENT | HENKA_PROCESS_PEAK_RESIDENT)) ==
+                    (HENKA_PROCESS_RESIDENT | HENKA_PROCESS_PEAK_RESIDENT)) break;
+            }
+            (void)fclose(file);
+        }
+        /* Linux RSS counters are approximate. VmSize/VmData are not a
+         * Windows-equivalent measurement of private committed memory. */
+    }
+#endif
+    if ((result.known_fields & (HENKA_PROCESS_RESIDENT | HENKA_PROCESS_PEAK_RESIDENT)) ==
+        (HENKA_PROCESS_RESIDENT | HENKA_PROCESS_PEAK_RESIDENT) &&
+        result.peak_resident_bytes < result.resident_bytes)
+    {
+        result.known_fields &= ~(uint32_t)HENKA_PROCESS_PEAK_RESIDENT;
+        result.peak_resident_bytes = 0U;
+    }
+    *out = result;
+    return HENKA_SUCCESS;
+}
 
 henka_result henka_system_resources_query(henka_system_resources* out)
 {
