@@ -9,6 +9,7 @@ $rendererCore = Get-Content (Join-Path $RepositoryRoot 'engine/src/renderer/rend
 $renderer = Get-Content (Join-Path $RepositoryRoot 'engine/src/renderer/renderer_opengl.c') -Raw
 $shader = Get-Content (Join-Path $RepositoryRoot 'assets/shaders/basic_lit.frag') -Raw
 $sandbox = Get-Content (Join-Path $RepositoryRoot 'examples/sandbox3d/main.c') -Raw
+$captureOptions = Get-Content (Join-Path $RepositoryRoot 'examples/sandbox3d/capture_options.c') -Raw
 $missing = @()
 
 if ($engineHeader -notmatch 'HENKA_IBL_DIAGNOSTIC_EMPTY_ENVIRONMENT') {
@@ -33,10 +34,10 @@ if (-not $shader.Contains('uniform float iblDiagnosticPrefilterLod;') -or
     -not $shader.Contains('iblDiagnosticPrefilterLod >= 0.0')) {
     $missing += 'exact diagnostic prefilter LOD selection'
 }
-if ($sandbox -notmatch 'IBL_DIAGNOSTIC_EMPTY_ENVIRONMENT' -or
-    $sandbox -notmatch 'ibl_empty' -or
-    $sandbox -notmatch 'ibl_rotation' -or
-    $sandbox -notmatch 'ibl_mip') {
+if ($captureOptions -notmatch 'IBL_DIAGNOSTIC_EMPTY_ENVIRONMENT' -or
+    $captureOptions -notmatch 'ibl_empty' -or
+    $captureOptions -notmatch 'ibl_rotation' -or
+    $captureOptions -notmatch 'ibl_mip') {
     $missing += 'empty, rotation, and mip capture modes'
 }
 if (-not $sandbox.Contains('ibl_rotation_radians = state->ibl_rotation_degrees * HENKA_DEG_TO_RAD') -or
