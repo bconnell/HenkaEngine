@@ -72,7 +72,18 @@ function Test-RendererMaterialPreviewContract {
     foreach ($pattern in @(
         # Both the capacity preflight and the actual local-light collection
         # must be gated. Extended lights cannot leak into Material Preview.
-        'if\s*\(\s*policy\.use_scene_lighting\s*\)\s*\{\s*for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*HENKA_SCENE_MAX_LOCAL_LIGHTS\s*;\s*\+\+i\s*\)\s*if\s*\(\s*scene->local_light_active\[i\]\s*&&\s*scene->local_lights\[i\]\.enabled\s*\)\s*\+\+enabled_lights\s*;\s*for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*scene->extended_lights\.count\s*;',
+        # Both light collections count enabled profiles inside the same
+        # scene-lighting guard, before capacity and buffer admission.
+        ('if\s*\(\s*policy\.use_scene_lighting\s*\)\s*\{\s*' +
+         'for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*HENKA_SCENE_MAX_LOCAL_LIGHTS\s*;\s*\+\+i\s*\)\s*' +
+         'if\s*\(\s*scene->local_light_active\[i\]\s*&&\s*scene->local_lights\[i\]\.enabled\s*\)\s*\{\s*' +
+         '\+\+enabled_lights\s*;\s*if\s*\(\s*scene->local_lights\[i\]\.upper_cutoff\.enabled\s*\)\s*\+\+profile_count\s*;\s*\}\s*' +
+         'for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*scene->extended_lights\.count\s*;\s*\+\+i\s*\)\s*' +
+         'if\s*\(\s*scene->extended_lights\.entries\[i\]\.light\.enabled\s*\)\s*\{\s*' +
+         '\+\+enabled_lights\s*;\s*if\s*\(\s*scene->extended_lights\.entries\[i\]\.light\.upper_cutoff\.enabled\s*\)\s*\+\+profile_count\s*;\s*\}\s*' +
+         'extended_count\s*=\s*enabled_lights[^;]+;\s*' +
+         'if\s*\(\s*extended_count\s*>\s*state->extended_light_capacity\s*\|\|\s*profile_count\s*>\s*state->spot_cutoff_capacity\s*\|\|\s*' +
+         '\(\s*extended_count\s*&&\s*!state->extended_light_buffer\s*\)\s*\|\|\s*\(\s*profile_count\s*&&\s*!state->spot_cutoff_buffer\s*\)\s*\|\|'),
         'if\s*\(\s*policy\.use_scene_lighting\s*\)\s*\{\s*for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*HENKA_SCENE_MAX_LOCAL_LIGHTS\s*\+\s*scene->extended_lights\.count\s*;\s*\+\+i\s*\)\s*\{\s*const\s+henka_scene_light_desc\s*\*\s*light\s*=\s*NULL\s*;',
         'use_reflection_probe\s*=\s*policy\.use_scene_environment\s*&&',
         'if\s*\(\s*policy\.use_scene_environment\s*\)\s*\{\s*(?:/\*[\s\S]*?\*/\s*)?if\s*\(\s*henka_opengl_capture_next_reflection_probe\s*\(\s*renderer\s*,\s*scene\s*\)\s*&&\s*state->temporal_history_valid\s*\)\s*\{\s*henka_opengl_invalidate_temporal_history\s*\(\s*state\s*,\s*"reflection probe published"\s*\)\s*;',
@@ -113,6 +124,21 @@ foreach ($guard in $guards) {
         $guard.Index, $guard.Value.Replace('policy.use_scene_lighting', 'true'))
     $negativeMissing = Test-RendererMaterialPreviewContract -PolicySource $policySource -DrawSource $edited
     if ($negativeMissing.Count -eq 0) { throw 'An unguarded scene-light path unexpectedly passed.' }
+}
+
+# Each source collection must count only enabled cutoff profiles. Removing
+# either predicate or either profile resource admission check must fail
+# independently; the ordinary light guards alone are insufficient.
+foreach ($omission in @(
+    @('scene->local_lights[i].upper_cutoff.enabled', 'true'),
+    @('scene->extended_lights.entries[i].light.upper_cutoff.enabled', 'true'),
+    @('profile_count>state->spot_cutoff_capacity', 'false'),
+    @('profile_count&&!state->spot_cutoff_buffer', 'false')
+)) {
+    $edited = $drawSource.Replace($omission[0], $omission[1])
+    if ($edited -eq $drawSource) { throw 'Cutoff negative control could not remove its guard.' }
+    $negativeMissing = Test-RendererMaterialPreviewContract -PolicySource $policySource -DrawSource $edited
+    if ($negativeMissing.Count -eq 0) { throw 'An unguarded scene-light cutoff path unexpectedly passed.' }
 }
 
 # Probe publication is still exclusively a Rendered scene-environment path.
