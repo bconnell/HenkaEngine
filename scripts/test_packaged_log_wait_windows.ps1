@@ -796,6 +796,48 @@ try {
         Write-Output '[pass] Hidden-object workflow navigates to the current target page and clicks its unselected row before seeking Details, despite stale selected legacy telemetry'
     }
 
+
+    # Actual observed two-hidden-row reflow: 44 + 44 cannot share 72 px.
+    # Old telemetry still names visible New Cube, page 0 draws only Ground;
+    # canonical hidden Cube is found only after clicking the real page 1.
+    & {
+        $fixture = Join-Path $temporaryRoot 'two-hidden-rows-reflow.log'
+        $before = @('HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row entity=2097165 name=New Cube display=New Cube lines=1 hidden=0 selected=1 x=22.0 y=418.0 width=252.0 height=28.0.')
+        [IO.File]::WriteAllText($fixture, ($before -join "`r`n")+"`r`n", $encoding)
+        $offset = (Get-Item -LiteralPath $fixture).Length
+        $pageZero = @('HENKA_AUTOMATION_DIAGNOSTIC object_visibility_changed entity=2097165 name=New Cube visible=0.','HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=8.0 panel_y=8.0 panel_width=280.0 panel_height=478.0 actions_viewport=22.0,104.0,240.0,264.0 actions_content_height=287.0 actions_scroll_offset=0.0 hierarchy_viewport=22.0,374.0,252.0,72.0 row_start_y=374.0 footer_y=452.0 available_row_height=72.00 line_height=16.00 requested_page=0 page=0 page_count=2 first_visible=0 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=2.','HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097153 name=Ground display=Ground|[Hidden] label_lines=2 hidden=1 selected=0 page=0 page_count=2 row_index=0 first_visible=0 visible_count=1 available_row_height=72.00 line_height=16.00 natural_height=44.00 row_x=22.0 row_y=374.0 row_width=252.0 row_height=44.0 visible_line_capacity=2 formatter=bounded-text text_x=30.0 text_y=380.0 hitbox_uses_same_row_rect=1 clicked=0.','HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=0 page_count=2 can_previous=0 can_next=1 previous_rect=22.0,452.0,74.0,24.0 next_rect=200.0,452.0,74.0,24.0.')
+        $pageOne = @('HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=8.0 panel_y=8.0 panel_width=280.0 panel_height=478.0 actions_viewport=22.0,104.0,240.0,264.0 actions_content_height=287.0 actions_scroll_offset=0.0 hierarchy_viewport=22.0,374.0,252.0,72.0 row_start_y=374.0 footer_y=452.0 available_row_height=72.00 line_height=16.00 requested_page=1 page=1 page_count=2 first_visible=1 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=2.','HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=2097165 name=New Cube display=New Cube|[Hidden] label_lines=2 hidden=1 selected=0 page=1 page_count=2 row_index=1 first_visible=1 visible_count=1 available_row_height=72.00 line_height=16.00 natural_height=44.00 row_x=22.0 row_y=374.0 row_width=252.0 row_height=44.0 visible_line_capacity=2 formatter=bounded-text text_x=30.0 text_y=380.0 hitbox_uses_same_row_rect=1 clicked=0.','HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=1 page_count=2 can_previous=1 can_next=0 previous_rect=22.0,452.0,74.0,24.0 next_rect=200.0,452.0,74.0,24.0.')
+        [IO.File]::AppendAllText($fixture,($pageZero -join "`r`n")+"`r`n",$encoding)
+        $clicks = [Collections.Generic.List[string]]::new()
+        function Send-HenkaBackgroundFramebufferClickAndWait {
+            param($Handle,$FramebufferWidth,$FramebufferHeight,$FramebufferX,$FramebufferY,$StdoutPath,$Description)
+            if ($Description -notmatch 'Navigating to Scene Objects page 2' -or
+                [Math]::Abs($FramebufferX-237.0) -gt 0.01 -or [Math]::Abs($FramebufferY-464.0) -gt 0.01) {
+                throw 'Reflow fixture pager must click the current product rectangle.'
+            }
+            $clicks.Add('next')
+            [IO.File]::AppendAllText($StdoutPath,($pageOne -join "`r`n")+"`r`n",$encoding)
+        }
+        $argsForRow = @{
+            Name='New Cube'; Entity='2097165'; Handle=[System.IntPtr]::Zero
+            FramebufferWidth=1280; FramebufferHeight=720
+            SceneObjects=[pscustomobject]@{X=8.0;Y=8.0;Width=280.0;Height=478.0}
+            StdoutPath=$fixture; StartingOffset=$offset; TimeoutMilliseconds=100
+        }
+        $resolved = Find-HenkaSceneObjectsHiddenRowAfterHide @argsForRow
+        if ($null -eq $resolved -or $resolved.Groups['entity'].Value -ne '2097165' -or
+            $resolved.Groups['hidden'].Value -ne '1' -or $resolved.Groups['page'].Value -ne '1' -or
+            $clicks.Count -ne 1) {
+            throw 'Two-hidden-row reflow did not reach the actual hidden canonical Cube through the fresh pager.'
+        }
+        # Historical hidden row must not be accepted without fresh draw.
+        $argsForRow.StartingOffset = (Get-Item -LiteralPath $fixture).Length
+        if ($null -ne (Find-HenkaSceneObjectsHiddenRowAfterHide @argsForRow) -or $clicks.Count -ne 1) {
+            throw 'Stale hidden row authorized selection without a post-hide draw.'
+        }
+        Write-Output '[pass] Hide-induced two-row reflow resolves the same hidden canonical entity on its fresh page and rejects stale evidence'
+    }
+
     $rowAuthorityLogPath = Join-Path $temporaryRoot "scene-objects-row-authority.log"
     $rowAuthorityLog = @(
         "HENKA_AUTOMATION_DIAGNOSTIC scene_objects_layout result=ready panel_x=0.0 panel_y=0.0 panel_width=320.0 panel_height=400.0 row_start_y=20.0 footer_y=366.0 available_row_height=346.0 line_height=20.0 requested_page=0 page=0 page_count=2 first_visible=0 visible_count=1 hierarchy_rows=2 ground_index_valid=1 ground_index=0 ground_measured_lines=2.",

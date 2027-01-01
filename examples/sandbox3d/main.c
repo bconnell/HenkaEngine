@@ -14005,6 +14005,7 @@ static void sandbox3d_update_game_authoring(
         (void)henka_scene_set_camera(state->scene,&state->camera);
     if (!running)
     {
+        henka_input_suspend_gamepad(engine);
         if(state->editor_dialogue_scope) sandbox3d_editor_dialogue_release(engine,state);
         /* Existing camera-observer Play and its stopped/paused setup retain
          * their established provider; only an opted-in controller session
@@ -14073,13 +14074,17 @@ static void sandbox3d_update_game_authoring(
     gameplay_input = !modal && (state->ui == NULL || !henka_ui_is_visible(state->ui) ||
         (!state->editor_play_controller_active &&
          state->workspace.model.keyboard_focus_panel == SANDBOX3D_WORKSPACE_PANEL_NONE));
-    const bool interaction_pressed=gameplay_input && henka_input_action_was_pressed(engine,HENKA_INPUT_ACTION_INTERACT);
+    if(!gameplay_input||!state->editor_play_controller_active)henka_input_suspend_gamepad(engine);
+    const bool interaction_pressed=gameplay_input &&
+        (henka_input_action_was_pressed(engine,HENKA_INPUT_ACTION_INTERACT)||
+         sandbox3d_play_gamepad_pressed(engine,HENKA_GAMEPAD_WEST));
     sandbox3d_play_interaction_target predicted={0};
     const henka_ray interaction_ray={state->camera.position,henka_camera_get_forward(&state->camera)};
     const bool dialogue_interaction_frame=interaction_pressed && state->editor_dialogue.binding_count!=0U &&
         sandbox3d_game_authoring_query_interaction(state->game_authoring,interaction_ray,player_id,&predicted)==HENKA_SUCCESS &&
         predicted.result==HENKA_INTERACTION_RESULT_AVAILABLE &&
         sandbox3d_project_dialogue_has_target(&state->editor_dialogue,predicted.document_id);
+    if(dialogue_interaction_frame)henka_input_suspend_gamepad(engine);
     if (state->editor_play_controller_active && gameplay_input && !(interaction_pressed && state->editor_dialogue.binding_count))
     {
         if (henka_input_is_mouse_button_down(engine,HENKA_MOUSE_BUTTON_RIGHT) ||
@@ -14089,15 +14094,22 @@ static void sandbox3d_update_game_authoring(
             henka_camera_apply_mouse_look(&state->camera,-delta.x*sandbox3d_get_mouse_sensitivity(state),
                 -delta.y*sandbox3d_get_mouse_sensitivity(state));
         }
-        if (sandbox3d_play_keyboard_look_held(engine) &&
-            sandbox3d_play_keyboard_look(&state->camera,engine,delta_seconds)!=HENKA_SUCCESS)
-            sandbox3d_set_status(state,true,"Play keyboard navigation input was invalid.");
+        const bool key_look=sandbox3d_play_keyboard_look_held(engine);
+        const henka_result look_result=key_look
+            ? sandbox3d_play_keyboard_look(&state->camera,engine,delta_seconds)
+            : sandbox3d_play_gamepad_look(&state->camera,engine,delta_seconds);
+        if (look_result!=HENKA_SUCCESS)
+            sandbox3d_set_status(state,true,"Play navigation input was invalid.");
     }
     (void)henka_scene_set_camera(state->scene,&state->camera);
-    (void)sandbox3d_game_authoring_set_play_input_context(
-        state->game_authoring,
-        (!modal && !dialogue_interaction_frame && (!state->editor_play_controller_active || gameplay_input))?sandbox3d_query_game_authoring_input:NULL,
-        (!modal && !dialogue_interaction_frame && (!state->editor_play_controller_active || gameplay_input))?engine:NULL,state->camera.position);
+    const bool admit_input=!modal&&!dialogue_interaction_frame&&
+        (!state->editor_play_controller_active||gameplay_input);
+    (void)sandbox3d_game_authoring_set_play_input_context_with_stick(
+        state->game_authoring,admit_input?sandbox3d_query_game_authoring_input:NULL,
+        admit_input?engine:NULL,state->camera.position,
+        (admit_input&&state->editor_play_controller_active)
+            ?sandbox3d_play_gamepad_move(engine):(henka_vec2){0.0f,0.0f},
+        admit_input&&state->editor_play_controller_active&&sandbox3d_play_gamepad_down(engine,HENKA_GAMEPAD_SOUTH));
 
     if (interaction_pressed)
     {

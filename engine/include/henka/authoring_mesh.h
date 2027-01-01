@@ -138,6 +138,14 @@ henka_result henka_authoring_mesh_copy(henka_authoring_mesh* destination, const 
 henka_authoring_mesh_counts henka_authoring_mesh_get_counts(const henka_authoring_mesh* mesh);
 /* Returns the bounded physical capacities for the authoring storage. */
 henka_authoring_mesh_desc henka_authoring_mesh_get_desc(const henka_authoring_mesh* mesh);
+/* Ensure at least the requested physical preparation capacity, without
+ * shrinking any existing reserve. Stable component IDs, lineage, material
+ * assignments, face UVs, hard/seam state and live topology remain intact.
+ * Borrowed component pointers may be invalidated only by a successful
+ * growth. An unsuccessful request leaves the mesh entirely unchanged. */
+henka_result henka_authoring_mesh_reserve(henka_authoring_mesh* mesh,
+    const henka_authoring_mesh_desc* minimum);
+
 /* Enumerates active logical IDs in deterministic physical-slot order. The
  * ordinal is a storage position, not the logical ID and is never used for
  * identity resolution. */

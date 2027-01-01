@@ -1210,6 +1210,25 @@ Dialogue, admitted route transitions and recreational modes release capture
 and retain their own input ownership; look input does not leak into those modes.
 Capture does not automatically resume after them. If the platform cannot
 engage relative capture, keyboard look remains available.
+For an explicitly bound first-person player, a standard SDL-mapped gamepad
+can move proportionally with the left stick and look with the right stick.
+The initial mapping uses a radial 0.16 dead zone and the default right-stick
+rate of 2.8 radians per second. Held keyboard movement and arrow-key look
+take precedence. The active device must return to neutral after focus loss,
+connection or remapping; movement is admitted only in gameplay, never in
+editor tools, a modal dialog, a route-release frame or a recreational mode.
+The south face button activates the owned player's jump and the west face
+button activates the existing interaction action. Keyboard F and the
+existing jump binding remain available. Controller input is disarmed when
+tools, modal dialogue or scene transitions take ownership, and held sticks
+must return to neutral before gameplay resumes. Navigation of dialogue
+choices and recreational controls is still keyboard/mouse-specific. For a legacy controller missed by SDL mapping,
+the native API also supports explicit raw device diagnostics and an
+instance-owned, user-measured four-axis/button/hat layout. The standard
+mapping remains the default; the raw layout is never guessed from a device
+name. Persisted calibration, graphical raw-mapping controls, physical
+Windows device validation and complete controller-only UI are not yet
+accepted.
 Without an explicit player binding the historical free camera remains active
 and can pass through walls. For an opt-in first-person controller, configure
 these optional settings in the project's existing `henka.project` file:

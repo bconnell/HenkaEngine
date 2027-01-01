@@ -27,6 +27,39 @@ static inline henka_result sandbox3d_play_keyboard_look(henka_camera* camera,
     return henka_camera_apply_directional_look(camera, yaw, pitch, 90.0f * HENKA_DEG_TO_RAD, elapsed);
 }
 
+/* The caller has established player ownership and gameplay admission.
+ * Input conditioning is shared with native platform gamepad snapshots. */
+static inline henka_vec2 sandbox3d_play_gamepad_move(const struct henka_engine* engine)
+{
+    const henka_gamepad_snapshot pad=henka_input_get_gamepad(engine);
+    return pad.admitted?pad.move:(henka_vec2){0.0f,0.0f};
+}
+static inline bool sandbox3d_play_gamepad_held(const struct henka_engine* engine)
+{
+    const henka_gamepad_snapshot pad=henka_input_get_gamepad(engine);
+    return pad.admitted&&(pad.move.x!=0.0f||pad.move.y!=0.0f||
+        pad.look.x!=0.0f||pad.look.y!=0.0f||pad.buttons_down||
+        pad.left_trigger>.05f||pad.right_trigger>.05f);
+}
+static inline bool sandbox3d_play_gamepad_pressed(const struct henka_engine* engine,uint32_t button)
+{
+    const henka_gamepad_snapshot pad=henka_input_get_gamepad(engine);
+    return pad.admitted&&(pad.buttons_pressed&button)!=0U;
+}
+static inline bool sandbox3d_play_gamepad_down(const struct henka_engine* engine,uint32_t button)
+{
+    const henka_gamepad_snapshot pad=henka_input_get_gamepad(engine);
+    return pad.admitted&&(pad.buttons_down&button)!=0U;
+}
+static inline henka_result sandbox3d_play_gamepad_look(henka_camera* camera,
+    const struct henka_engine* engine,double elapsed)
+{
+    const henka_gamepad_snapshot pad=henka_input_get_gamepad(engine);
+    if (!pad.admitted || (pad.look.x==0.0f&&pad.look.y==0.0f))
+        return HENKA_SUCCESS;
+    return henka_camera_apply_directional_look(camera,-pad.look.x,-pad.look.y,2.8f,elapsed);
+}
+
 /* Keep the existing RMB-held look in standalone Play. The keyboard binding
  * of the canonical capture action provides a separate explicit toggle. */
 static inline bool sandbox3d_play_capture_key(const struct henka_engine* engine, bool pressed)

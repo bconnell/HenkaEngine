@@ -580,3 +580,45 @@ function Find-HenkaSceneObjectsRowAuthorityThroughPager {
 
     return $null
 }
+
+# A visibility action changes measured row heights. Its target can move to a
+# new page even though canonical visibility/identity changed successfully.
+# Resolve only freshly drawn actual layout and pager authority before judging
+# the hidden target; a historical one-page row must never authorize a click.
+function Find-HenkaSceneObjectsHiddenRowAfterHide {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Entity,
+        [Parameter(Mandatory = $true)][System.IntPtr]$Handle,
+        [Parameter(Mandatory = $true)][int]$FramebufferWidth,
+        [Parameter(Mandatory = $true)][int]$FramebufferHeight,
+        [Parameter(Mandatory = $true)][PSCustomObject]$SceneObjects,
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][long]$StartingOffset,
+        [int]$TimeoutMilliseconds = 5000
+    )
+
+    if (-not (Wait-HenkaSceneObjectsRowDrawAfterOffset -Path $StdoutPath `
+            -StartingOffset $StartingOffset -TimeoutMilliseconds $TimeoutMilliseconds)) {
+        return $null
+    }
+    $layout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $layout) { return $null }
+    if ($layout.PageCount -gt 1) {
+        $pagerPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=' +
+            $layout.Page + ' page_count=' + $layout.PageCount + ' .+\.$'
+        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pagerPattern `
+                -StartingOffset $StartingOffset -TimeoutMilliseconds $TimeoutMilliseconds)) {
+            return $null
+        }
+    }
+    $row = Find-HenkaSceneObjectsRowAuthorityThroughPager `
+        -Name $Name -Entity $Entity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $SceneObjects -StdoutPath $StdoutPath
+    if ($null -eq $row -or $row.Groups['entity'].Value -ne $Entity -or
+        $row.Groups['hidden'].Value -ne '1') {
+        return $null
+    }
+    return $row
+}

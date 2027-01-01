@@ -300,6 +300,14 @@ henka_result sandbox3d_game_authoring_set_play_input_context(
     sandbox3d_game_authoring_input_query input_query,
     void* input_user_data,
     henka_vec3 observer_position);
+/* A conditioned movement stick is copied with the admitted input context.
+ * Non-finite or non-unit-disc input is rejected without changing context.
+ * The legacy setter above supplies a neutral stick. */
+henka_result sandbox3d_game_authoring_set_play_input_context_with_stick(
+    sandbox3d_game_authoring* authoring,
+    sandbox3d_game_authoring_input_query input_query,
+    void* input_user_data,
+    henka_vec3 observer_position, henka_vec2 movement_stick, bool gamepad_jump);
 /* The audio system is borrowed and must outlive the authoring coordinator and
  * every Play session it starts. Enabled authored emitters fail closed when no
  * system is configured; Audio is never silently omitted from Play. */

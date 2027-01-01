@@ -1572,8 +1572,11 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
         Write-Output "[pass] Packaged Object Details hid the canonical '$Name' object"
     }
 
-    $row = Wait-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern `
-        -GroupName 'hidden' -ExpectedValue '1' -TimeoutMilliseconds 5000
+    $row = Find-HenkaSceneObjectsHiddenRowAfterHide `
+        -Name $Name -Entity $entity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath `
+        -StartingOffset $hideOffset
     if ($null -eq $row -or $row.Groups['entity'].Value -ne $entity -or
         $row.Groups['hidden'].Value -ne '1') {
         throw "The product Hide Object action did not preserve '$Name' as the same hidden canonical entity."
@@ -1595,20 +1598,6 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     $alternateEntity = $alternateIdentity.Groups['entity'].Value
     if ($alternateEntity -eq $entity) {
         throw "The alternate row resolved to the same canonical entity as '$Name'."
-    }
-    if (-not (Wait-HenkaSceneObjectsRowDrawAfterOffset -Path $StdoutPath `
-            -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
-        throw "No fresh Scene Objects row draw followed the real Hide action."
-    }
-    $postHideLayout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
-    if ($null -eq $postHideLayout) { throw "No current Scene Objects layout after hiding '$Name'." }
-    if ($postHideLayout.PageCount -gt 1) {
-        $pagerPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=' +
-            $postHideLayout.Page + ' page_count=' + $postHideLayout.PageCount + ' .+\.$'
-        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pagerPattern `
-                -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
-            throw "The hidden-row reflow did not report its current pager."
-        }
     }
     $alternate = Find-HenkaSceneObjectsRowAuthorityThroughPager `
         -Name $AlternateName -Entity $alternateEntity -Handle $Handle `

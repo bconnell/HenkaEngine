@@ -186,6 +186,16 @@ The current presentation path provides:
 - reactive-mask safeguards;
 - history clamping.
 
+Perspective surface history uses a separate jitter delta when mapping the
+presentation history to a current sample. Physical screen-space motion
+reduces history weight, and samples outside the reprojected image are
+rejected. Authored scene changes still invalidate history. The native
+temporal edge quality test compares a fixed thin-geometry fixture's
+current-only and settled frames to an independently rendered higher-resolution
+reference; it requires the settled result to improve the measured image error.
+This is a bounded static-surface quality regression, not a claim of
+artifact-free animated or moving-object reconstruction.
+
 Screen-space indirect diffuse, ambient occlusion, and SSR remain in the linear HDR target until the final exposure, tone-map, and presentation transform.
 
 Bloom extraction keeps the nonnegative linear HDR color ratios of an above-threshold highlight. The native colored-emitter regression compares the same neutral surface against a zero-emission control; red halo radiance must not subtract green or blue from surrounding pixels. This does not establish multi-scale glare or automatic exposure.
