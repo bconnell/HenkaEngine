@@ -431,6 +431,44 @@ static void henka_test_ui_ordered_linear_gradient(void)
     henka_ui_destroy(ui);
 }
 
+/* Explicit material-linear conversion at the display-space HSV boundary. */
+static void henka_test_ui_color_space_round_trip(void)
+{
+    henka_vec3 rgb = {0}, hsv = {0};
+    const henka_vec3 material = {0.02f, 0.18f, 0.72f};
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb((henka_vec3){0.0f,0.0f,0.5f},&rgb) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x, 0.21404114f, 0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y, rgb.x, 0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z, rgb.x, 0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb((henka_vec3){1.0f,1.0f,1.0f},&rgb) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x,1.0f,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y,0.0f,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,0.0f,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv(material,&hsv) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb(hsv,&rgb) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x,material.x,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y,material.y,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,material.z,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv((henka_vec3){0.0031308f,0.0031308f,0.0031308f},&hsv) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hsv.z,0.040449936f,0.000001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hsv.y,0.0f,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv((henka_vec3){NAN,0.0f,1.0f},&hsv) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hsv.z,0.040449936f,0.000001f);
+    HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb((henka_vec3){0.0f,1.0f,2.0f},&rgb) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,material.z,0.000001f);
+    for (unsigned int r=0U; r<=16U; ++r)
+    for (unsigned int g=0U; g<=16U; ++g)
+    for (unsigned int b=0U; b<=16U; ++b)
+    {
+        const henka_vec3 reference = {(float)r/16.0f,(float)g/16.0f,(float)b/16.0f};
+        HENKA_TEST_ASSERT(henka_ui_linear_rgb_to_hsv(reference,&hsv)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_ui_hsv_to_linear_rgb(hsv,&rgb)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.x,reference.x,0.000001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.y,reference.y,0.000001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(rgb.z,reference.z,0.000001f);
+    }
+}
+
 /* HSV control edits caller-owned display-space draft values, never a material. */
 static void henka_test_ui_hsv_picker_capture_and_rollback(void)
 {
@@ -805,6 +843,7 @@ void henka_test_ui(void)
     henka_test_ui_overlay_triangle_primitive();
     henka_test_ui_ordered_linear_gradient();
     henka_test_ui_hsv_picker_capture_and_rollback();
+    henka_test_ui_color_space_round_trip();
     henka_test_ui_text_field_focus_and_bounded_edits();
     bool toggle_value;
     henka_result result;

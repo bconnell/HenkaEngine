@@ -10,9 +10,11 @@ for interactive material color authoring. The draft-only HSV control adds a
 saturation/value field and six-segment hue strip, with pointer capture that
 clamps to the selected area until release. UI allocation failure rolls back
 both queued drawing and the caller-owned draft. This is a reusable pointer
-control, not yet a completed material editor: exact numeric/keyboard entry,
-linear material conversion, alpha preservation, and Apply/Cancel remain
-separate consumer acceptance gates.
+control, not yet a completed material editor. Explicit normalized linear RGB
+and display-space HSV conversion uses the piecewise sRGB transfer function,
+rejects HDR input rather than clipping it, and leaves alpha caller-owned.
+Exact numeric/keyboard entry, material binding, alpha preservation and
+Apply/Cancel remain separate consumer acceptance gates.
 
 Henka includes a small in-window UI layer used by the Sandbox for inspection, controls, diagnostics, and authoring surfaces.
 

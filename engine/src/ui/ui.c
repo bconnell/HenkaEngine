@@ -2227,6 +2227,62 @@ static henka_vec4 henka_ui_picker_hue(float hue)
     return (henka_vec4){1.0f, 0.0f, x, 1.0f};
 }
 
+static bool henka_ui_unit_color(henka_vec3 color)
+{
+    return isfinite(color.x) && isfinite(color.y) && isfinite(color.z) &&
+        color.x >= 0.0f && color.x <= 1.0f && color.y >= 0.0f && color.y <= 1.0f &&
+        color.z >= 0.0f && color.z <= 1.0f;
+}
+
+static float henka_ui_srgb_to_linear(float encoded)
+{
+    const double value = (double)encoded;
+    return (float)(value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4));
+}
+
+static float henka_ui_linear_to_srgb(float linear)
+{
+    const double value = (double)linear;
+    return (float)(value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1.0 / 2.4) - 0.055);
+}
+
+henka_result henka_ui_hsv_to_linear_rgb(henka_vec3 hsv, henka_vec3* out_rgb)
+{
+    if (!out_rgb || !henka_ui_unit_color(hsv)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec4 hue = henka_ui_picker_hue(hsv.x);
+    const float base = (1.0f - hsv.y) * hsv.z;
+    const float chroma = hsv.y * hsv.z;
+    const henka_vec3 candidate = {
+        henka_ui_srgb_to_linear(fminf(1.0f, base + chroma * hue.x)),
+        henka_ui_srgb_to_linear(fminf(1.0f, base + chroma * hue.y)),
+        henka_ui_srgb_to_linear(fminf(1.0f, base + chroma * hue.z))};
+    *out_rgb = candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_ui_linear_rgb_to_hsv(henka_vec3 rgb, henka_vec3* out_hsv)
+{
+    if (!out_hsv || !henka_ui_unit_color(rgb)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const float red = henka_ui_linear_to_srgb(rgb.x);
+    const float green = henka_ui_linear_to_srgb(rgb.y);
+    const float blue = henka_ui_linear_to_srgb(rgb.z);
+    const float maximum = fmaxf(red, fmaxf(green, blue));
+    const float minimum = fminf(red, fminf(green, blue));
+    const float chroma = maximum - minimum;
+    henka_vec3 candidate = {0.0f, 0.0f, maximum};
+    if (chroma > 0.0f)
+    {
+        if (maximum == red) candidate.x = (green - blue) / chroma;
+        else if (maximum == green) candidate.x = 2.0f + (blue - red) / chroma;
+        else candidate.x = 4.0f + (red - green) / chroma;
+        candidate.x /= 6.0f;
+        if (candidate.x < 0.0f) candidate.x += 1.0f;
+        candidate.y = chroma / maximum;
+    }
+    *out_hsv = candidate;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_ui_hsv_picker(
     henka_ui_context* context, const char* sv_id, const char* hue_id,
     henka_ui_rect sv_bounds, henka_ui_rect hue_bounds,
@@ -2246,9 +2302,7 @@ henka_result henka_ui_hsv_picker(
         out_changed == NULL || !henka_ui_id_is_valid(sv_id) ||
         !henka_ui_id_is_valid(hue_id) || strcmp(sv_id, hue_id) == 0 ||
         !henka_ui_picker_bounds_valid(sv_bounds) || !henka_ui_picker_bounds_valid(hue_bounds) ||
-        !isfinite(hsv->x) || !isfinite(hsv->y) || !isfinite(hsv->z) ||
-        hsv->x < 0.0f || hsv->x > 1.0f || hsv->y < 0.0f || hsv->y > 1.0f ||
-        hsv->z < 0.0f || hsv->z > 1.0f ||
+        !henka_ui_unit_color(*hsv) ||
         !((double)sv_bounds.x + sv_bounds.width < hue_bounds.x ||
           (double)hue_bounds.x + hue_bounds.width < sv_bounds.x ||
           (double)sv_bounds.y + sv_bounds.height < hue_bounds.y ||

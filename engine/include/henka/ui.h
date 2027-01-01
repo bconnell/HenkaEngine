@@ -251,6 +251,12 @@ henka_result henka_ui_overlay_linear_gradient(
     henka_vec4 start,
     henka_vec4 end,
     bool vertical);
+/* Convert normalized material-linear RGB to/from display-space HSV using
+ * the piecewise sRGB transfer function. Both domains are [0,1]; HDR values
+ * are rejected, not clipped. Output is unchanged on failure. Alpha is not
+ * a color-space component and remains caller-owned. */
+henka_result henka_ui_hsv_to_linear_rgb(henka_vec3 hsv, henka_vec3* out_rgb);
+henka_result henka_ui_linear_rgb_to_hsv(henka_vec3 rgb, henka_vec3* out_hsv);
 /* Pointer-driven display-space HSV draft. x=hue (0..1), y=saturation,
  * z=value (0..1). The two nonoverlapping areas have separate stable IDs;
  * drag capture persists outside the area until release. Caller owns the
