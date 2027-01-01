@@ -920,10 +920,10 @@ static henka_result henka_ui_push_rect(henka_ui_context* context, henka_ui_rect 
     context->draw_quads[context->draw_quad_count].kind = HENKA_UI_DRAW_QUAD_SOLID;
     context->draw_quads[context->draw_quad_count].bounds = bounds;
     context->draw_quads[context->draw_quad_count].color = color;
-    context->draw_quads[context->draw_quad_count].u0 = 0.0f;
-    context->draw_quads[context->draw_quad_count].v0 = 0.0f;
-    context->draw_quads[context->draw_quad_count].u1 = 0.0f;
-    context->draw_quads[context->draw_quad_count].v1 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.u0 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.v0 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.u1 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.v1 = 0.0f;
     context->draw_quad_count += 1U;
     return HENKA_SUCCESS;
 }
@@ -2165,6 +2165,38 @@ henka_result henka_ui_overlay_rect(henka_ui_context* context, henka_ui_rect boun
     }
 
     return henka_ui_push_rect(context, bounds, color);
+}
+
+henka_result henka_ui_overlay_linear_gradient(
+    henka_ui_context* context,
+    henka_ui_rect bounds,
+    henka_vec4 start,
+    henka_vec4 end,
+    bool vertical)
+{
+    henka_ui_draw_quad* quad;
+    henka_result result;
+    const double right = (double)bounds.x + (double)bounds.width;
+    const double bottom = (double)bounds.y + (double)bounds.height;
+
+    if (context == NULL || !context->frame_active ||
+        !henka_ui_rect_is_finite(bounds) || bounds.width <= 0.0f || bounds.height <= 0.0f ||
+        !isfinite(right) || !isfinite(bottom) ||
+        right > (double)FLT_MAX || bottom > (double)FLT_MAX ||
+        !henka_ui_vec4_is_finite(start) || !henka_ui_vec4_is_finite(end))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    result = henka_ui_context_reserve_draw_quads(context, 1U);
+    if (result != HENKA_SUCCESS) return result;
+    quad = &context->draw_quads[context->draw_quad_count];
+    quad->kind = vertical ? HENKA_UI_DRAW_QUAD_GRADIENT_VERTICAL :
+        HENKA_UI_DRAW_QUAD_GRADIENT_HORIZONTAL;
+    quad->bounds = bounds;
+    quad->color = start;
+    quad->payload.gradient_end = end;
+    ++context->draw_quad_count;
+    return HENKA_SUCCESS;
 }
 
 henka_result henka_ui_overlay_line(henka_ui_context* context, henka_vec2 start, henka_vec2 end, float thickness, henka_vec4 color)

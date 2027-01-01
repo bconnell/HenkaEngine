@@ -7,6 +7,7 @@
 #include <henka/ui.h>
 #include <henka/ui_icons.h>
 #include "../engine/src/ui/ui_internal.h"
+#include "../engine/src/core/memory_internal.h"
 
 static void henka_test_ui_theme_is_light_by_default_and_context_local(void)
 {
@@ -366,6 +367,70 @@ static void henka_test_ui_overlay_triangle_primitive(void)
     henka_ui_destroy(ui);
 }
 
+static void henka_test_ui_ordered_linear_gradient(void)
+{
+    henka_ui_context* ui = NULL;
+    henka_ui_frame_desc frame = {0};
+    henka_ui_draw_vertex vertices[18];
+    size_t count = 0U;
+    const henka_vec4 red = {1.0f, 0.0f, 0.0f, 0.25f};
+    const henka_vec4 green = {0.0f, 1.0f, 0.0f, 0.75f};
+    const henka_ui_rect bounds = {16.0f, 20.0f, 128.0f, 80.0f};
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    frame.framebuffer_width = 640;
+    frame.framebuffer_height = 480;
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    {
+        henka_result allocation_result;
+        henka_memory_test_fail_after(0U);
+        allocation_result = henka_ui_overlay_linear_gradient(ui, bounds, red, green, false);
+        henka_memory_test_disable_failures();
+        HENKA_TEST_ASSERT(allocation_result == HENKA_ERROR_OUT_OF_MEMORY);
+        HENKA_TEST_ASSERT(ui->draw_quad_count == 0U);
+    }
+    HENKA_TEST_ASSERT(henka_ui_overlay_rect(ui, bounds, red) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_overlay_linear_gradient(ui, bounds,
+        red, green, false) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_overlay_linear_gradient(ui, bounds,
+        red, green, true) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_overlay_linear_gradient(ui, bounds,
+        red, (henka_vec4){NAN, 0.0f, 0.0f, 1.0f}, true) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(ui->draw_quad_count == 3U);
+    HENKA_TEST_ASSERT(henka_ui_context_build_quad_vertices(ui, vertices,
+        18U, &count) == HENKA_SUCCESS && count == 18U);
+    for (size_t index = 0U; index < 6U; ++index)
+    {
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].r, 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].a, 0.25f, 0.0001f);
+    }
+    for (size_t index = 6U; index < 12U; ++index)
+    {
+        const bool left = vertices[index].x == bounds.x;
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].r, left ? 1.0f : 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].g, left ? 0.0f : 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].a, left ? 0.25f : 0.75f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].glyph_coverage, 0.0f, 0.0001f);
+    }
+    for (size_t index = 12U; index < 18U; ++index)
+    {
+        const bool top = vertices[index].y == bounds.y;
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].r, top ? 1.0f : 0.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].g, top ? 0.0f : 1.0f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].a, top ? 0.25f : 0.75f, 0.0001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(vertices[index].glyph_coverage, 0.0f, 0.0001f);
+    }
+    /* Corrupted queued endpoint data must fail the entire output batch,
+     * not publish a prefix before reaching the invalid gradient. */
+    vertices[0].x = -73.0f;
+    ui->draw_quads[2].payload.gradient_end.x = NAN;
+    HENKA_TEST_ASSERT(henka_ui_context_build_quad_vertices(ui, vertices,
+        18U, &count) == HENKA_ERROR_INVALID_ARGUMENT);
+    HENKA_TEST_ASSERT(count == 0U && vertices[0].x == -73.0f);
+    ui->draw_quads[2].payload.gradient_end = green;
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    henka_ui_destroy(ui);
+}
+
 static void henka_test_ui_text_field_focus_and_bounded_edits(void)
 {
     henka_ui_context* ui = NULL;
@@ -665,6 +730,7 @@ void henka_test_ui(void)
     henka_test_ui_bitmap_fallback_scale_is_resolution_independent();
     henka_test_ui_overlay_circle_primitives();
     henka_test_ui_overlay_triangle_primitive();
+    henka_test_ui_ordered_linear_gradient();
     henka_test_ui_text_field_focus_and_bounded_edits();
     bool toggle_value;
     henka_result result;

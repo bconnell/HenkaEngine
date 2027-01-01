@@ -31,7 +31,9 @@ typedef struct henka_ui_draw_rect
 typedef enum henka_ui_draw_quad_kind
 {
     HENKA_UI_DRAW_QUAD_SOLID = 0,
-    HENKA_UI_DRAW_QUAD_GLYPH
+    HENKA_UI_DRAW_QUAD_GLYPH,
+    HENKA_UI_DRAW_QUAD_GRADIENT_HORIZONTAL,
+    HENKA_UI_DRAW_QUAD_GRADIENT_VERTICAL
 } henka_ui_draw_quad_kind;
 
 typedef struct henka_ui_draw_quad
@@ -39,10 +41,13 @@ typedef struct henka_ui_draw_quad
     henka_ui_draw_quad_kind kind;
     henka_ui_rect bounds;
     henka_vec4 color;
-    float u0;
-    float v0;
-    float u1;
-    float v1;
+    /* A glyph's UV rectangle and a gradient's end color are mutually
+     * exclusive. Reuse the payload so ordinary UI command size is unchanged. */
+    union
+    {
+        struct { float u0, v0, u1, v1; } glyph;
+        henka_vec4 gradient_end;
+    } payload;
 } henka_ui_draw_quad;
 
 typedef struct henka_ui_draw_vertex

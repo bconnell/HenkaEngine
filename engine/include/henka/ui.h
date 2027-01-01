@@ -242,6 +242,15 @@ henka_result henka_ui_measure_text_byte_offset_x_for_context(
     float scale,
     float* out_x);
 henka_result henka_ui_overlay_rect(henka_ui_context* context, henka_ui_rect bounds, henka_vec4 color);
+/* Ordered, GPU-interpolated linear gradient in the normal UI quad stream.
+ * Horizontal is left-to-right; vertical is top-to-bottom. Each endpoint is
+ * an explicit RGBA color; no resolution-dependent tiled approximation. */
+henka_result henka_ui_overlay_linear_gradient(
+    henka_ui_context* context,
+    henka_ui_rect bounds,
+    henka_vec4 start,
+    henka_vec4 end,
+    bool vertical);
 henka_result henka_ui_overlay_line(henka_ui_context* context, henka_vec2 start, henka_vec2 end, float thickness, henka_vec4 color);
 henka_result henka_ui_overlay_triangle(
     henka_ui_context* context,

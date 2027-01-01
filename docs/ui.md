@@ -2,6 +2,12 @@
 
 > **Status:** Engine-owned UI foundation with a docked and detachable Sandbox workspace
 
+The native ordered quad stream also exposes a linear RGBA gradient primitive.
+Horizontal and vertical gradients use the existing interpolated vertex path
+with six vertices, preserving normal glyph and solid submission order and
+without allocating a tiled color texture. This is a presentation foundation
+for future interactive material color authoring, not a completed picker.
+
 Henka includes a small in-window UI layer used by the Sandbox for inspection, controls, diagnostics, and authoring surfaces.
 
 ## Contents
