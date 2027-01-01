@@ -1463,7 +1463,7 @@ static void henka_test_ui_font_scale_update_keeps_unprofiled_contexts_scale_awar
 static void henka_test_ui_mixed_glyph_solid_quads_keep_submission_order(void)
 {
     const henka_vec4 glyph_color = {0.21f, 0.43f, 0.65f, 0.37f};
-    henka_ui_draw_vertex vertices[18U];
+    henka_ui_draw_vertex vertices[24U];
     henka_ui_frame_desc frame_desc;
     henka_ui_context* ui = NULL;
     henka_ui_font_test_fixture fixture;
@@ -1484,35 +1484,44 @@ static void henka_test_ui_mixed_glyph_solid_quads_keep_submission_order(void)
         (henka_ui_rect){1.0f, 2.0f, 3.0f, 4.0f},
         (henka_vec4){0.8f, 0.1f, 0.2f, 0.6f}) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_ui_draw_font_text(ui, 10.0f, 12.0f, 1.0f, "A", glyph_color) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_ui_overlay_linear_gradient(ui,
+        (henka_ui_rect){15.0f, 16.0f, 17.0f, 18.0f},
+        (henka_vec4){1.0f, 0.0f, 0.0f, 0.75f},
+        (henka_vec4){0.0f, 1.0f, 0.0f, 0.25f}, false) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_ui_overlay_rect(ui,
         (henka_ui_rect){20.0f, 21.0f, 22.0f, 23.0f},
         (henka_vec4){0.1f, 0.8f, 0.2f, 0.4f}) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(ui->draw_quad_count == 3U);
+    HENKA_TEST_ASSERT(ui->draw_quad_count == 4U);
     HENKA_TEST_ASSERT(ui->draw_rect_count == 2U);
     HENKA_TEST_ASSERT(ui->draw_quads[0].kind == HENKA_UI_DRAW_QUAD_SOLID);
     HENKA_TEST_ASSERT(ui->draw_quads[1].kind == HENKA_UI_DRAW_QUAD_GLYPH);
-    HENKA_TEST_ASSERT(ui->draw_quads[2].kind == HENKA_UI_DRAW_QUAD_SOLID);
+    HENKA_TEST_ASSERT(ui->draw_quads[2].kind == HENKA_UI_DRAW_QUAD_GRADIENT_HORIZONTAL);
+    HENKA_TEST_ASSERT(ui->draw_quads[3].kind == HENKA_UI_DRAW_QUAD_SOLID);
     HENKA_TEST_ASSERT(ui->draw_quads[0].bounds.x == 1.0f);
     HENKA_TEST_ASSERT(ui->draw_quads[1].color.x == glyph_color.x);
     HENKA_TEST_ASSERT(ui->draw_quads[1].color.w == glyph_color.w);
-    HENKA_TEST_ASSERT(ui->draw_quads[1].u1 > ui->draw_quads[1].u0);
-    HENKA_TEST_ASSERT(ui->draw_quads[1].v1 > ui->draw_quads[1].v0);
-    HENKA_TEST_ASSERT(ui->draw_quads[2].bounds.x == 20.0f);
+    HENKA_TEST_ASSERT(ui->draw_quads[1].payload.glyph.u1 > ui->draw_quads[1].payload.glyph.u0);
+    HENKA_TEST_ASSERT(ui->draw_quads[1].payload.glyph.v1 > ui->draw_quads[1].payload.glyph.v0);
+    HENKA_TEST_ASSERT(ui->draw_quads[2].bounds.x == 15.0f);
+    HENKA_TEST_ASSERT(ui->draw_quads[3].bounds.x == 20.0f);
     vertices[0].x = -73.0f;
     HENKA_TEST_ASSERT(henka_ui_context_build_quad_vertices(
-        ui, vertices, 17U, &vertex_count) == HENKA_ERROR_INVALID_ARGUMENT);
+        ui, vertices, 23U, &vertex_count) == HENKA_ERROR_INVALID_ARGUMENT);
     HENKA_TEST_ASSERT(vertex_count == 0U && vertices[0].x == -73.0f);
     HENKA_TEST_ASSERT(henka_ui_context_build_quad_vertices(
-        ui, vertices, 18U, &vertex_count) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(vertex_count == 18U);
+        ui, vertices, 24U, &vertex_count) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(vertex_count == 24U);
     HENKA_TEST_ASSERT(vertices[0].x == 1.0f && vertices[0].y == 2.0f);
     HENKA_TEST_ASSERT(vertices[0].glyph_coverage == 0.0f);
     HENKA_TEST_ASSERT(vertices[6].x == ui->draw_quads[1].bounds.x);
     HENKA_TEST_ASSERT(vertices[6].glyph_coverage == 1.0f);
-    HENKA_TEST_ASSERT(vertices[6].u == ui->draw_quads[1].u0);
-    HENKA_TEST_ASSERT(vertices[6].v == ui->draw_quads[1].v0);
+    HENKA_TEST_ASSERT(vertices[6].u == ui->draw_quads[1].payload.glyph.u0);
+    HENKA_TEST_ASSERT(vertices[6].v == ui->draw_quads[1].payload.glyph.v0);
     HENKA_TEST_ASSERT(vertices[6].r == glyph_color.x && vertices[6].a == glyph_color.w);
-    HENKA_TEST_ASSERT(vertices[12].x == 20.0f && vertices[12].glyph_coverage == 0.0f);
+    HENKA_TEST_ASSERT(vertices[12].x == 15.0f && vertices[12].glyph_coverage == 0.0f);
+    HENKA_TEST_ASSERT(vertices[12].r == 1.0f && vertices[12].a == 0.75f);
+    HENKA_TEST_ASSERT(vertices[13].g == 1.0f && vertices[13].a == 0.25f);
+    HENKA_TEST_ASSERT(vertices[18].x == 20.0f && vertices[18].glyph_coverage == 0.0f);
     HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
     henka_ui_destroy(ui);
     henka_ui_font_raster_profile_destroy(profile);

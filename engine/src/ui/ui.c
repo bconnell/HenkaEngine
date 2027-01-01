@@ -920,10 +920,10 @@ static henka_result henka_ui_push_rect(henka_ui_context* context, henka_ui_rect 
     context->draw_quads[context->draw_quad_count].kind = HENKA_UI_DRAW_QUAD_SOLID;
     context->draw_quads[context->draw_quad_count].bounds = bounds;
     context->draw_quads[context->draw_quad_count].color = color;
-    context->draw_quads[context->draw_quad_count].u0 = 0.0f;
-    context->draw_quads[context->draw_quad_count].v0 = 0.0f;
-    context->draw_quads[context->draw_quad_count].u1 = 0.0f;
-    context->draw_quads[context->draw_quad_count].v1 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.u0 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.v0 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.u1 = 0.0f;
+    context->draw_quads[context->draw_quad_count].payload.glyph.v1 = 0.0f;
     context->draw_quad_count += 1U;
     return HENKA_SUCCESS;
 }
@@ -2165,6 +2165,211 @@ henka_result henka_ui_overlay_rect(henka_ui_context* context, henka_ui_rect boun
     }
 
     return henka_ui_push_rect(context, bounds, color);
+}
+
+henka_result henka_ui_overlay_linear_gradient(
+    henka_ui_context* context,
+    henka_ui_rect bounds,
+    henka_vec4 start,
+    henka_vec4 end,
+    bool vertical)
+{
+    henka_ui_draw_quad* quad;
+    henka_result result;
+    const double right = (double)bounds.x + (double)bounds.width;
+    const double bottom = (double)bounds.y + (double)bounds.height;
+
+    if (context == NULL || !context->frame_active ||
+        !henka_ui_rect_is_finite(bounds) || bounds.width <= 0.0f || bounds.height <= 0.0f ||
+        !isfinite(right) || !isfinite(bottom) ||
+        right > (double)FLT_MAX || bottom > (double)FLT_MAX ||
+        !henka_ui_vec4_is_finite(start) || !henka_ui_vec4_is_finite(end))
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    result = henka_ui_context_reserve_draw_quads(context, 1U);
+    if (result != HENKA_SUCCESS) return result;
+    quad = &context->draw_quads[context->draw_quad_count];
+    quad->kind = vertical ? HENKA_UI_DRAW_QUAD_GRADIENT_VERTICAL :
+        HENKA_UI_DRAW_QUAD_GRADIENT_HORIZONTAL;
+    quad->bounds = bounds;
+    quad->color = start;
+    quad->payload.gradient_end = end;
+    ++context->draw_quad_count;
+    return HENKA_SUCCESS;
+}
+
+static bool henka_ui_picker_bounds_valid(henka_ui_rect bounds)
+{
+    const double right = (double)bounds.x + (double)bounds.width;
+    const double bottom = (double)bounds.y + (double)bounds.height;
+    return henka_ui_rect_is_finite(bounds) && bounds.width >= 6.0f &&
+        bounds.height >= 6.0f && right <= (double)FLT_MAX &&
+        bottom <= (double)FLT_MAX && (float)right > bounds.x &&
+        (float)bottom > bounds.y;
+}
+
+static float henka_ui_picker_fraction(float pointer, float origin, float extent)
+{
+    const double fraction = ((double)pointer - (double)origin) / (double)extent;
+    return (float)fmax(0.0, fmin(1.0, fraction));
+}
+
+static henka_vec4 henka_ui_picker_hue(float hue)
+{
+    const float sector = hue * 6.0f;
+    const float x = 1.0f - fabsf(fmodf(sector, 2.0f) - 1.0f);
+    if (sector < 1.0f) return (henka_vec4){1.0f, x, 0.0f, 1.0f};
+    if (sector < 2.0f) return (henka_vec4){x, 1.0f, 0.0f, 1.0f};
+    if (sector < 3.0f) return (henka_vec4){0.0f, 1.0f, x, 1.0f};
+    if (sector < 4.0f) return (henka_vec4){0.0f, x, 1.0f, 1.0f};
+    if (sector < 5.0f) return (henka_vec4){x, 0.0f, 1.0f, 1.0f};
+    return (henka_vec4){1.0f, 0.0f, x, 1.0f};
+}
+
+static bool henka_ui_unit_color(henka_vec3 color)
+{
+    return isfinite(color.x) && isfinite(color.y) && isfinite(color.z) &&
+        color.x >= 0.0f && color.x <= 1.0f && color.y >= 0.0f && color.y <= 1.0f &&
+        color.z >= 0.0f && color.z <= 1.0f;
+}
+
+static float henka_ui_srgb_to_linear(float encoded)
+{
+    const double value = (double)encoded;
+    return (float)(value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4));
+}
+
+static float henka_ui_linear_to_srgb(float linear)
+{
+    const double value = (double)linear;
+    return (float)(value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1.0 / 2.4) - 0.055);
+}
+
+henka_result henka_ui_hsv_to_linear_rgb(henka_vec3 hsv, henka_vec3* out_rgb)
+{
+    if (!out_rgb || !henka_ui_unit_color(hsv)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_vec4 hue = henka_ui_picker_hue(hsv.x);
+    const float base = (1.0f - hsv.y) * hsv.z;
+    const float chroma = hsv.y * hsv.z;
+    const henka_vec3 candidate = {
+        henka_ui_srgb_to_linear(fminf(1.0f, base + chroma * hue.x)),
+        henka_ui_srgb_to_linear(fminf(1.0f, base + chroma * hue.y)),
+        henka_ui_srgb_to_linear(fminf(1.0f, base + chroma * hue.z))};
+    *out_rgb = candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_ui_linear_rgb_to_hsv(henka_vec3 rgb, henka_vec3* out_hsv)
+{
+    if (!out_hsv || !henka_ui_unit_color(rgb)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const float red = henka_ui_linear_to_srgb(rgb.x);
+    const float green = henka_ui_linear_to_srgb(rgb.y);
+    const float blue = henka_ui_linear_to_srgb(rgb.z);
+    const float maximum = fmaxf(red, fmaxf(green, blue));
+    const float minimum = fminf(red, fminf(green, blue));
+    const float chroma = maximum - minimum;
+    henka_vec3 candidate = {0.0f, 0.0f, maximum};
+    if (chroma > 0.0f)
+    {
+        if (maximum == red) candidate.x = (green - blue) / chroma;
+        else if (maximum == green) candidate.x = 2.0f + (blue - red) / chroma;
+        else candidate.x = 4.0f + (red - green) / chroma;
+        candidate.x /= 6.0f;
+        if (candidate.x < 0.0f) candidate.x += 1.0f;
+        candidate.y = chroma / maximum;
+    }
+    *out_hsv = candidate;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_ui_hsv_picker(
+    henka_ui_context* context, const char* sv_id, const char* hue_id,
+    henka_ui_rect sv_bounds, henka_ui_rect hue_bounds,
+    henka_vec3* hsv, bool* out_changed)
+{
+    henka_ui_draw_checkpoint checkpoint;
+    henka_ui_interaction_state sv_interaction = {0};
+    henka_ui_interaction_state hue_interaction = {0};
+    henka_vec3 candidate;
+    henka_vec2 pointer;
+    henka_result result;
+    const henka_vec4 white = {1.0f, 1.0f, 1.0f, 1.0f};
+    const henka_vec4 black = {0.0f, 0.0f, 0.0f, 1.0f};
+    const henka_vec4 transparent_black = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (out_changed != NULL) *out_changed = false;
+    if (context == NULL || !context->frame_active || hsv == NULL ||
+        out_changed == NULL || !henka_ui_id_is_valid(sv_id) ||
+        !henka_ui_id_is_valid(hue_id) || strcmp(sv_id, hue_id) == 0 ||
+        !henka_ui_picker_bounds_valid(sv_bounds) || !henka_ui_picker_bounds_valid(hue_bounds) ||
+        !henka_ui_unit_color(*hsv) ||
+        !((double)sv_bounds.x + sv_bounds.width < hue_bounds.x ||
+          (double)hue_bounds.x + hue_bounds.width < sv_bounds.x ||
+          (double)sv_bounds.y + sv_bounds.height < hue_bounds.y ||
+          (double)hue_bounds.y + hue_bounds.height < sv_bounds.y))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!context->visible) return HENKA_SUCCESS;
+    pointer = henka_ui_get_mouse_position(context);
+    if (!henka_ui_vec2_is_finite(pointer)) return HENKA_ERROR_INVALID_ARGUMENT;
+    candidate = *hsv;
+    henka_ui_capture_checkpoint(context, &checkpoint);
+    result = henka_ui_custom_interaction(context, sv_id,
+        henka_ui_rect_contains(sv_bounds, pointer), true, &sv_interaction);
+    if (result == HENKA_SUCCESS)
+        result = henka_ui_custom_interaction(context, hue_id,
+            henka_ui_rect_contains(hue_bounds, pointer), true, &hue_interaction);
+    if (sv_interaction.active || sv_interaction.pressed)
+    {
+        candidate.y = henka_ui_picker_fraction(pointer.x, sv_bounds.x, sv_bounds.width);
+        candidate.z = 1.0f - henka_ui_picker_fraction(pointer.y, sv_bounds.y, sv_bounds.height);
+    }
+    if (hue_interaction.active || hue_interaction.pressed)
+        candidate.x = henka_ui_picker_fraction(pointer.y, hue_bounds.y, hue_bounds.height);
+    if (result == HENKA_SUCCESS)
+        result = henka_ui_overlay_linear_gradient(context, sv_bounds, white,
+            henka_ui_picker_hue(candidate.x), false);
+    if (result == HENKA_SUCCESS)
+        result = henka_ui_overlay_linear_gradient(context, sv_bounds, transparent_black, black, true);
+    for (unsigned int segment = 0U; segment < 6U && result == HENKA_SUCCESS; ++segment)
+    {
+        const float first = (float)segment / 6.0f;
+        const float last = (float)(segment + 1U) / 6.0f;
+        const float y0 = (float)((double)hue_bounds.y + (double)hue_bounds.height * first);
+        const float y1 = (float)((double)hue_bounds.y + (double)hue_bounds.height * last);
+        result = henka_ui_overlay_linear_gradient(context,
+            (henka_ui_rect){hue_bounds.x, y0, hue_bounds.width, y1-y0},
+            henka_ui_picker_hue(first), henka_ui_picker_hue(last), true);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        const float diameter = fminf(10.0f, fminf(sv_bounds.width, sv_bounds.height));
+        const henka_ui_rect marker = {
+            sv_bounds.x + candidate.y * (sv_bounds.width - diameter),
+            sv_bounds.y + (1.0f - candidate.z) * (sv_bounds.height - diameter),
+            diameter, diameter};
+        result = henka_ui_push_border(context, marker, 2.0f, black);
+        if (result == HENKA_SUCCESS)
+            result = henka_ui_push_border(context,
+                (henka_ui_rect){marker.x+1.0f, marker.y+1.0f, diameter-2.0f, diameter-2.0f},
+                1.0f, white);
+    }
+    if (result == HENKA_SUCCESS)
+    {
+        const henka_ui_rect marker = {hue_bounds.x,
+            hue_bounds.y + candidate.x * (hue_bounds.height - 4.0f), hue_bounds.width, 4.0f};
+        result = henka_ui_overlay_rect(context, marker, black);
+        if (result == HENKA_SUCCESS)
+            result = henka_ui_overlay_rect(context,
+                (henka_ui_rect){marker.x, marker.y+1.0f, marker.width, 2.0f}, white);
+    }
+    if (result != HENKA_SUCCESS)
+    {
+        henka_ui_restore_checkpoint(context, &checkpoint);
+        return result;
+    }
+    *out_changed = candidate.x != hsv->x || candidate.y != hsv->y || candidate.z != hsv->z;
+    *hsv = candidate;
+    return HENKA_SUCCESS;
 }
 
 henka_result henka_ui_overlay_line(henka_ui_context* context, henka_vec2 start, henka_vec2 end, float thickness, henka_vec4 color)

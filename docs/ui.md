@@ -2,6 +2,20 @@
 
 > **Status:** Engine-owned UI foundation with a docked and detachable Sandbox workspace
 
+The native ordered quad stream also exposes a linear RGBA gradient primitive.
+Horizontal and vertical gradients use the existing interpolated vertex path
+with six vertices, preserving normal glyph and solid submission order and
+without allocating a tiled color texture. This is a presentation foundation
+for interactive material color authoring. The draft-only HSV control adds a
+saturation/value field and six-segment hue strip, with pointer capture that
+clamps to the selected area until release. UI allocation failure rolls back
+both queued drawing and the caller-owned draft. This is a reusable pointer
+control, not yet a completed material editor. Explicit normalized linear RGB
+and display-space HSV conversion uses the piecewise sRGB transfer function,
+rejects HDR input rather than clipping it, and leaves alpha caller-owned.
+Exact numeric/keyboard entry, material binding, alpha preservation and
+Apply/Cancel remain separate consumer acceptance gates.
+
 Henka includes a small in-window UI layer used by the Sandbox for inspection, controls, diagnostics, and authoring surfaces.
 
 ## Contents
