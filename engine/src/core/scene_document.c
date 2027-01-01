@@ -1836,10 +1836,12 @@ henka_result henka_scene_document_add_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (candidate.parent_id != HENKA_INVALID_SCENE_DOCUMENT_ID &&
-        henka_scene_document_find_index(document->storage, candidate.parent_id) == SIZE_MAX)
+    if (candidate.parent_id != HENKA_INVALID_SCENE_DOCUMENT_ID)
     {
-        return HENKA_ERROR_INVALID_ARGUMENT;
+        const size_t parent_index = henka_scene_document_find_index(document->storage, candidate.parent_id);
+        if (parent_index == SIZE_MAX || henka_scene_parent_transform_validate(
+                document->storage->objects[parent_index].transform) != HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
     }
     for (behavior_index = 0U; behavior_index < candidate.behavior_count; ++behavior_index)
     {
@@ -1969,11 +1971,21 @@ henka_result henka_scene_document_set_object(
     {
         return result;
     }
+    if (object->parent_id != HENKA_INVALID_SCENE_DOCUMENT_ID)
+    {
+        const size_t parent_index = henka_scene_document_find_index(document->storage, object->parent_id);
+        if (parent_index == SIZE_MAX || henka_scene_parent_transform_validate(
+                document->storage->objects[parent_index].transform) != HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
     for (size_t other_index = 0U;
          other_index < document->storage->object_count;
          ++other_index)
     {
         const henka_scene_document_object* other = &document->storage->objects[other_index];
+        if (other->parent_id == object->id &&
+            henka_scene_parent_transform_validate(object->transform) != HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
         if (other_index == index)
         {
             continue;
@@ -4464,8 +4476,16 @@ henka_result henka_scene_document_save_file(
      * publish a new scene that runtime presentation is guaranteed to reject. */
     for (size_t index = 0U; index < document->storage->object_count; ++index)
     {
-        result = henka_scene_transform_validate(document->storage->objects[index].transform);
+        const henka_scene_document_object* object = &document->storage->objects[index];
+        result = henka_scene_transform_validate(object->transform);
         if (result != HENKA_SUCCESS) return result;
+        if (object->parent_id != HENKA_INVALID_SCENE_DOCUMENT_ID)
+        {
+            const size_t parent_index = henka_scene_document_find_index(document->storage, object->parent_id);
+            if (parent_index == SIZE_MAX || henka_scene_parent_transform_validate(
+                    document->storage->objects[parent_index].transform) != HENKA_SUCCESS)
+                return HENKA_ERROR_INVALID_ARGUMENT;
+        }
     }
     result = henka_path_resolve_confined(project_root, relative_path, &path);
     if (result != HENKA_SUCCESS)

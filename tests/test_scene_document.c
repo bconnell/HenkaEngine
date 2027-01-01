@@ -3155,8 +3155,82 @@ static bool test_scene_document_particle_scatter(void)
     return true;
 }
 
+static void test_scene_document_parent_pose_admission(void)
+{
+    henka_scene_document* document = NULL;
+    henka_scene* scene = NULL;
+    henka_scene_document_object parent = henka_scene_document_object_default();
+    henka_scene_document_object child = henka_scene_document_object_default();
+    henka_scene_document_object observed;
+    henka_scene_document_id parent_id = 0U, child_id = 99U;
+    assert(henka_scene_document_create(&document) == HENKA_SUCCESS);
+    assert(henka_scene_create(&scene) == HENKA_SUCCESS);
+    (void)snprintf(parent.name,sizeof(parent.name),"Parent scale test");
+    (void)snprintf(child.name,sizeof(child.name),"Child scale test");
+    parent.transform.scale = (henka_vec3){2.0f,1.0f,2.0f};
+    assert(henka_scene_document_add_object(document,&parent,&parent_id)==HENKA_SUCCESS);
+    const henka_entity runtime_parent=henka_scene_create_entity(scene);
+    const henka_entity runtime_child=henka_scene_create_entity(scene);
+    assert(runtime_parent!=HENKA_INVALID_ENTITY && runtime_child!=HENKA_INVALID_ENTITY);
+    assert(henka_scene_set_entity_transform(scene,runtime_parent,parent.transform)==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_parent(scene,runtime_child,runtime_parent,HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_ERROR_INVALID_ARGUMENT);
+    child.parent_id=parent_id;
+    assert(henka_scene_document_add_object(document,&child,&child_id)==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(child_id==99U && henka_scene_document_get_object_count(document)==1U);
+    assert(henka_scene_document_get_object(document,parent_id,&parent)==HENKA_SUCCESS);
+    parent.transform.scale=(henka_vec3){-2.0f,2.0f,2.0f};
+    assert(henka_scene_document_set_object(document,&parent)==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_transform(scene,runtime_parent,parent.transform)==HENKA_SUCCESS);
+    assert(henka_scene_set_entity_parent(scene,runtime_child,runtime_parent,HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    child.transform.scale=(henka_vec3){3.0f,1.0f,2.0f}; /* nonuniform leaf remains valid */
+    assert(henka_scene_document_add_object(document,&child,&child_id)==HENKA_SUCCESS);
+    assert(child_id==parent_id+1U);
+    parent.transform.scale=(henka_vec3){2.0f,1.0f,2.0f};
+    assert(henka_scene_document_set_object(document,&parent)==HENKA_ERROR_INVALID_ARGUMENT);
+    assert(henka_scene_document_get_object(document,parent_id,&observed)==HENKA_SUCCESS);
+    assert(observed.transform.scale.x==-2.0f && observed.transform.scale.y==2.0f);
+    assert(henka_scene_document_get_object(document,child_id,&observed)==HENKA_SUCCESS);
+    assert(observed.parent_id==parent_id && observed.transform.scale.x==3.0f);
+    /* A historically serialized nonuniform parent remains readable, but
+     * Save must not replace a valid scene until the parent is repaired. */
+    {
+        const char* historical_path="build/test_tmp/scene_document_parent_pose_legacy.hscene";
+        const char* target_path="build/test_tmp/scene_document_parent_pose_target.hscene";
+        henka_scene_document* historical=NULL;
+        henka_scene_document* target=NULL;
+        assert(henka_scene_document_create(&historical)==HENKA_SUCCESS);
+        assert(henka_scene_document_create(&target)==HENKA_SUCCESS);
+        assert(henka_scene_document_save_file(document,".",historical_path)==HENKA_SUCCESS);
+        assert(henka_scene_document_save_file(document,".",target_path)==HENKA_SUCCESS);
+        assert(test_scene_document_patch_u32_and_checksum(historical_path,
+            40L+2L*(long)sizeof(uint64_t)+(long)sizeof(uint32_t)+(long)sizeof(uint16_t)+
+            (long)strlen(parent.name)+8L*(long)sizeof(uint32_t),UINT32_C(0x3f800000)));
+        assert(henka_scene_document_load_file(historical,".",historical_path)==HENKA_SUCCESS);
+        assert(henka_scene_document_get_object(historical,parent_id,&observed)==HENKA_SUCCESS);
+        assert(observed.transform.scale.x==-2.0f && observed.transform.scale.y==1.0f);
+        assert(henka_scene_document_save_file(historical,".",target_path)==HENKA_ERROR_INVALID_ARGUMENT);
+        assert(henka_scene_document_load_file(target,".",target_path)==HENKA_SUCCESS);
+        assert(henka_scene_document_get_object(target,parent_id,&observed)==HENKA_SUCCESS);
+        assert(observed.transform.scale.y==2.0f);
+        assert(henka_scene_document_get_object(historical,parent_id,&observed)==HENKA_SUCCESS);
+        observed.transform.scale.y=2.0f;
+        assert(henka_scene_document_set_object(historical,&observed)==HENKA_SUCCESS);
+        assert(henka_scene_document_save_file(historical,".",historical_path)==HENKA_SUCCESS);
+        assert(henka_scene_document_load_file(target,".",historical_path)==HENKA_SUCCESS);
+        assert(henka_scene_document_get_object(target,parent_id,&observed)==HENKA_SUCCESS);
+        assert(observed.transform.scale.x==-2.0f && observed.transform.scale.y==2.0f);
+        henka_scene_document_destroy(target);
+        henka_scene_document_destroy(historical);
+        assert(remove(historical_path)==0);
+        assert(remove(target_path)==0);
+    }
+    henka_scene_destroy(scene);
+    henka_scene_document_destroy(document);
+}
+
 int main(void)
 {
+    test_scene_document_parent_pose_admission();
     if(!test_scene_document_particle_scatter())return 1;
     if(!test_scene_document_dynamic_inventory())return 1;
     if(!test_scene_document_oriented_box())return 1;
