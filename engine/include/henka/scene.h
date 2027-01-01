@@ -484,6 +484,13 @@ henka_result henka_scene_get_entity_child_at_index(
     henka_entity parent,
     size_t index,
     henka_entity* out_child);
+/* O(1) traversal of the same deterministic sibling order as child_at_index.
+ * End of a live sibling list returns HENKA_SUCCESS with HENKA_INVALID_ENTITY.
+ * Invalid/stale input clears the output and returns an error. */
+henka_result henka_scene_get_entity_next_sibling(
+    const henka_scene* scene,
+    henka_entity entity,
+    henka_entity* out_next);
 /* Reparents a subtree transactionally. KEEP_LOCAL preserves the child's local
  * transform; KEEP_WORLD preserves its current world transform. The bounded
  * v1 TRS model rejects parent scales that would require shear representation. */

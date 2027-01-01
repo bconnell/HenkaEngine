@@ -598,6 +598,31 @@ henka_result sandbox3d_game_authoring_interact(
 henka_result sandbox3d_game_authoring_play_native_clip(
     sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
     size_t slot,henka_skeletal_playback mode);
+#include "gait_profile.h"
+/* Read a committed model-space joint for contact and attachments. */
+henka_result sandbox3d_game_authoring_get_native_joint_model(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id actor,
+    size_t joint,henka_mat4* out);
+henka_result sandbox3d_game_authoring_bind_gait(sandbox3d_game_authoring* authoring,
+    henka_scene_document_id actor,const sandbox3d_gait_profile* profile);
+/* Fade an activated actor to a saved slot from its Play snapshot, starting
+ * at destination time zero. Nested fades are rejected. State reports the
+ * source slot until the final fixed tick commits the destination mesh. */
+henka_result sandbox3d_game_authoring_transition_native_clip(
+    sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    size_t slot,henka_skeletal_playback mode,uint64_t fade_ms);
+typedef struct sandbox3d_native_fade
+{
+    size_t target_slot;
+    uint64_t target_phase_ms;
+    uint64_t elapsed_ms;
+    uint64_t duration_ms;
+} sandbox3d_native_fade;
+
+/* True only for a pending fade. A false result clears a supplied output. */
+bool sandbox3d_game_authoring_get_native_fade(
+    const sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
+    sandbox3d_native_fade* out);
 henka_result sandbox3d_game_authoring_get_native_clip_state(
     const sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
     size_t* out_slot,uint64_t* out_phase,bool* out_playing);

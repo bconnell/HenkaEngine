@@ -453,6 +453,13 @@ New/remapped owners, active edit gestures, unsupported bodies, contacts,
 joints or transforms/bounds changed on an unlisted linked body are rejected
 before publication. Broader structural and contact reconciliation remain open.
 
+Explicit renderer material scalar overrides use the same value projection and
+validation contract as the runtime material. Unsupported values (including
+roughness below the current numerical microfacet floor of 0.045) fail before
+a scene is published instead of saving a scene that cannot subsequently play.
+Inactive legacy scalar snapshots remain non-authoritative; the engine does
+not silently clamp an authored override or change its intended appearance.
+
 HSCN v37 persists the native material-metadata triangle collider combination; v36 separately persists optional spotlight upper cutoff by stable light ID, otherwise preserving the earlier content-dependent writer versions. HSCN v35 persists static native-source triangle colliders using the existing physics record. HSCN v34 persists custom texture descriptors on material instance overrides. HSCN v33 persists opt-in hinged-door motion configuration and explicit oriented-box collider configuration, including a disabled authored oriented-box shape, as well as v31 decorative interaction proxy parent identities and v30 authored initial precipitation and the v29 extended local lights, lunar phase, cloud and aerial perspective values alongside the bounded scene-level name, parent IDs, an
 optional authored scene camera, the value-owned
 Character Controller component, pointer-free inline renderer material state,

@@ -792,6 +792,53 @@ static henka_result henka_scene_document_validate_particle2d(const henka_scene_d
     return henka_particle2d_validate_source(&o->particle2d,&source,&maximum);
 }
 
+henka_result henka_scene_document_overlay_material_values(
+    const henka_scene_document_renderer* renderer,
+    henka_material* in_out_material)
+{
+    if (renderer == NULL || in_out_material == NULL)
+    {
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    in_out_material->type = renderer->material_type;
+    in_out_material->base_color_uv_set = renderer->base_color_uv_set;
+    in_out_material->normal_uv_set = renderer->normal_uv_set;
+    in_out_material->metallic_roughness_uv_set = renderer->metallic_roughness_uv_set;
+    in_out_material->occlusion_uv_set = renderer->occlusion_uv_set;
+    in_out_material->emissive_uv_set = renderer->emissive_uv_set;
+    in_out_material->transmission_uv_set = renderer->transmission_uv_set;
+    in_out_material->thickness_uv_set = renderer->thickness_uv_set;
+    in_out_material->base_color = renderer->base_color;
+    in_out_material->metallic = renderer->metallic;
+    in_out_material->roughness = renderer->roughness;
+    in_out_material->emissive_color = renderer->emissive;
+    in_out_material->emissive_strength = renderer->emissive_strength;
+    in_out_material->specular_factor = renderer->specular_factor;
+    in_out_material->specular_color = renderer->specular_color;
+    in_out_material->ior = renderer->ior;
+    in_out_material->transmission = renderer->transmission;
+    in_out_material->thickness = renderer->thickness;
+    in_out_material->attenuation_distance = renderer->attenuation_distance;
+    in_out_material->attenuation_color = renderer->attenuation_color;
+    in_out_material->subsurface = renderer->subsurface;
+    in_out_material->subsurface_color = renderer->subsurface_color;
+    in_out_material->normal_scale = renderer->normal_scale;
+    in_out_material->occlusion_strength = renderer->occlusion_strength;
+    in_out_material->clearcoat = renderer->clearcoat;
+    in_out_material->clearcoat_roughness = renderer->clearcoat_roughness;
+    in_out_material->alpha_cutoff = renderer->alpha_cutoff;
+    in_out_material->alpha_mode = renderer->alpha_mode;
+    in_out_material->use_texture = renderer->use_texture;
+    in_out_material->use_lighting = renderer->use_lighting;
+    in_out_material->depth_test = renderer->depth_test;
+    in_out_material->double_sided = renderer->double_sided;
+    in_out_material->cast_shadows = renderer->cast_shadows;
+    in_out_material->receive_shadows = renderer->receive_shadows;
+    in_out_material->sheen_color = renderer->sheen_color;
+    in_out_material->sheen_roughness = renderer->sheen_roughness;
+    return HENKA_SUCCESS;
+}
+
 const char* henka_scene_document_renderer_texture_path(
     const henka_scene_document_renderer* renderer, uint32_t bit)
 {
@@ -969,6 +1016,17 @@ static henka_result henka_scene_document_validate_object(
         renderer->sheen_roughness < 0.045f || renderer->sheen_roughness > 1.0f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+
+    /* An explicit scalar override must be admissible by the runtime which
+     * consumes it. Keep resource/identity checks separate and preserve
+     * inactive legacy scalar snapshots without treating them as overrides. */
+    if (renderer->material_override)
+    {
+        henka_material projected=henka_material_default();
+        if (henka_scene_document_overlay_material_values(renderer,&projected)!=HENKA_SUCCESS ||
+            henka_material_validate_values(&projected)!=HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
     if(renderer->material_type==HENKA_MATERIAL_TYPE_PARTICLE_SCATTER &&

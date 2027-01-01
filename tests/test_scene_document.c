@@ -2957,6 +2957,51 @@ done:
 #undef DOOR_CHECK
 }
 
+static bool test_explicit_material_value_admission(void)
+{
+    henka_scene_document *doc=NULL,*baseline=NULL;
+    henka_scene_document_object source=henka_scene_document_object_default(),candidate;
+    henka_scene_document_id id=0;
+    bool same=false,ok=false;
+    const size_t allocations=henka_memory_get_allocation_count();
+#define MAT_DOC_CHECK(c) do{if(!(c)){fprintf(stderr,"explicit material admission line %d: %s\n",__LINE__,#c);goto mat_doc_done;}}while(0)
+    MAT_DOC_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    MAT_DOC_CHECK(henka_scene_document_create(&baseline)==HENKA_SUCCESS);
+    source.renderer.material_override=true;
+    MAT_DOC_CHECK(henka_scene_document_add_object(doc,&source,&id)==HENKA_SUCCESS);
+    MAT_DOC_CHECK(henka_scene_document_get_object(doc,id,&source)==HENKA_SUCCESS);
+    MAT_DOC_CHECK(henka_scene_document_copy(baseline,doc)==HENKA_SUCCESS);
+    candidate=source;candidate.renderer.roughness=.04f;
+    MAT_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=source;candidate.renderer.base_color.x=1.01f;
+    MAT_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=source;candidate.renderer.emissive.y=-.01f;
+    MAT_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=source;candidate.renderer.emissive_strength=101.0f;
+    MAT_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    MAT_DOC_CHECK(henka_scene_document_content_equal(doc,baseline,&same)==HENKA_SUCCESS&&same);
+    candidate=source;candidate.renderer.roughness=.045f;candidate.renderer.ior=1.333f;
+    candidate.renderer.transmission=1.0f;candidate.renderer.thickness=.017f;
+    henka_material projected=henka_material_default();
+    static const char owner_name[]="Borrowed material name";
+    projected.name=owner_name;
+    MAT_DOC_CHECK(henka_scene_document_overlay_material_values(&candidate.renderer,&projected)==HENKA_SUCCESS);
+    MAT_DOC_CHECK(projected.name==owner_name && projected.roughness==candidate.renderer.roughness &&
+        projected.transmission==candidate.renderer.transmission &&
+        projected.ior==candidate.renderer.ior && projected.thickness==candidate.renderer.thickness &&
+        henka_material_validate_values(&projected)==HENKA_SUCCESS);
+    MAT_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_SUCCESS);
+    /* Legacy inactive scalar snapshots remain opaque data: these values
+       do not own runtime material presentation when override is disabled. */
+    candidate=source;candidate.renderer.material_override=false;candidate.renderer.roughness=.04f;
+    MAT_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_SUCCESS);
+    ok=true;
+mat_doc_done:
+    henka_scene_document_destroy(baseline);henka_scene_document_destroy(doc);
+    return ok&&henka_memory_get_allocation_count()==allocations;
+#undef MAT_DOC_CHECK
+}
+
 static bool test_native_static_mesh_document(void)
 {
     const char* path="test-native-static-mesh.hscene";
@@ -3116,6 +3161,7 @@ int main(void)
     if(!test_scene_document_dynamic_inventory())return 1;
     if(!test_scene_document_oriented_box())return 1;
     if(!test_scene_document_hinged_door())return 1;
+    if(!test_explicit_material_value_admission())return 1;
     if(!test_native_static_mesh_document())return 1;
     if(!test_scene_document_extended_lights())return 1;
     if(!test_scene_document_spot_cutoff())return 1;

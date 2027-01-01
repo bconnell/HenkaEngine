@@ -599,7 +599,7 @@ void henka_test_sandbox3d_editor_layout(void)
             const henka_ui_rect* actions;
             const henka_ui_rect* hierarchy;
             const henka_ui_rect* footer;
-            henka_ui_rect scene_name_controls[3];
+            henka_ui_rect scene_name_controls[5];
             size_t control_index;
             size_t other_control_index;
 
@@ -618,6 +618,22 @@ void henka_test_sandbox3d_editor_layout(void)
             scene_name_controls[0] = scene_objects_layout.scene_name_label;
             scene_name_controls[1] = scene_objects_layout.scene_name_field;
             scene_name_controls[2] = scene_objects_layout.scene_name_apply;
+            scene_name_controls[3] = scene_objects_layout.search_clear;
+            scene_name_controls[4] = scene_objects_layout.search_field;
+            HENKA_TEST_ASSERT(scene_objects_layout.search_clear.width >= 32.0f);
+            HENKA_TEST_ASSERT(scene_objects_layout.search_field.width >= 32.0f);
+            HENKA_TEST_ASSERT(henka_test_rect_is_contained(panel,
+                scene_objects_layout.search_label));
+            HENKA_TEST_ASSERT(!henka_test_rects_overlap(
+                scene_objects_layout.search_label, scene_objects_layout.search_field));
+            HENKA_TEST_ASSERT(!henka_test_rects_overlap(
+                scene_objects_layout.search_label, scene_objects_layout.search_clear));
+            if (panel_index == 1U)
+            {
+                HENKA_TEST_ASSERT(!henka_test_rect_is_empty(
+                    scene_objects_layout.search_label));
+            }
+            HENKA_TEST_ASSERT(scene_objects_layout.search_field.height >= 28.0f);
             HENKA_TEST_ASSERT(henka_test_rect_is_contained(panel, *actions));
             HENKA_TEST_ASSERT(henka_test_rect_is_contained(panel, *hierarchy));
             HENKA_TEST_ASSERT(henka_test_rect_is_contained(panel, *footer));
@@ -3260,9 +3276,34 @@ void henka_test_sandbox3d_editor_layout(void)
         HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_is_valid(&frame));
         HENKA_TEST_ASSERT(frame.scene_frame.width > 0.0f);
         HENKA_TEST_ASSERT(frame.scene_frame.height > 0.0f);
-        HENKA_TEST_ASSERT(frame.scene_viewport.width > 0);
-        HENKA_TEST_ASSERT(frame.scene_viewport.height > 0);
+        /* A fresh laptop workspace reserves a useful viewport without
+         * hiding the hierarchy or shrinking the inspector below its normal
+         * minimum width. Stored user widths are tested separately. */
+        HENKA_TEST_ASSERT(frame.scene_viewport.width >= 600);
+        HENKA_TEST_ASSERT(frame.scene_viewport.height >= 550);
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_panel_rect(
+            &frame, SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS).width >= 260.0f);
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_panel_rect(
+            &frame, SANDBOX3D_WORKSPACE_PANEL_OBJECT_DETAILS).width >= 344.0f);
         HENKA_TEST_ASSERT(frame.scene_header.height >= 30.0f);
+        {
+            sandbox3d_editor_frame_layout layout_without_debug;
+            sandbox3d_editor_layout_visibility without_debug = visibility;
+            sandbox3d_workspace_model saved_layout = workspace;
+            without_debug.debug_strip_visible = false;
+            HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_build(
+                ui, &workspace, &without_debug, 1280, 720,
+                &layout_without_debug) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(layout_without_debug.scene_viewport.width >= 600);
+            HENKA_TEST_ASSERT(layout_without_debug.scene_viewport.height >= 600);
+            saved_layout.left_dock_width = 320.0f;
+            saved_layout.right_dock_width = 540.0f;
+            HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_build(
+                ui, &saved_layout, &visibility, 1280, 720,
+                &layout_without_debug) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(saved_layout.left_dock_width, 320.0f, 0.01f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(saved_layout.right_dock_width, 540.0f, 0.01f);
+        }
         HENKA_TEST_ASSERT(
             frame.scene_viewport.y >= (int)ceilf(
                 frame.scene_frame.y + frame.scene_header.height + 8.0f));

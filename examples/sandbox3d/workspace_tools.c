@@ -1511,8 +1511,10 @@ void sandbox3d_workspace_model_reset(sandbox3d_workspace_model* model)
     model->right_dock_panels[1] = SANDBOX3D_WORKSPACE_PANEL_UTILITY;
     model->left_dock_panel_count = 2U;
     model->right_dock_panel_count = 2U;
-    model->left_dock_width = 320.0f;
-    model->right_dock_width = 540.0f;
+    /* Fresh/reset workspaces prioritize the scene on laptop displays. The
+     * persisted widths and custom layout slots remain independent. */
+    model->left_dock_width = 280.0f;
+    model->right_dock_width = 344.0f;
     model->ui_scale = 1.0f;
     model->hovered_panel = SANDBOX3D_WORKSPACE_PANEL_NONE;
     model->keyboard_focus_panel = SANDBOX3D_WORKSPACE_PANEL_NONE;

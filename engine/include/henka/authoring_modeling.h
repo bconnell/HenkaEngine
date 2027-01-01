@@ -63,6 +63,8 @@ typedef struct henka_authoring_modeling_report
 
 /* Bounded authoring constructors and topology tools. Every operation edits a
  * candidate mesh and commits only after the resulting topology validates. */
+/* Creates an XZ sheet with its front normal along +Y, matching the
+ * runtime plane and native grid. Existing stored meshes retain their winding. */
 henka_result henka_authoring_mesh_create_plane(
     const henka_authoring_mesh_desc* desc,
     float width,
@@ -166,6 +168,10 @@ henka_result henka_authoring_mesh_flip_faces(
     const henka_authoring_face_id* face_ids,
     size_t face_count,
     henka_authoring_modeling_report* out_report);
+/* Face and connected-region extrusion preserve the source face-local cap
+ * chart. Generated walls extend their authoritative source edge UV at the
+ * same local texel density and actual height; a collapsed source edge gets
+ * its own metre-space wall chart without changing source/cap UVs. */
 henka_result henka_authoring_mesh_extrude_face(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id,
@@ -183,12 +189,16 @@ henka_result henka_authoring_mesh_extrude_face_region(
     size_t face_count,
     float distance,
     henka_authoring_modeling_report* out_report);
+/* Creates an inner planar face and connecting ring. The factor in (0,1)
+ * scales both positions and per-corner UVs about their source face centers;
+ * unchanged outer corners retain their original face-local UVs. */
 henka_result henka_authoring_mesh_inset_face(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id,
     float factor,
     henka_authoring_face_id* out_face_id);
 /* Insets a bounded unique selection of simple planar faces transactionally.
+ * Each face retains its independent UV chart, including shared-edge seams.
  * Selected faces may be disconnected or may share exactly one complete
  * existing edge. Vertex-only, ambiguous multi-edge, duplicate, invalid, and
  * capacity-invalid selections fail without changing the source mesh. */
@@ -538,6 +548,9 @@ henka_result henka_authoring_mesh_extrude_loose_vertices(
  * UV/material metadata is inherited by the new endpoints and face. The
  * operation is transactional and rejects face-backed edges, mismatched
  * endpoint material regions, degenerate offsets, and capacity exhaustion. */
+/* A generated loose-edge wall uses the source edge UV scale and measured
+ * longitudinal/perpendicular displacement, or an independent metre-space
+ * chart when the original edge has no usable UV length. */
 henka_result henka_authoring_mesh_extrude_loose_edge(
     henka_authoring_mesh* mesh,
     henka_authoring_edge_id edge_id,

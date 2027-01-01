@@ -965,6 +965,71 @@ cleanup:
     return result ? 1 : fail("face move rejects adjacent face collapse");
 }
 
+static int test_authoring_plane_front_winding(void)
+{
+    const henka_authoring_mesh_desc desc = {16U, 32U, 16U, 4U};
+    const size_t baseline = henka_memory_get_allocation_count();
+    const henka_authoring_vertex_id endpoints[4][2] = {{1U, 2U}, {2U, 3U}, {3U, 4U}, {4U, 1U}};
+    henka_authoring_mesh* plane = NULL;
+    henka_authoring_mesh* grid = NULL;
+    henka_vec3 plane_normal = {0};
+    henka_vec3 grid_normal = {0};
+    henka_authoring_render_vertex vertices[4];
+    uint32_t indices[6];
+    henka_authoring_render_data render = {vertices, 4U, 0U, indices, 6U, 0U, NULL, 0U, 0U};
+    bool valid = false;
+
+    if (henka_authoring_mesh_create_plane(&desc, 2.0f, 3.0f, &plane) != HENKA_SUCCESS ||
+        henka_authoring_mesh_create_grid(&desc, 2.0f, 3.0f, 1U, 1U, &grid) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face_normal(plane, 1U, &plane_normal) != HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face_normal(grid, 1U, &grid_normal) != HENKA_SUCCESS ||
+        plane_normal.x != 0.0f || plane_normal.y != 1.0f || plane_normal.z != 0.0f ||
+        grid_normal.x != 0.0f || grid_normal.y != 1.0f || grid_normal.z != 0.0f ||
+        henka_authoring_mesh_evaluate(plane, &render) != HENKA_SUCCESS ||
+        render.vertex_count != 4U || render.index_count != 6U)
+    {
+        goto cleanup;
+    }
+    for (size_t i = 0U; i < render.index_count; i += 3U)
+    {
+        if (indices[i] >= render.vertex_count || indices[i + 1U] >= render.vertex_count ||
+            indices[i + 2U] >= render.vertex_count)
+        {
+            goto cleanup;
+        }
+        const henka_vec3 a = vertices[indices[i]].position;
+        const henka_vec3 b = vertices[indices[i + 1U]].position;
+        const henka_vec3 c = vertices[indices[i + 2U]].position;
+        const float cross_y = (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z);
+        if (!(cross_y > 0.0f))
+        {
+            goto cleanup;
+        }
+    }
+    for (size_t i = 0U; i < render.vertex_count; ++i)
+    {
+        const henka_authoring_render_vertex v = vertices[i];
+        const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(
+            plane, (henka_authoring_edge_id)(i + 1U));
+        if (v.normal.x != 0.0f || v.normal.y != 1.0f || v.normal.z != 0.0f ||
+            !(fabsf(v.uv.x - (v.position.x / 2.0f + 0.5f)) <= 0.000001f) ||
+            !(fabsf(v.uv.y - (v.position.z / 3.0f + 0.5f)) <= 0.000001f) ||
+            edge == NULL ||
+            !((edge->vertices[0] == endpoints[i][0] && edge->vertices[1] == endpoints[i][1]) ||
+              (edge->vertices[1] == endpoints[i][0] && edge->vertices[0] == endpoints[i][1])))
+        {
+            goto cleanup;
+        }
+    }
+    valid = true;
+
+cleanup:
+    henka_authoring_mesh_destroy(plane);
+    henka_authoring_mesh_destroy(grid);
+    return valid && henka_memory_get_allocation_count() == baseline ?
+        1 : fail("authoring plane front winding");
+}
+
 static int test_evaluation_failure_clears_output_counts(void)
 {
     const henka_authoring_mesh_desc desc = {4U, 4U, 1U, 4U};
@@ -1004,6 +1069,174 @@ static int test_evaluation_failure_clears_output_counts(void)
 cleanup:
     henka_authoring_mesh_destroy(mesh);
     return result ? 1 : fail("evaluation failure output state");
+}
+
+/* Inset/bevel must retain the projected chart scale and independent
+ * per-face UV seams. The shared outer vertices deliberately have unrelated
+ * vertex UVs; per-corner values own both adjacent charts. */
+static int test_inset_bevel_uv_density(void)
+{
+    const henka_authoring_mesh_desc desc={64U,128U,64U,8U};
+    const henka_vec3 points[]={{-2,0,-1},{-2,0,1},{0,0,1},{0,0,-1},{2,0,1},{2,0,-1}};
+    henka_authoring_mesh *base=NULL,*candidate=NULL;
+    henka_authoring_vertex_id vertices[6];
+    henka_authoring_face_id faces[2],inner[2];
+    const size_t baseline=henka_memory_get_allocation_count();
+    bool ok=false;
+#define INSET_UV_CHECK(c) do { if (!(c)) { fprintf(stderr,"inset UV line %d: %s\n",__LINE__,#c);goto inset_uv_done; } } while(0)
+    INSET_UV_CHECK(henka_authoring_mesh_create(&desc,&base)==HENKA_SUCCESS);
+    for (size_t i=0U;i<6U;++i)
+        INSET_UV_CHECK(henka_authoring_mesh_add_vertex(base,points[i],(henka_vec2){99,99},0,&vertices[i])==HENKA_SUCCESS);
+    const henka_authoring_vertex_id left[]={vertices[0],vertices[1],vertices[2],vertices[3]};
+    const henka_authoring_vertex_id right[]={vertices[3],vertices[2],vertices[4],vertices[5]};
+    INSET_UV_CHECK(henka_authoring_mesh_add_face(base,left,4,11,false,&faces[0])==HENKA_SUCCESS);
+    INSET_UV_CHECK(henka_authoring_mesh_add_face(base,right,4,22,true,&faces[1])==HENKA_SUCCESS);
+    for (size_t i=0U;i<2U;++i)
+    {
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(base,faces[i]);
+        for (size_t k=0U;k<4U;++k)
+        {
+            const henka_vec3 p=henka_authoring_mesh_get_vertex(base,face->vertices[k])->position;
+            const henka_vec2 uv={.3f+.4f*p.x+.1f*p.z+(i?4.0f:0.0f),
+                -.8f+.2f*p.x-.6f*p.z-(i?2.0f:0.0f)};
+            INSET_UV_CHECK(henka_authoring_mesh_set_face_corner_uv(base,faces[i],k,uv)==HENKA_SUCCESS);
+        }
+    }
+    for (unsigned operation=0U;operation<4U;++operation)
+    {
+        INSET_UV_CHECK(henka_authoring_mesh_clone(base,&candidate)==HENKA_SUCCESS);
+        size_t out_count=0U;
+        henka_authoring_modeling_report report={0};
+        if(operation==0U)
+            INSET_UV_CHECK(henka_authoring_mesh_inset_face(candidate,faces[0],.2f,&inner[0])==HENKA_SUCCESS);
+        else if(operation==1U)
+            INSET_UV_CHECK(henka_authoring_mesh_inset_faces(candidate,faces,2,.2f,inner,2,&out_count,&report)==HENKA_SUCCESS && out_count==2U && report.changed);
+        else if(operation==2U)
+            INSET_UV_CHECK(henka_authoring_mesh_bevel_face(candidate,faces[0],.25f,&inner[0])==HENKA_SUCCESS);
+        else
+            INSET_UV_CHECK(henka_authoring_mesh_bevel_faces(candidate,faces,2,.25f,inner,2,&out_count,&report)==HENKA_SUCCESS && out_count==2U && report.changed);
+        INSET_UV_CHECK(henka_authoring_mesh_validate(candidate));
+        size_t observed=0U;
+        for(size_t slot=0U;slot<desc.max_faces;++slot)
+        {
+            henka_authoring_face_id face_id;
+            if(henka_authoring_mesh_get_face_id_at(candidate,slot,&face_id)!=HENKA_SUCCESS)continue;
+            const henka_authoring_face* face=henka_authoring_mesh_get_face(candidate,face_id);
+            const bool right_chart=face->material_region==22U;
+            INSET_UV_CHECK((right_chart||face->material_region==11U) && face->smooth==right_chart);
+            for(size_t k=0U;k<face->corner_count;++k)
+            {
+                const henka_authoring_vertex* vertex=henka_authoring_mesh_get_vertex(candidate,face->vertices[k]);
+                const henka_vec3 p=vertex->position;
+                const henka_vec2 expected={.3f+.4f*p.x+.1f*p.z+(right_chart?4.0f:0.0f),
+                    -.8f+.2f*p.x-.6f*p.z-(right_chart?2.0f:0.0f)};
+                INSET_UV_CHECK(fabsf(face->uvs[k].x-expected.x)<1e-5f && fabsf(face->uvs[k].y-expected.y)<1e-5f);
+                ++observed;
+            }
+        }
+        INSET_UV_CHECK(observed==((operation%2U)==0U?24U:40U));
+        henka_authoring_mesh_destroy(candidate);candidate=NULL;
+    }
+    /* Sweep allocation checkpoints on the connected two-chart edit. The
+     * source mesh and UVs must remain exact at every rejected publication. */
+    INSET_UV_CHECK(henka_authoring_mesh_clone(base,&candidate)==HENKA_SUCCESS);
+    bool failed_allocation=false,successful_edit=false;
+    for(size_t failure=0U;failure<512U;++failure)
+    {
+        const size_t allocation_count=henka_memory_get_allocation_count();
+        size_t out_count=99U;
+        henka_authoring_modeling_report report={0};
+        henka_memory_test_fail_after(failure);
+        const henka_result result=henka_authoring_mesh_inset_faces(candidate,faces,2,.2f,inner,2,&out_count,&report);
+        henka_memory_test_disable_failures();
+        if(result==HENKA_SUCCESS)
+        {
+            successful_edit=true;
+            INSET_UV_CHECK(out_count==2U&&report.changed);
+            break;
+        }
+        failed_allocation=true;
+        INSET_UV_CHECK(result==HENKA_ERROR_OUT_OF_MEMORY && !out_count && !report.changed &&
+            henka_memory_get_allocation_count()==allocation_count &&
+            test_authoring_mesh_content_equal(base,candidate));
+    }
+    INSET_UV_CHECK(failed_allocation&&successful_edit);
+    ok=true;
+inset_uv_done:
+    henka_memory_test_disable_failures();
+    henka_authoring_mesh_destroy(candidate);henka_authoring_mesh_destroy(base);
+    return ok&&henka_memory_get_allocation_count()==baseline;
+#undef INSET_UV_CHECK
+}
+
+/* New walls must have nondegenerate independent face-corner charts.
+ * The source cap chart intentionally differs from shared vertex UVs. */
+static int test_extrusion_wall_uv_density(void)
+{
+    const henka_authoring_mesh_desc desc={64U,128U,64U,8U};
+    henka_authoring_mesh *base=NULL,*candidate=NULL;
+    henka_authoring_vertex_id v[4];
+    henka_authoring_face_id face=0,cap=0;
+    const henka_vec3 p[]={{-1,0,-1},{-1,0,1},{1,0,1},{1,0,-1}};
+    const henka_vec2 chart[]={{.2f,.3f},{.2f,1.3f},{1.2f,1.3f},{1.2f,.3f}};
+    const size_t baseline=henka_memory_get_allocation_count();
+    bool ok=false;
+#define WALL_UV_CHECK(c) do {if(!(c)){fprintf(stderr,"extrusion wall UV line %d: %s\n",__LINE__,#c);goto wall_uv_done;}}while(0)
+    WALL_UV_CHECK(henka_authoring_mesh_create(&desc,&base)==HENKA_SUCCESS);
+    for(size_t i=0;i<4U;++i)
+        WALL_UV_CHECK(henka_authoring_mesh_add_vertex(base,p[i],(henka_vec2){99,99},0,&v[i])==HENKA_SUCCESS);
+    WALL_UV_CHECK(henka_authoring_mesh_add_face(base,v,4,7,true,&face)==HENKA_SUCCESS);
+    for(size_t i=0;i<4U;++i)WALL_UV_CHECK(henka_authoring_mesh_set_face_corner_uv(base,face,i,chart[i])==HENKA_SUCCESS);
+    for(unsigned mode=0U;mode<4U;++mode)
+    {
+        WALL_UV_CHECK(henka_authoring_mesh_clone(base,&candidate)==HENKA_SUCCESS);
+        const bool collapsed_source=mode==2U;
+        const float distance=mode==3U?-.6f:.6f;
+        if(collapsed_source)
+            for(size_t k=0U;k<4U;++k)
+                WALL_UV_CHECK(henka_authoring_mesh_set_face_corner_uv(candidate,face,k,chart[0])==HENKA_SUCCESS);
+        henka_authoring_modeling_report report={0};
+        if(mode!=1U) WALL_UV_CHECK(henka_authoring_mesh_extrude_face(candidate,face,distance,&cap)==HENKA_SUCCESS);
+        else
+        {
+            WALL_UV_CHECK(henka_authoring_mesh_extrude_face_region(candidate,&face,1,distance,&report)==HENKA_SUCCESS);
+            cap=report.primary_face_id;
+        }
+        WALL_UV_CHECK(henka_authoring_mesh_validate(candidate));
+        const henka_authoring_face* cap_face=henka_authoring_mesh_get_face(candidate,cap);
+        WALL_UV_CHECK(cap_face&&cap_face->corner_count==4U);
+        for(size_t k=0;k<4U;++k)
+        {
+            const henka_vec2 expected=collapsed_source?chart[0]:chart[k];
+            WALL_UV_CHECK(fabsf(cap_face->uvs[k].x-expected.x)<1e-6f&&fabsf(cap_face->uvs[k].y-expected.y)<1e-6f);
+        }
+        unsigned walls=0;
+        for(size_t slot=0;slot<desc.max_faces;++slot)
+        {
+            henka_authoring_face_id id;
+            if(henka_authoring_mesh_get_face_id_at(candidate,slot,&id)!=HENKA_SUCCESS||id==face||id==cap)continue;
+            const henka_authoring_face* side=henka_authoring_mesh_get_face(candidate,id);
+            WALL_UV_CHECK(side&&side->corner_count==4U&&side->material_region==7U);
+            const henka_vec2* u=side->uvs;
+            const float edge_u=u[1].x-u[0].x,edge_v=u[1].y-u[0].y;
+            const float rise_u=u[3].x-u[0].x,rise_v=u[3].y-u[0].y;
+            const float expected_width=collapsed_source?2.0f:1.0f;
+            const float expected_height=collapsed_source?.6f:.3f;
+            WALL_UV_CHECK(fabsf(hypotf(edge_u,edge_v)-expected_width)<1e-5f);
+            WALL_UV_CHECK(fabsf(hypotf(rise_u,rise_v)-expected_height)<1e-5f);
+            WALL_UV_CHECK(fabsf(edge_u*rise_u+edge_v*rise_v)<1e-5f);
+            WALL_UV_CHECK(fabsf(fabsf(edge_u*rise_v-edge_v*rise_u)-expected_width*expected_height)<1e-5f);
+            WALL_UV_CHECK(fabsf((u[2].x-u[1].x)-rise_u)<1e-5f&&fabsf((u[2].y-u[1].y)-rise_v)<1e-5f);
+            ++walls;
+        }
+        WALL_UV_CHECK(walls==4U);
+        henka_authoring_mesh_destroy(candidate);candidate=NULL;
+    }
+    ok=true;
+wall_uv_done:
+    henka_authoring_mesh_destroy(candidate);henka_authoring_mesh_destroy(base);
+    return ok&&henka_memory_get_allocation_count()==baseline;
+#undef WALL_UV_CHECK
 }
 
 static int test_face_operation_outputs_fail_closed(void)
@@ -10975,6 +11208,34 @@ cleanup:
     return result ? 1 : fail("configured large-face vertex extrude");
 }
 
+static int test_skewed_loose_edge_extrude_uv(void)
+{
+    const henka_authoring_mesh_desc desc={16,32,8,4};
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_vertex_id a=0,b=0;
+    henka_authoring_edge_id edge=0,new_edge=0;
+    henka_authoring_face_id side=0;
+    henka_authoring_modeling_report report={0};
+    const size_t baseline=henka_memory_get_allocation_count();
+    bool ok=false;
+    if(henka_authoring_mesh_create(&desc,&mesh)!=HENKA_SUCCESS||
+       henka_authoring_mesh_add_vertex(mesh,(henka_vec3){0,0,0},(henka_vec2){.2f,.3f},7,&a)!=HENKA_SUCCESS||
+       henka_authoring_mesh_add_vertex(mesh,(henka_vec3){2,0,0},(henka_vec2){1.2f,.3f},7,&b)!=HENKA_SUCCESS||
+       henka_authoring_mesh_add_edge(mesh,a,b,false,&edge)!=HENKA_SUCCESS||
+       henka_authoring_mesh_extrude_loose_edge(mesh,edge,(henka_vec3){.5f,1,0},sqrtf(1.25f),
+           &new_edge,&side,&report)!=HENKA_SUCCESS)goto done;
+    const henka_authoring_face* f=henka_authoring_mesh_get_face(mesh,side);
+    const henka_vec2 expected[]={{.2f,.3f},{1.2f,.3f},{1.45f,.8f},{.45f,.8f}};
+    if(!f||f->corner_count!=4U||!report.changed||!henka_authoring_mesh_validate(mesh))goto done;
+    for(size_t k=0U;k<4U;++k)
+        if(fabsf(f->uvs[k].x-expected[k].x)>1e-5f||fabsf(f->uvs[k].y-expected[k].y)>1e-5f)
+            goto done;
+    ok=true;
+done:
+    henka_authoring_mesh_destroy(mesh);
+    return ok&&henka_memory_get_allocation_count()==baseline;
+}
+
 static int test_loose_edge_extrude_operation(void)
 {
     const henka_authoring_mesh_desc desc = {16U, 16U, 8U, 4U};
@@ -11656,7 +11917,7 @@ cleanup:
     return result ? 1 : fail("loose edge split batch");
 }
 
-static int test_boundary_edge_extrude_operation(void)
+static int test_boundary_edge_extrude_operation(bool inverted)
 {
     const henka_authoring_mesh_desc desc = {16U, 32U, 8U, 8U};
     henka_authoring_mesh* mesh = NULL;
@@ -11678,6 +11939,10 @@ static int test_boundary_edge_extrude_operation(void)
     int result = 0;
 
     if (henka_authoring_mesh_create_plane(&desc, 2.0f, 2.0f, &mesh) != HENKA_SUCCESS)
+    {
+        goto cleanup;
+    }
+    if (inverted && henka_authoring_mesh_flip_face(mesh, 1U) != HENKA_SUCCESS)
     {
         goto cleanup;
     }
@@ -11733,8 +11998,8 @@ static int test_boundary_edge_extrude_operation(void)
         after.faces != before.faces + 1U || source_edge->face_count != 1U ||
         new_edge->face_count != 2U || !new_edge->hard || new_face->corner_count != 4U ||
         new_face->material_region != 7U ||
-        fabsf(new_first->position.y + 0.5f) > 0.0001f ||
-        fabsf(new_second->position.y + 0.5f) > 0.0001f ||
+        fabsf(new_first->position.y - (inverted ? -0.5f : 0.5f)) > 0.0001f ||
+        fabsf(new_second->position.y - (inverted ? -0.5f : 0.5f)) > 0.0001f ||
         !henka_authoring_mesh_validate(mesh))
     {
         goto cleanup;
@@ -11967,9 +12232,9 @@ static int test_interior_edge_extrude_operation(void)
         fabsf(new_face->uvs[0].y - 0.0f) > 0.0001f ||
         fabsf(new_face->uvs[1].x - 1.0f) > 0.0001f ||
         fabsf(new_face->uvs[1].y - 1.0f) > 0.0001f ||
-        fabsf(new_face->uvs[2].x - 1.0f) > 0.0001f ||
+        fabsf(new_face->uvs[2].x - 0.5f) > 0.0001f ||
         fabsf(new_face->uvs[2].y - 1.0f) > 0.0001f ||
-        fabsf(new_face->uvs[3].x - 1.0f) > 0.0001f ||
+        fabsf(new_face->uvs[3].x - 0.5f) > 0.0001f ||
         fabsf(new_face->uvs[3].y - 0.0f) > 0.0001f ||
         second_source_face->vertices[0] != faces[1][0] ||
         second_source_face->vertices[1] != faces[1][1] ||
@@ -12782,6 +13047,19 @@ static int test_boundary_edge_batch_extrude_operation(void)
         goto cleanup;
     }
 
+    unsigned walls=0U;
+    for(size_t slot=0U;slot<desc.max_faces;++slot)
+    {
+        henka_authoring_face_id id;
+        if(henka_authoring_mesh_get_face_id_at(mesh,slot,&id)!=HENKA_SUCCESS||id==face_ids[0]||id==face_ids[1])continue;
+        const henka_authoring_face* side=henka_authoring_mesh_get_face(mesh,id);
+        if(!side||side->corner_count!=4U||
+            fabsf(hypotf(side->uvs[1].x-side->uvs[0].x,side->uvs[1].y-side->uvs[0].y)-1.0f)>1e-5f||
+            fabsf(hypotf(side->uvs[3].x-side->uvs[0].x,side->uvs[3].y-side->uvs[0].y)-.5f)>1e-5f)
+            goto cleanup;
+        ++walls;
+    }
+    if(walls!=2U)goto cleanup;
     before = after;
     report = (henka_authoring_modeling_report){0};
     if (henka_authoring_mesh_extrude_boundary_edges(
@@ -17682,7 +17960,8 @@ cleanup:
 
 int main(void)
 {
-    return test_rgba_export() &&
+    return test_authoring_plane_front_winding() && test_extrusion_wall_uv_density() &&
+        test_inset_bevel_uv_density() && test_rgba_export() &&
         test_dissolve_vertex_on_large_face_operation() &&
         test_dissolve_vertex_uv_seam_case(false) &&
         test_dissolve_vertex_uv_seam_case(true) &&
@@ -17771,7 +18050,7 @@ int main(void)
         test_boundary_vertex_batch_extrude_operation() &&
         test_vertex_extrude_boundary_fan_operation() &&
         test_vertex_extrude_supports_configured_large_face() &&
-        test_loose_edge_extrude_operation() &&
+        test_skewed_loose_edge_extrude_uv() && test_loose_edge_extrude_operation() &&
         test_loose_edge_extrude_batch_operation() &&
         test_loose_edge_extrude_large_mixed_material_batch_scales() &&
         test_loose_edge_extrude_batch_rejection_coverage() &&
@@ -17787,7 +18066,8 @@ int main(void)
         test_boundary_edge_chain_split_large_face_scales() &&
         test_boundary_edge_chain_batch_split_same_face_components() &&
         test_boundary_edge_chain_batch_split_many_components_scales() &&
-        test_boundary_edge_extrude_operation() &&
+        test_boundary_edge_extrude_operation(false) &&
+        test_boundary_edge_extrude_operation(true) &&
         test_boundary_edge_extrude_supports_configured_large_face() &&
         test_interior_edge_extrude_operation() &&
         test_connected_interior_edge_extrude_operation() &&

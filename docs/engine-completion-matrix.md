@@ -536,6 +536,12 @@ Version 6 preserves selected and empty slots, duration, sparse keys and interpol
 
 The opt in Curved Retopo modifier passed 36 two threshold and protection cases across dense and sparse descriptors. The editor harness exercised preview, apply, undo and redo. Global cage construction and cross patch intersection checks remain open. A 33 copy recipe previously failed despite sufficient reserved geometry. It now evaluates to 264 vertices and 198 faces. The same descriptor rejects 34 copies without modifying the source. The span evaluator accepts 17 active descriptors and rejects unrepresentable byte counts. The fixed inline recipe and editor storage are still separate limits. Strict optimized GCC tests passed modifiers, topology, quad recovery, sculpt, automatic UV, binding, animation and playback. ASan/UBSan passed the affected modifier and object tests.
 
+### Play slot transitions
+
+The Play coordinator transfers ownership of the decoded slot array with the skin binding. The skeletal player borrows those clips. Fixed ticks stage the player and skin geometry together. The active slot changes only on commit. No scene format change is required.
+
+The native geometry test includes the saved two actor fixture. Run its executable with `--check-native-animation <existing-empty-directory>` from the staged asset root for focused coverage of reopen, clamp to loop blending, paused stepping, rendered midpoint and rest, failed tick rollback, Stop and authored startup. The fixture measures deformation only. Graphical input acceptance, persistent cursor restoration, physical gait and production character acceptance are separate gates.
+
 ### Standalone rigged project recovery
 
 A project save, clip discard and reload originally left the clip absent and binding stale. Project v5 now uses the same editable payload and ownership transfer as scene reopen. The GCC sanitizer object harness verified the restored half time pose and current binding. Removing a required key rejected the reload and retained the exact live clip, binding, render revision and tracked allocation count. The owned clip timeline regression passed. Full graphical project recovery remains open.
@@ -1623,3 +1629,11 @@ The native dense editor test now compares a 1024 face stroke against
 texels change through it. Strict GCC syntax checks passed with the
 pinned SDL headers. Windows execution, pointer latency and visual
 acceptance remain open.
+
+### Fractional stride verification
+
+The player test covers loop wrap, invalid fractions, output rollback and fade promotion. The Play session test compares a linear root track with accumulated grounded distance. The editable gait fixture supplies the graphical path. Remaining gates include turn contact, slope placement, first person visibility and representative hardware.
+
+The native geometry fixture also accepts --save-rotated-gait DIR. Reopen with --check-gait DIR CAPTURES. A quarter turn on the authored actor must not rotate the controller travel twice. Check world hip facing during steady forward and right travel. This tests orientation independently of contact quality.
+
+Use --check-equipment-gait DIR CAPTURES on the rotated fixture to verify an independently rooted equipment joint. Its offset and basis must follow the same heading as the hips. The unweighted anchor verifies native joint queries only. Skinned garments and rendered props require separate coverage.

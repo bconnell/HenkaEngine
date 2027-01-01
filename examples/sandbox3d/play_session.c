@@ -26,6 +26,9 @@ typedef struct sandbox3d_play_snapshot
     henka_character_controller* character_controller;
     float character_controller_max_speed;
     sandbox3d_door_motion door;
+    henka_vec3 last_ground_sample;
+    double grounded_distance;
+    double travel_heading;
 } sandbox3d_play_snapshot;
 
 typedef struct sandbox3d_play_billiards
@@ -89,6 +92,7 @@ struct sandbox3d_play_session
     henka_result last_error;
     henka_scene_document_id last_collider_failure_document_id;
     uint64_t frame_index;
+    uint64_t activation;
     char project_root[SANDBOX3D_PLAY_SESSION_MAX_PROJECT_ROOT_BYTES];
     size_t snapshot_count,snapshot_capacity;
     sandbox3d_play_snapshot* snapshots;
@@ -800,7 +804,7 @@ static void sandbox3d_play_session_clear_snapshot(
             true,
             HENKA_INVALID_PHYSICS_BODY_ID,
             NULL,
-            0.0f,{0}};
+            0.0f,{0},{0.0f,0.0f,0.0f},0.0,0.0};
     }
 }
 
@@ -1196,6 +1200,109 @@ henka_result sandbox3d_play_session_set_player_controller(
         return HENKA_ERROR_INVALID_ARGUMENT;
     session->player_controller_id = id;
     session->player_eye_height = eye_height;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_play_session_get_character_motion(
+    const sandbox3d_play_session* session,henka_scene_document_id id,
+    sandbox3d_character_motion* out)
+{
+    if (!out) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=(sandbox3d_character_motion){0};
+    if (!session || id==HENKA_INVALID_SCENE_DOCUMENT_ID) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (session->state!=SANDBOX3D_PLAY_SESSION_RUNNING && session->state!=SANDBOX3D_PLAY_SESSION_PAUSED)
+        return HENKA_ERROR_INVALID_STATE;
+    const size_t index=sandbox3d_play_session_find_snapshot(session,id);
+    if (index==SIZE_MAX || !session->snapshots[index].character_controller)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_character_controller_state state;
+    henka_result r=henka_character_controller_get_state(session->snapshots[index].character_controller,&state);
+    if (r!=HENKA_SUCCESS) return r;
+    const henka_vec3 v=state.velocity;
+    if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.z)) return HENKA_ERROR_NUMERIC_RANGE;
+    double forward=-v.z,right=v.x;
+    if (id==session->player_controller_id)
+    {
+        henka_camera camera;
+        r=henka_scene_get_camera(sandbox3d_scene_document_bridge_get_scene(session->bridge),&camera);
+        if (r!=HENKA_SUCCESS) return r;
+        if (!isfinite(camera.yaw_radians)) return HENKA_ERROR_NUMERIC_RANGE;
+        const double c=cos(camera.yaw_radians),sine=sin(camera.yaw_radians);
+        forward=c*v.x+sine*v.z;
+        right=-sine*v.x+c*v.z;
+    }
+    *out=(sandbox3d_character_motion){v,state.ground_normal,forward,right,hypot(v.x,v.z),
+        session->snapshots[index].grounded_distance,session->snapshots[index].travel_heading,
+        session->frame_index,state.grounded};
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_play_session_bind_stride(const sandbox3d_play_session* session,
+    henka_scene_document_id actor,sandbox3d_stride_clock* clock)
+{
+    if (!clock) return HENKA_ERROR_INVALID_ARGUMENT;
+    sandbox3d_character_motion motion;
+    const henka_result r=sandbox3d_play_session_get_character_motion(session,actor,&motion);
+    if (r==HENKA_SUCCESS) *clock=(sandbox3d_stride_clock){session,session->activation,actor,motion.fixed_tick,0.0,0.0};
+    return r;
+}
+
+static henka_result sandbox3d_stride_ticks(const henka_skeletal_clip* clip,
+    henka_skeletal_playback mode,double cycle,double distance,uint64_t elapsed,
+    double* fraction,uint64_t* ticks)
+{
+    if (!isfinite(cycle) || cycle<0.0 || !isfinite(*fraction) || *fraction<0.0 || *fraction>=1.0)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (cycle==0.0)
+    {
+        *fraction=0.0;
+        *ticks=elapsed;
+        return HENKA_SUCCESS;
+    }
+    if (mode!=HENKA_SKELETAL_LOOP || !clip) return HENKA_ERROR_INVALID_ARGUMENT;
+    const double total=*fraction+distance*(double)henka_skeletal_clip_get_duration(clip)/cycle;
+    /* Beyond consecutive binary64 integers, a fractional tick cannot be carried. */
+    if (!isfinite(total) || total<0.0 || total>=0x1p53) return HENKA_ERROR_NUMERIC_RANGE;
+    *ticks=(uint64_t)total;
+    *fraction=total-(double)*ticks;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_play_session_advance_stride(const sandbox3d_play_session* session,
+    sandbox3d_stride_clock* clock,henka_skeletal_player* player,
+    double active_distance,double incoming_distance,henka_skeleton_pose* out)
+{
+    if (!clock || !player || !out || (!player->incoming && incoming_distance!=0.0))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    sandbox3d_character_motion motion;
+    henka_result r=sandbox3d_play_session_get_character_motion(session,clock->actor,&motion);
+    if (r!=HENKA_SUCCESS) return r;
+    if (clock->owner!=session || clock->activation!=session->activation ||
+        !motion.fixed_tick || clock->fixed_tick!=motion.fixed_tick-1U)
+        return HENKA_ERROR_INVALID_STATE;
+    sandbox3d_stride_clock next=*clock;
+    const uint64_t frame=clock->fixed_tick%SANDBOX3D_PLAY_TICKS_PER_SECOND;
+    const uint64_t elapsed=(frame+1U)*HENKA_SKELETAL_TICKS_PER_SECOND/SANDBOX3D_PLAY_TICKS_PER_SECOND-
+        frame*HENKA_SKELETAL_TICKS_PER_SECOND/SANDBOX3D_PLAY_TICKS_PER_SECOND;
+    uint64_t active=0U,incoming=0U;
+    r=sandbox3d_stride_ticks(player->active,player->active_mode,active_distance,
+        motion.grounded_distance,elapsed,&next.active_fraction,&active);
+    const bool fading=player->incoming!=NULL;
+    if (r==HENKA_SUCCESS && fading)
+        r=sandbox3d_stride_ticks(player->incoming,player->incoming_mode,incoming_distance,
+            motion.grounded_distance,elapsed,&next.incoming_fraction,&incoming);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!player->playing) next=*clock;
+    r=henka_skeletal_player_advance_subticks(player,active,incoming,elapsed,
+        next.active_fraction,next.incoming_fraction,out);
+    if (r!=HENKA_SUCCESS) return r;
+    if (fading && !player->incoming)
+    {
+        next.active_fraction=next.incoming_fraction;
+        next.incoming_fraction=0.0;
+    }
+    next.fixed_tick=motion.fixed_tick;
+    *clock=next;
     return HENKA_SUCCESS;
 }
 
@@ -1625,6 +1732,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
         session->last_error = HENKA_ERROR_INVALID_ARGUMENT;
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (session->activation==UINT64_MAX) return HENKA_ERROR_NUMERIC_RANGE;
     session->last_collider_failure_document_id=HENKA_INVALID_SCENE_DOCUMENT_ID;
     result=sandbox3d_play_validate_colliders(session,session->collider_overrides,session->collider_override_count);
     if (result==HENKA_SUCCESS) result=sandbox3d_play_validate_joints(session,session->joints,session->joint_count);
@@ -1724,7 +1832,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
             henka_scene_is_entity_renderer_enabled(scene, entity),
             HENKA_INVALID_PHYSICS_BODY_ID,
             NULL,
-            0.0f,{0}};
+            0.0f,{0},transform.position,0.0,0.0};
         ++session->snapshot_count;
         controller_config_index = sandbox3d_play_session_find_character_controller(
             session, document_id);
@@ -1984,6 +2092,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
             return sandbox3d_play_session_abort_start_with_error(session, result);
         }
     }
+    ++session->activation;
     session->state = SANDBOX3D_PLAY_SESSION_RUNNING;
     return HENKA_SUCCESS;
 }
@@ -2128,6 +2237,19 @@ static henka_result sandbox3d_play_session_sync_character_controllers(
             {
                 return result;
             }
+            sandbox3d_play_snapshot* snapshot=&session->snapshots[index];
+            henka_character_controller_state state;
+            const henka_result read=henka_character_controller_get_state(snapshot->character_controller,&state);
+            if (read!=HENKA_SUCCESS) return read;
+            const henka_vec3 p=state.transform.position;
+            const henka_vec3 previous=snapshot->last_ground_sample;
+            /* Measure horizontal travel after collision resolution. Vertical
+             * snapping and airborne motion never generate a walking stride. */
+            snapshot->grounded_distance=state.grounded?
+                hypot((double)p.x-previous.x,(double)p.z-previous.z):0.0;
+            if (snapshot->grounded_distance>0.0)
+                snapshot->travel_heading=atan2((double)p.x-previous.x,(double)previous.z-p.z);
+            snapshot->last_ground_sample=p;
         }
     }
     return HENKA_SUCCESS;

@@ -228,16 +228,16 @@ henka_result sandbox3d_editor_layout_metrics_for_framebuffer(
             metrics.stack_sidebars = true;
             break;
         case SANDBOX3D_EDITOR_LAYOUT_MEDIUM:
-            metrics.outer_margin = 16.0f;
-            metrics.panel_gap = 12.0f;
+            metrics.outer_margin = 8.0f;
+            metrics.panel_gap = 6.0f;
             metrics.toolbar_height = 44.0f;
             metrics.sidebar_width = 260.0f;
             metrics.utility_width = 292.0f;
             metrics.stack_sidebars = false;
             break;
         case SANDBOX3D_EDITOR_LAYOUT_WIDE:
-            metrics.outer_margin = 20.0f;
-            metrics.panel_gap = 16.0f;
+            metrics.outer_margin = 12.0f;
+            metrics.panel_gap = 8.0f;
             metrics.toolbar_height = 48.0f;
             metrics.sidebar_width = 304.0f;
             metrics.utility_width = 344.0f;
@@ -3834,11 +3834,13 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
     sandbox3d_editor_scene_objects_layout candidate = {0};
     const float name_left = panel_bounds.x + 14.0f;
     const float name_width = panel_bounds.width - 28.0f;
-    const float name_top = panel_bounds.y + 60.0f;
     const float footer_y = panel_bounds.y + panel_bounds.height - measured_footer_height - 6.0f;
     const float content_bottom = footer_y - 6.0f;
     const float name_label_height = fmaxf(measured_line_height, 16.0f);
     const float name_control_height = fmaxf(measured_line_height + 10.0f, 28.0f);
+    const float search_top = panel_bounds.y + 28.0f;
+    const float name_top = fmaxf(panel_bounds.y + 60.0f,
+        search_top + name_control_height + 4.0f);
     const float control_gap = 6.0f;
     const float row_gap = 4.0f;
     const float content_gap = 8.0f;
@@ -3879,6 +3881,31 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
         !isfinite(measured_footer_height) || measured_footer_height < 28.0f || name_width < 90.0f)
     {
         return HENKA_ERROR_LIMIT;
+    }
+
+    /* Search uses the existing header strip rather than taking space from
+     * the hierarchy. Reflow the name row for taller active font metrics. */
+    {
+        const float clear_width = fminf(fmaxf(32.0f, name_control_height),
+            name_width - control_gap - 32.0f);
+        const float search_width = name_width - clear_width - control_gap;
+        candidate.search_clear = (henka_ui_rect){name_left + name_width - clear_width,
+            search_top, clear_width, name_control_height};
+        if (search_width - control_gap - measured_scene_name_label_width >= 32.0f)
+        {
+            candidate.search_label = (henka_ui_rect){name_left, search_top,
+                measured_scene_name_label_width, name_control_height};
+            candidate.search_field = (henka_ui_rect){
+                name_left + measured_scene_name_label_width + control_gap,
+                search_top,
+                search_width - measured_scene_name_label_width - control_gap,
+                name_control_height};
+        }
+        else
+        {
+            candidate.search_field = (henka_ui_rect){name_left, search_top,
+                search_width, name_control_height};
+        }
     }
 
     if (name_width >= 196.0f && name_width >= one_row_minimum_width)

@@ -1,4 +1,5 @@
 #include <henka/skeletal_player.h>
+#include <math.h>
 #include "skeletal_animation_internal.h"
 
 static bool player_mode_valid(henka_skeletal_playback mode)
@@ -57,7 +58,7 @@ henka_result henka_skeletal_player_sample(const henka_skeletal_player* player,he
             player->active_mode,out);
     return henka_skeletal_sample_pair_owned(player->active,player->active_phase,player->active_mode,
         player->incoming,player->incoming_phase,player->incoming_mode,
-        player->fade_elapsed,player->fade_duration,out);
+        0.0,0.0,player->fade_elapsed,player->fade_duration,out);
 }
 
 static henka_result player_publish(henka_skeletal_player* player,
@@ -117,27 +118,49 @@ henka_result henka_skeletal_player_transition(henka_skeletal_player* player,
 henka_result henka_skeletal_player_advance(henka_skeletal_player* player,uint64_t elapsed,
     henka_skeleton_pose* out)
 {
+    return henka_skeletal_player_advance_clocks(player,elapsed,elapsed,elapsed,out);
+}
+
+henka_result henka_skeletal_player_advance_clocks(henka_skeletal_player* player,
+    uint64_t active_ticks,uint64_t incoming_ticks,uint64_t fade_ticks,henka_skeleton_pose* out)
+{
+    return henka_skeletal_player_advance_subticks(player,active_ticks,incoming_ticks,fade_ticks,0.0,0.0,out);
+}
+
+henka_result henka_skeletal_player_advance_subticks(henka_skeletal_player* player,
+    uint64_t active_ticks,uint64_t incoming_ticks,uint64_t fade_ticks,
+    double active_fraction,double incoming_fraction,henka_skeleton_pose* out)
+{
     if (!out || !player_valid(player)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!isfinite(active_fraction) || active_fraction<0.0 || active_fraction>=1.0 ||
+        (active_fraction!=0.0 && player->active_mode!=HENKA_SKELETAL_LOOP))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     henka_skeletal_player candidate=*player;
-    if (candidate.playing && elapsed)
+    if (candidate.playing && (active_ticks || (candidate.incoming && (incoming_ticks || fade_ticks))))
     {
         candidate.active_phase=player_next_phase(candidate.active,candidate.active_mode,
-            candidate.active_phase,elapsed);
+            candidate.active_phase,active_ticks);
         if (candidate.incoming)
         {
             candidate.incoming_phase=player_next_phase(candidate.incoming,candidate.incoming_mode,
-                candidate.incoming_phase,elapsed);
-            if (elapsed>=candidate.fade_duration-candidate.fade_elapsed)
+                candidate.incoming_phase,incoming_ticks);
+            if (fade_ticks>=candidate.fade_duration-candidate.fade_elapsed)
             {
                 candidate.active=candidate.incoming;
                 candidate.active_mode=candidate.incoming_mode;
                 candidate.active_phase=candidate.incoming_phase;
+                active_fraction=incoming_fraction;
+                incoming_fraction=0.0;
                 candidate.incoming=NULL;candidate.incoming_mode=HENKA_SKELETAL_CLAMP;
                 candidate.incoming_phase=0U;candidate.fade_duration=0U;candidate.fade_elapsed=0U;
             }
-            else candidate.fade_elapsed+=elapsed;
+            else candidate.fade_elapsed+=fade_ticks;
         }
         player_pause_at_end(&candidate);
     }
-    return player_publish(player,&candidate,out);
+    const henka_result result=henka_skeletal_sample_pair_owned(candidate.active,candidate.active_phase,
+        candidate.active_mode,candidate.incoming,candidate.incoming_phase,candidate.incoming_mode,
+        active_fraction,incoming_fraction,candidate.fade_elapsed,candidate.fade_duration,out);
+    if (result==HENKA_SUCCESS) *player=candidate;
+    return result;
 }

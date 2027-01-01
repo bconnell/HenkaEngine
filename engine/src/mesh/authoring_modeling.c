@@ -8734,6 +8734,7 @@ henka_result henka_authoring_mesh_create_plane(
     henka_authoring_mesh* mesh = NULL;
     henka_authoring_vertex_id vertices[4];
     henka_authoring_vertex_id face[] = {1U, 2U, 3U, 4U};
+    henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
     size_t index;
     henka_result result;
     if (out_mesh != NULL)
@@ -8767,7 +8768,13 @@ henka_result henka_authoring_mesh_create_plane(
             }
         }
     }
-    result = henka_authoring_mesh_add_face(mesh, face, 4U, 0U, true, &(henka_authoring_face_id){0U});
+    result = henka_authoring_mesh_add_face(mesh, face, 4U, 0U, true, &face_id);
+    if (result == HENKA_SUCCESS)
+    {
+        /* Match the +Y front of the runtime plane and authoring grid,
+         * preserving the canonical vertex, edge, and per-corner UV identities. */
+        result = henka_authoring_mesh_reverse_face_winding_internal(mesh, face_id);
+    }
     if (result != HENKA_SUCCESS || !henka_authoring_mesh_validate(mesh))
     {
         henka_authoring_mesh_destroy(mesh);
@@ -9639,6 +9646,61 @@ henka_result henka_authoring_mesh_duplicate_face(
     return result;
 }
 
+/* Map a generated wall strip from its authoritative source face edge.
+ * Retain the source edge's UV direction and texel density, extending in the
+ * perpendicular chart direction by the actual extrusion distance. A source
+ * edge with no chart length cannot supply a scale; give only that new wall
+ * an independent metre-space chart rather than modifying source/cap UVs. */
+static henka_result modeling_extrusion_wall_uvs(const henka_authoring_mesh* mesh,
+    const henka_authoring_vertex_id ids[4],henka_vec2 first_uv,henka_vec2 second_uv,
+    henka_vec2 out[4])
+{
+    const henka_authoring_vertex* v[4];
+    for(size_t i=0U;i<4U;++i)
+    {
+        v[i]=henka_authoring_mesh_get_vertex(mesh,ids[i]);
+        if(!v[i] || !modeling_finite_vec3(v[i]->position)) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    const henka_vec3 a=v[0]->position,b=v[1]->position,c=v[2]->position,d=v[3]->position;
+    const double ex=(double)b.x-a.x,ey=(double)b.y-a.y,ez=(double)b.z-a.z;
+    const double width=hypot(hypot(ex,ey),ez);
+    if(!isfinite(width)||width<=0.0) return HENKA_ERROR_INVALID_ARGUMENT;
+    const double nx=ex/width,ny=ey/width,nz=ez/width;
+    const double ax=(double)d.x-a.x,ay=(double)d.y-a.y,az=(double)d.z-a.z;
+    const double bx=(double)c.x-b.x,by=(double)c.y-b.y,bz=(double)c.z-b.z;
+    /* Resolve skewed extrusion into longitudinal and perpendicular physical
+     * displacement rather than treating the whole slanted edge as height. */
+    const double along0=nx*ax+ny*ay+nz*az,along1=nx*bx+ny*by+nz*bz;
+    const double h0=hypot(hypot(ny*az-nz*ay,nz*ax-nx*az),nx*ay-ny*ax);
+    const double h1=hypot(hypot(ny*bz-nz*by,nz*bx-nx*bz),nx*by-ny*bx);
+    if(!isfinite(h0)||!isfinite(h1)||h0<=0.0||h1<=0.0)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    double x0=first_uv.x,y0=first_uv.y,x1=second_uv.x,y1=second_uv.y;
+    double du=x1-x0,dv=y1-y0;
+    if(du==0.0&&dv==0.0)
+    {
+        x0=0.0;y0=0.0;x1=width;y1=0.0;du=width;dv=0.0;
+    }
+    const double xu=du/width,yv=dv/width;
+    const double x[4]={x0,x1,x1+xu*along1-yv*h1,x0+xu*along0-yv*h0};
+    const double y[4]={y0,y1,y1+yv*along1+xu*h1,y0+yv*along0+xu*h0};
+    henka_vec2 uv[4];
+    for(size_t i=0U;i<4U;++i)
+    {
+        if(!isfinite(x[i])||!isfinite(y[i])||fabs(x[i])>FLT_MAX||fabs(y[i])>FLT_MAX)
+            return HENKA_ERROR_LIMIT;
+        uv[i]=(henka_vec2){(float)x[i],(float)y[i]};
+    }
+    /* A mathematically positive chart can still collapse when represented
+     * as binary32. Reject that candidate rather than publishing zero area. */
+    const double u=(double)uv[1].x-uv[0].x,w=(double)uv[1].y-uv[0].y;
+    const double area0=u*((double)uv[3].y-uv[0].y)-w*((double)uv[3].x-uv[0].x);
+    const double area1=u*((double)uv[2].y-uv[1].y)-w*((double)uv[2].x-uv[1].x);
+    if(!(area0>0.0)||!(area1>0.0))return HENKA_ERROR_LIMIT;
+    memcpy(out,uv,sizeof(uv));
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_authoring_mesh_extrude_face(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id,
@@ -9734,7 +9796,13 @@ henka_result henka_authoring_mesh_extrude_face(
             henka_authoring_vertex_id side[4] = {
                 original[corner], original[(corner + 1U) % corner_count],
                 duplicated[(corner + 1U) % corner_count], duplicated[corner]};
+            henka_vec2 side_uvs[4];
+            result=modeling_extrusion_wall_uvs(candidate,side,source_uvs[corner],
+                source_uvs[(corner+1U)%corner_count],side_uvs);
+            if (result!=HENKA_SUCCESS) goto cleanup;
             result = henka_authoring_mesh_add_face(candidate, side, 4U, material_region, false, &new_face_id);
+            for(size_t k=0U;result==HENKA_SUCCESS&&k<4U;++k)
+                result=henka_authoring_mesh_set_face_corner_uv(candidate,new_face_id,k,side_uvs[k]);
             if (result != HENKA_SUCCESS)
             {
                 goto cleanup;
@@ -10135,24 +10203,18 @@ henka_result henka_authoring_mesh_extrude_face_region(
             vertices, vertex_count, boundary->first_vertex);
         const size_t second_index = modeling_face_region_vertex_index(
             vertices, vertex_count, boundary->second_vertex);
+        if (first_index==SIZE_MAX || second_index==SIZE_MAX)
+        {
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+            goto cleanup;
+        }
         const henka_authoring_vertex_id side_vertices[4] = {
             boundary->first_vertex, boundary->second_vertex,
             vertices[second_index].duplicate_id, vertices[first_index].duplicate_id};
-        const henka_vec2 side_uvs[4] = {
-            boundary->first_uv, boundary->second_uv,
-            boundary->second_uv, boundary->first_uv};
+        henka_vec2 side_uvs[4];
         henka_authoring_face_id side_face_id = HENKA_AUTHORING_INVALID_ID;
-        const henka_authoring_vertex* first_vertex;
-        const henka_authoring_vertex* top_vertex;
-        if (first_index == SIZE_MAX || second_index == SIZE_MAX ||
-            (first_vertex = henka_authoring_mesh_get_vertex(candidate, side_vertices[0])) == NULL ||
-            (top_vertex = henka_authoring_mesh_get_vertex(candidate, side_vertices[2])) == NULL ||
-            !modeling_finite_vec3(first_vertex->position) ||
-            !modeling_finite_vec3(top_vertex->position))
-        {
-            result = HENKA_ERROR_INVALID_ARGUMENT;
-            goto cleanup;
-        }
+        result=modeling_extrusion_wall_uvs(candidate,side_vertices,boundary->first_uv,boundary->second_uv,side_uvs);
+        if (result!=HENKA_SUCCESS) goto cleanup;
         result = henka_authoring_mesh_add_face(
             candidate, side_vertices, 4U, boundary->material_region, false, &side_face_id);
         if (result != HENKA_SUCCESS) goto cleanup;
@@ -11260,10 +11322,10 @@ static henka_result modeling_extrude_loose_edge_in_place(
         face_vertices[1] = source_vertices[1];
         face_vertices[2] = new_vertices[1];
         face_vertices[3] = new_vertices[0];
-        face_uvs[0] = source_uvs[0];
-        face_uvs[1] = source_uvs[1];
-        face_uvs[2] = source_uvs[1];
-        face_uvs[3] = source_uvs[0];
+        result=modeling_extrusion_wall_uvs(mesh,face_vertices,source_uvs[0],source_uvs[1],face_uvs);
+    }
+    if(result==HENKA_SUCCESS)
+    {
         result = henka_authoring_mesh_add_face(
             mesh, face_vertices, 4U, material_region, false, &new_face_id);
     }
@@ -13107,12 +13169,11 @@ static henka_result modeling_extrude_interior_edge(
                 face->vertices[end_corners[selected_face_index]],
                 start_is_first ? new_vertices[1] : new_vertices[0],
                 start_is_first ? new_vertices[0] : new_vertices[1]};
-            const henka_vec2 side_uvs[4] = {
-                face->uvs[start_corners[selected_face_index]],
-                face->uvs[end_corners[selected_face_index]],
-                face->uvs[end_corners[selected_face_index]],
-                face->uvs[start_corners[selected_face_index]]};
+            henka_vec2 side_uvs[4];
             size_t side_corner;
+            result=modeling_extrusion_wall_uvs(candidate,side_vertices,
+                face->uvs[start_corners[selected_face_index]],face->uvs[end_corners[selected_face_index]],side_uvs);
+            if(result!=HENKA_SUCCESS)goto cleanup;
             result = henka_authoring_mesh_add_face(
                 candidate, side_vertices, 4U, face->material_region, face->smooth,
                 &side_face_ids[selected_face_index]);
@@ -13311,10 +13372,11 @@ henka_result henka_authoring_mesh_extrude_edge(
         const henka_authoring_vertex_id side_vertices[4] = {
             source_vertices[start_corner], source_vertices[end_corner],
             new_vertices[1], new_vertices[0]};
-        const henka_vec2 side_uvs[4] = {
-            source_uvs[start_corner], source_uvs[end_corner],
-            source_uvs[end_corner], source_uvs[start_corner]};
+        henka_vec2 side_uvs[4];
         size_t side_corner;
+        result=modeling_extrusion_wall_uvs(candidate,side_vertices,source_uvs[start_corner],
+            source_uvs[end_corner],side_uvs);
+        if(result!=HENKA_SUCCESS)goto cleanup;
         result = henka_authoring_mesh_add_face(
             candidate, side_vertices, 4U, source_material_region, false, &new_face_id);
         if (result != HENKA_SUCCESS)
@@ -15003,9 +15065,7 @@ static henka_result modeling_extrude_boundary_edge_chain_in_place(
         const henka_authoring_vertex_id side_vertices[4] = {
             source_vertices[index], source_vertices[next],
             new_vertices[next], new_vertices[index]};
-        const henka_vec2 side_uvs[4] = {
-            source_uvs[index], source_uvs[next],
-            source_uvs[next], source_uvs[index]};
+        henka_vec2 side_uvs[4];
         henka_authoring_face_id side_face_id = HENKA_AUTHORING_INVALID_ID;
         henka_authoring_edge_id duplicated_edge_id;
         size_t side_corner;
@@ -15013,6 +15073,8 @@ static henka_result modeling_extrude_boundary_edge_chain_in_place(
         {
             continue;
         }
+        result=modeling_extrusion_wall_uvs(mesh,side_vertices,source_uvs[index],source_uvs[next],side_uvs);
+        if(result!=HENKA_SUCCESS)goto cleanup;
         result = henka_authoring_mesh_add_face(
             mesh, side_vertices, 4U, source_material_region, false, &side_face_id);
         if (result != HENKA_SUCCESS)
@@ -15470,6 +15532,7 @@ static henka_result modeling_inset_candidate(
     henka_authoring_vertex_id* outer = NULL;
     henka_authoring_vertex_id* inner = NULL;
     henka_vec3 center = {0.0f, 0.0f, 0.0f};
+    double uv_center_x = 0.0, uv_center_y = 0.0;
     henka_vec2* source_uvs = NULL;
     size_t corner_count = 0U;
     size_t vertex_bytes = 0U;
@@ -15511,15 +15574,25 @@ static henka_result modeling_inset_candidate(
         }
         outer[corner] = source->vertices[corner];
         source_uvs[corner] = source->uvs[corner];
+        uv_center_x += (double)source_uvs[corner].x;
+        uv_center_y += (double)source_uvs[corner].y;
         center = henka_vec3_add(center, vertex->position);
     }
     center = henka_vec3_scale(center, 1.0f / (float)source->corner_count);
+    /* Inset geometry is homothetic about the face center. Apply the same
+     * mapping to the authoritative per-corner UV chart, not the unrelated
+     * shared vertex UV. Wide intermediates keep finite float charts finite. */
+    uv_center_x /= (double)corner_count;
+    uv_center_y /= (double)corner_count;
     for (corner = 0U; corner < source->corner_count; ++corner)
     {
         const henka_authoring_vertex* vertex = henka_authoring_mesh_get_vertex(mesh, outer[corner]);
         const henka_vec3 position = henka_vec3_add(center,
             henka_vec3_scale(henka_vec3_subtract(vertex->position, center), factor));
-        result = henka_authoring_mesh_add_vertex(mesh, position, source_uvs[corner],
+        const henka_vec2 inner_uv={
+            (float)(uv_center_x+((double)source_uvs[corner].x-uv_center_x)*(double)factor),
+            (float)(uv_center_y+((double)source_uvs[corner].y-uv_center_y)*(double)factor)};
+        result = henka_authoring_mesh_add_vertex(mesh, position, inner_uv,
             vertex->material_region, &inner[corner]);
         if (result != HENKA_SUCCESS)
         {
@@ -15541,8 +15614,11 @@ static henka_result modeling_inset_candidate(
         {
             result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, 0U, source_uvs[corner]);
             if (result == HENKA_SUCCESS) result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, 1U, source_uvs[(corner + 1U) % corner_count]);
-            if (result == HENKA_SUCCESS) result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, 2U, source_uvs[(corner + 1U) % corner_count]);
-            if (result == HENKA_SUCCESS) result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, 3U, source_uvs[corner]);
+            const henka_authoring_vertex* inner_next=henka_authoring_mesh_get_vertex(mesh,inner[(corner+1U)%corner_count]);
+            const henka_authoring_vertex* inner_current=henka_authoring_mesh_get_vertex(mesh,inner[corner]);
+            if (!inner_next || !inner_current) result=HENKA_ERROR_INVALID_STATE;
+            if (result == HENKA_SUCCESS) result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, 2U, inner_next->uv);
+            if (result == HENKA_SUCCESS) result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, 3U, inner_current->uv);
         }
         if (result != HENKA_SUCCESS)
         {
@@ -15553,7 +15629,9 @@ static henka_result modeling_inset_candidate(
         material_region, smooth, out_face_id);
     for (corner = 0U; result == HENKA_SUCCESS && corner < corner_count; ++corner)
     {
-        result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, corner, source_uvs[corner]);
+        const henka_authoring_vertex* inner_vertex=henka_authoring_mesh_get_vertex(mesh,inner[corner]);
+        if (!inner_vertex) result=HENKA_ERROR_INVALID_STATE;
+        else result = henka_authoring_mesh_set_face_corner_uv(mesh, *out_face_id, corner, inner_vertex->uv);
     }
 cleanup:
     henka_free(source_uvs);

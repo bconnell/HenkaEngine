@@ -189,6 +189,13 @@ typedef struct henka_scene_document_renderer
     float sheen_roughness;
 } henka_scene_document_renderer;
 
+/* Project the authored renderer scalar/UV/flag values onto an existing
+ * material without replacing borrowed shader, textures, names or terrain
+ * resources. This is a value mapping, not resource publication: callers
+ * subsequently validate the completed material through its own authority. */
+henka_result henka_scene_document_overlay_material_values(
+    const henka_scene_document_renderer* renderer,henka_material* in_out_material);
+
 /* Borrowed authored path for one recognized texture override bit;
  * NULL for an invalid bit or renderer. Empty means an explicit clear
  * when the corresponding mask bit is set. */

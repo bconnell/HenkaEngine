@@ -1,6 +1,8 @@
 #ifndef SANDBOX3D_NATIVE_SCENE_METADATA_H
 #define SANDBOX3D_NATIVE_SCENE_METADATA_H
 #include "project_path.h"
+#include "gait_profile.h"
+#include <string.h>
 #include "uv_paint.h"
 #include <henka/authoring_modifiers.h>
 #include <henka/scene_document.h>
@@ -19,6 +21,7 @@ typedef struct sandbox3d_native_scene_metadata
     henka_skin_binding* binding;
     henka_skeletal_clip** clips;
     size_t slots,active_slot;
+    sandbox3d_gait_profile gait;
     bool startup_clip_enabled;
     size_t startup_clip_slot;
     henka_skeletal_playback startup_clip_mode;
@@ -192,6 +195,68 @@ static inline henka_result sandbox3d_scene_metadata_attach_startup_clip(
     return r;
 }
 
+/* v8 extends the explicit v7 startup contract. Encode the five physical
+ * values as exact binary64 fields, independent of locale and printf precision. */
+static inline henka_result sandbox3d_gait_metadata(henka_settings* write,
+    const henka_settings* read,sandbox3d_gait_profile* g,henka_skeletal_clip* const* clips,
+    size_t count,size_t idle,henka_skeletal_playback mode)
+{
+    _Static_assert(sizeof(double)==sizeof(uint64_t),"Gait requires binary64");
+    if ((!write)==(!read) || mode!=HENKA_SKELETAL_LOOP) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (write && henka_settings_get_int(write,"native_scene.version",0)!=7)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const char* names[]={"gait.walk","gait.run","gait.left","gait.right","gait.stop","gait.fade_ms"};
+    size_t numbers[]={g->walk,g->run,g->left_turn,g->right_turn,g->stop,g->fade_ms};
+    const char* keys[]={"gait.walk_length","gait.run_length","gait.rest_speed","gait.run_speed","gait.turn_angle"};
+    double* fields[]={&g->walk_distance,&g->run_distance,&g->stationary_speed,&g->run_speed,&g->turn_radians};
+    char text[32];
+    for (size_t i=0;i<sizeof(numbers)/sizeof(numbers[0]);++i)
+    {
+        if (write)
+        {
+            const int n=snprintf(text,sizeof(text),"%zu",numbers[i]);
+            if (n<0 || (size_t)n>=sizeof(text)) return HENKA_ERROR_LIMIT;
+            henka_result r=henka_settings_set_string(write,names[i],text);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+        else if (!sandbox3d_paint_index(henka_settings_get_string(read,names[i],NULL),&numbers[i]))
+            return HENKA_ERROR_ASSET_SOURCE;
+    }
+    if (read)
+    {
+        if (numbers[5]>UINT32_MAX) return HENKA_ERROR_ASSET_SOURCE;
+        g->idle=idle;g->walk=numbers[0];g->run=numbers[1];g->left_turn=numbers[2];
+        g->right_turn=numbers[3];g->stop=numbers[4];g->fade_ms=(uint32_t)numbers[5];
+    }
+    for (size_t i=0;i<sizeof(fields)/sizeof(fields[0]);++i)
+    {
+        uint64_t bits=0;
+        if (write)
+        {
+            memcpy(&bits,fields[i],sizeof(bits));
+            if (snprintf(text,sizeof(text),"%016llx",(unsigned long long)bits)!=16) return HENKA_ERROR_LIMIT;
+            henka_result r=henka_settings_set_string(write,keys[i],text);
+            if (r!=HENKA_SUCCESS) return r;
+        }
+        else
+        {
+            const char* encoded=henka_settings_get_string(read,keys[i],"");
+            if (strlen(encoded)!=16) return HENKA_ERROR_ASSET_SOURCE;
+            const char* digits="0123456789abcdef";
+            for (size_t j=0;j<16;++j)
+            {
+                const char* digit=strchr(digits,encoded[j]);
+                if (!digit) return HENKA_ERROR_ASSET_SOURCE;
+                bits=(bits<<4U)|(uint64_t)(digit-digits);
+            }
+            memcpy(fields[i],&bits,sizeof(bits));
+        }
+    }
+    if (g->idle!=idle || sandbox3d_validate_gait(g,clips,count)!=HENKA_SUCCESS)
+        return HENKA_ERROR_ASSET_SOURCE;
+    return write?henka_settings_set_int(write,"native_scene.version",8):HENKA_SUCCESS;
+}
+
 static inline henka_result sandbox3d_scene_metadata_read_clips(
     const henka_settings* settings,sandbox3d_native_scene_metadata* next)
 {
@@ -220,7 +285,8 @@ static inline henka_result sandbox3d_scene_metadata_decode_mesh(
     if (!settings || !output) return HENKA_ERROR_INVALID_ARGUMENT;
     sandbox3d_native_scene_metadata next={0};
     int version=henka_settings_get_int(settings,"native_scene.version",0);
-    const bool startup = version == 7;
+    const bool gait=version==8;
+    const bool startup = version == 7 || gait;
     const bool animated = version == 6 || startup;
     if (animated) version = henka_settings_get_int(settings,"animation.base",0);
     const bool bound = version == 5;
@@ -275,6 +341,8 @@ static inline henka_result sandbox3d_scene_metadata_decode_mesh(
             next.startup_clip_mode=(henka_skeletal_playback)mode;
         }
     }
+    if (r==HENKA_SUCCESS && gait) r=sandbox3d_gait_metadata(NULL,settings,&next.gait,
+        next.clips,next.slots,next.startup_clip_slot,next.startup_clip_mode);
     henka_settings* canonical=NULL;
     if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_encode_rig(&next.recipe,&next.paint,
         next.applied?&next.applied_tile:NULL,next.definition,next.definition?next.definition_identity:NULL,&next.rig,&canonical);
@@ -282,6 +350,8 @@ static inline henka_result sandbox3d_scene_metadata_decode_mesh(
     if (r==HENKA_SUCCESS && animated)
         r=sandbox3d_scene_metadata_attach_clips(canonical,next.clips,next.slots,next.active_slot);
     if(r==HENKA_SUCCESS && startup)r=sandbox3d_scene_metadata_attach_startup_clip(canonical,
+        next.clips,next.slots,next.startup_clip_slot,next.startup_clip_mode);
+    if (r==HENKA_SUCCESS && gait) r=sandbox3d_gait_metadata(canonical,NULL,&next.gait,
         next.clips,next.slots,next.startup_clip_slot,next.startup_clip_mode);
     if (r==HENKA_SUCCESS && !henka_settings_equal(settings,canonical)) r=HENKA_ERROR_ASSET_SOURCE;
     henka_settings_destroy(canonical);
@@ -380,7 +450,7 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh_mode(
     {
         henka_authoring_mesh* owned=NULL;
         const int format=henka_settings_get_int(*output,"native_scene.version",0);
-        /* During initial Play admission, only v7 needs geometry/clip
+        /* During initial Play admission, only v7 and v8 need geometry/clip
          * decoding. Earlier formats were already admitted by scene load;
          * do not clone every nonparticipating rig/paint/material again. */
         if(startup_only && format>=1 && format<=6 &&
@@ -389,7 +459,7 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh_mode(
             henka_free(mesh_path);henka_free(metadata_path);
             return HENKA_SUCCESS;
         }
-        if (!source && (format==5 || ((format==6 || format==7) &&
+        if (!source && (format==5 || ((format==6 || format==7 || format==8) &&
             henka_settings_get_int(*output,"animation.base",0)==5)))
         {
             r=sandbox3d_project_path_get_file_state(mesh_path,&exists,&regular);

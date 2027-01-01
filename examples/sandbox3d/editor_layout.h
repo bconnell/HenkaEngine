@@ -90,6 +90,9 @@ typedef struct sandbox3d_editor_controls_status_layout
 
 typedef struct sandbox3d_editor_scene_objects_layout
 {
+    henka_ui_rect search_label;
+    henka_ui_rect search_field;
+    henka_ui_rect search_clear;
     henka_ui_rect scene_name_label;
     henka_ui_rect scene_name_field;
     henka_ui_rect scene_name_apply;
