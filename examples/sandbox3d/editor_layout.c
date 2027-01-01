@@ -1783,6 +1783,47 @@ henka_result sandbox3d_editor_layout_text_control_grid_for_context(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_editor_layout_scene_action_grid_for_context(
+    const henka_ui_context* ui_context,
+    henka_ui_rect bounds,
+    const char* const* labels,
+    size_t item_count,
+    henka_ui_rect* out_items,
+    size_t item_capacity,
+    size_t* out_row_count)
+{
+    const float gap = 6.0f;
+    const float half_width = fmaxf(0.0f, floorf((bounds.width - gap) * 0.5f));
+    henka_ui_rect candidates[SANDBOX3D_EDITOR_LAYOUT_MAX_TOOL_ITEMS];
+    size_t rows = 0U;
+    if (out_row_count == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_row_count = 0U;
+    if (item_count > item_capacity || (item_count > 0U && out_items == NULL))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_result result = sandbox3d_editor_layout_text_control_grid_for_context(
+        ui_context, bounds, labels, item_count, 1.0f, half_width, 12.0f,
+        gap, 24.0f, 6.0f, candidates,
+        SANDBOX3D_EDITOR_LAYOUT_MAX_TOOL_ITEMS, &rows);
+    if (result != HENKA_SUCCESS) return result;
+
+    /* Align short actions to equal columns. A longer label gets a full
+     * row instead of shrinking its neighbor or clipping its text. */
+    for (size_t i = 0U; i < item_count; ++i)
+    {
+        const bool previous_in_row = i > 0U && candidates[i - 1U].y == candidates[i].y;
+        const bool next_in_row = i + 1U < item_count && candidates[i + 1U].y == candidates[i].y;
+        if (!previous_in_row && !next_in_row &&
+            (item_count == 1U || candidates[i].width > half_width))
+        {
+            candidates[i].x = bounds.x;
+            candidates[i].width = bounds.width;
+        }
+    }
+    for (size_t i = 0U; i < item_count; ++i) out_items[i] = candidates[i];
+    *out_row_count = rows;
+    return HENKA_SUCCESS;
+}
+
 static bool sandbox3d_editor_layout_rect_contains_rect(
     henka_ui_rect outer,
     henka_ui_rect inner)

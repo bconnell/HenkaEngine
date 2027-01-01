@@ -162,7 +162,8 @@ henka_result sandbox3d_play_session_set_player_controller(
     sandbox3d_play_session* session, henka_scene_document_id id, float eye_height);
 /* Resolved physics motion, never requested input. Forward and right use
  * the same yaw basis as movement for the player and world axes otherwise.
- * Speed is uncapped, in world units per second. */
+ * Speed is uncapped, in world units per second. Velocity includes transport.
+ * Grounded distance and travel heading exclude kinematic support carry. */
 typedef struct sandbox3d_character_motion
 {
     henka_vec3 velocity;

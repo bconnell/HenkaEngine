@@ -117,6 +117,11 @@ henka_result henka_character_controller_prepare_step(
     henka_character_controller* controller);
 henka_result henka_character_controller_sync_after_step(
     henka_character_controller* controller);
+/* World XZ displacement of the persistent kinematic support at the
+ * rider during the last synchronized fixed step. Zero for a new contact,
+ * teleport, jump, lost contact or a step without a prepared rider. */
+henka_result henka_character_controller_get_planar_carry(
+    const henka_character_controller* controller, henka_vec3* out_displacement);
 henka_result henka_character_controller_get_state(
     const henka_character_controller* controller,
     henka_character_controller_state* out_state);

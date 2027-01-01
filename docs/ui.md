@@ -305,6 +305,11 @@ The main Tools page exposes Diagnostics, Transform QA, and Physics QA immediatel
 
 ### Scene Objects
 
+Scene creation and asset commands use the existing measured, scrollable action region.
+Short actions share two aligned columns; longer labels can occupy their own
+full-width row. Add Cube occupies a primary row above selection-only Clone
+and Delete actions. The visible hierarchy and its paging remain independent.
+
 The Scene Objects panel can:
 
 - list current Sandbox examples;

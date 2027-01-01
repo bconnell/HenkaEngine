@@ -305,6 +305,17 @@ henka_result sandbox3d_editor_layout_text_control_row_for_context(
 
 /* Pack measured controls into as few full-size rows as fit. The output is
  * published only when every item has a valid, contained hit rectangle. */
+/* Scene Objects uses a shared two-column action grid, with longer measured
+ * labels spanning the full width on their own row. */
+henka_result sandbox3d_editor_layout_scene_action_grid_for_context(
+    const henka_ui_context* ui_context,
+    henka_ui_rect bounds,
+    const char* const* labels,
+    size_t item_count,
+    henka_ui_rect* out_items,
+    size_t item_capacity,
+    size_t* out_row_count);
+
 henka_result sandbox3d_editor_layout_text_control_grid_for_context(
     const henka_ui_context* ui_context,
     henka_ui_rect bounds,

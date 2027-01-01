@@ -16207,6 +16207,16 @@ static henka_result sandbox3d_create_runtime_rgba32f_texture(
     return result;
 }
 
+/* The active view borrows the Play clone. The coordinator owns that
+ * clone, while release_owned_resources must destroy the editing scene. */
+static void sandbox3d_release_game_authoring(sandbox3d_state* state)
+{
+    if (!state->game_authoring) return;
+    state->scene=sandbox3d_game_authoring_get_authoring_scene(state->game_authoring);
+    sandbox3d_game_authoring_destroy(state->game_authoring);
+    state->game_authoring=NULL;
+}
+
 static void sandbox3d_release_owned_resources(sandbox3d_state* state)
 {
     int index;
@@ -18249,6 +18259,14 @@ static henka_result sandbox3d_mcp_observe_into(
                         clip_slot,(unsigned long long)clip_phase,clip_playing?"true":"false",
                         (double)bounds.center.x,(double)bounds.center.y,(double)bounds.center.z,
                         (double)bounds.extents.x,(double)bounds.extents.y,(double)bounds.extents.z))
+                    return HENKA_ERROR_LIMIT;
+                sandbox3d_gait_observation gait;
+                if (sandbox3d_game_authoring_observe_gait(state->game_authoring,document_id,&gait) &&
+                    !sandbox3d_mcp_json_append(writer,
+                        ",\"gait\":{\"state\":\"%s\",\"fixed_tick\":%llu,\"phase_fraction_ms\":%.17g,"
+                        "\"incoming_fraction_ms\":%.17g,\"local_yaw_radians\":%.17g}",
+                        gait.state,(unsigned long long)gait.fixed_tick,gait.phase_fraction,
+                        gait.incoming_fraction,gait.local_yaw))
                     return HENKA_ERROR_LIMIT;
                 sandbox3d_native_fade fade;
                 if (sandbox3d_game_authoring_get_native_fade(state->game_authoring,document_id,&fade) &&
@@ -31092,31 +31110,27 @@ static void sandbox3d_draw_scene_objects_panel(
     action_count = 0U;
     action_row_count = 0U;
     {
-        const char* labels[] = {"Add Cube", "Clone", "Delete"};
-        const size_t item_count = has_selection ? 3U : 1U;
-        const float maximum_grid_height =
-            24.0f + (float)(item_count - 1U) * 30.0f;
-
-        if (sandbox3d_editor_layout_text_control_grid_for_context(
+        const char* create_labels[] = {"Add Cube"};
+        const char* selection_labels[] = {"Clone", "Delete"};
+        if (sandbox3d_editor_layout_scene_action_grid_for_context(
                 state->ui,
-                (henka_ui_rect){
-                    actions_viewport.x,
-                    action_y,
-                    actions_viewport.width,
-                    maximum_grid_height},
-                labels,
-                item_count,
-                1.0f,
-                0.0f,
-                12.0f,
-                6.0f,
-                24.0f,
-                6.0f,
-                action_rects,
-                3U,
-                &action_row_count) == HENKA_SUCCESS)
+                (henka_ui_rect){actions_viewport.x, action_y,
+                    actions_viewport.width, 24.0f},
+                create_labels, 1U, action_rects, 3U, &action_row_count) == HENKA_SUCCESS)
         {
-            action_count = item_count;
+            action_count = 1U;
+            size_t selection_rows = 0U;
+            if (has_selection && sandbox3d_editor_layout_scene_action_grid_for_context(
+                    state->ui,
+                    (henka_ui_rect){actions_viewport.x,
+                        action_y + (float)action_row_count * 30.0f,
+                        actions_viewport.width, 54.0f},
+                    selection_labels, 2U, &action_rects[1], 2U,
+                    &selection_rows) == HENKA_SUCCESS)
+            {
+                action_count += 2U;
+                action_row_count += selection_rows;
+            }
         }
     }
     native_action_y = action_y + (float)action_row_count * 30.0f;
@@ -31241,7 +31255,7 @@ static void sandbox3d_draw_scene_objects_panel(
     primitive_row_count = 0U;
     {
         const char* labels[] = {"Cylinder", "Cone"};
-        if (sandbox3d_editor_layout_text_control_grid_for_context(
+        if (sandbox3d_editor_layout_scene_action_grid_for_context(
             state->ui,
             (henka_ui_rect){
                 actions_viewport.x,
@@ -31250,12 +31264,6 @@ static void sandbox3d_draw_scene_objects_panel(
                 54.0f},
             labels,
             2U,
-            1.0f,
-            0.0f,
-            12.0f,
-            6.0f,
-            24.0f,
-            6.0f,
             primitive_action_rects,
             2U,
             &primitive_row_count) == HENKA_SUCCESS)
@@ -31329,7 +31337,7 @@ static void sandbox3d_draw_scene_objects_panel(
     sphere_row_count = 0U;
     {
         const char* labels[] = {"UV Sphere", "Quad Sphere"};
-        if (sandbox3d_editor_layout_text_control_grid_for_context(
+        if (sandbox3d_editor_layout_scene_action_grid_for_context(
                 state->ui,
                 (henka_ui_rect){
                     actions_viewport.x,
@@ -31338,12 +31346,6 @@ static void sandbox3d_draw_scene_objects_panel(
                     54.0f},
                 labels,
                 2U,
-                1.0f,
-                0.0f,
-                12.0f,
-                6.0f,
-                24.0f,
-                6.0f,
                 primitive_action_rects,
                 2U,
                 &sphere_row_count) == HENKA_SUCCESS)
@@ -31444,12 +31446,12 @@ static void sandbox3d_draw_scene_objects_panel(
         const bool show_profile=!(state->game_authoring &&
             sandbox3d_game_authoring_is_play_locked(state->game_authoring));
         const size_t items=show_profile?control_count:primitive_count;
-        if (sandbox3d_editor_layout_text_control_grid_for_context(
+        if (sandbox3d_editor_layout_scene_action_grid_for_context(
                 state->ui,
                 (henka_ui_rect){actions_viewport.x,
                     sphere_action_y + (float)sphere_row_count * 30.0f,
                     actions_viewport.width, 30.0f * control_count - 6.0f},
-                labels, items, 1.0f, 0.0f, 12.0f, 6.0f, 24.0f, 6.0f,
+                labels, items,
                 rects, control_count, &rows) == HENKA_SUCCESS)
         {
             for (size_t index=0U;index<primitive_count;++index)
@@ -31483,7 +31485,7 @@ static void sandbox3d_draw_scene_objects_panel(
         const char* asset_labels[] = {"Save Asset", "Close Asset"};
         asset_action_count = 0U;
         asset_action_row_count = 0U;
-        if (sandbox3d_editor_layout_text_control_grid_for_context(
+        if (sandbox3d_editor_layout_scene_action_grid_for_context(
             state->ui,
             (henka_ui_rect){
                 actions_viewport.x,
@@ -31492,12 +31494,6 @@ static void sandbox3d_draw_scene_objects_panel(
                 54.0f},
             asset_labels,
             2U,
-            1.0f,
-            0.0f,
-            12.0f,
-            6.0f,
-            24.0f,
-            6.0f,
             asset_action_rects,
             2U,
             &asset_action_row_count) == HENKA_SUCCESS)
@@ -31615,7 +31611,7 @@ static void sandbox3d_draw_scene_objects_panel(
         const char* asset_labels[] = {"New Asset", "Open Asset"};
         asset_action_count = 0U;
         asset_action_row_count = 0U;
-        if (sandbox3d_editor_layout_text_control_grid_for_context(
+        if (sandbox3d_editor_layout_scene_action_grid_for_context(
             state->ui,
             (henka_ui_rect){
                 actions_viewport.x,
@@ -31624,12 +31620,6 @@ static void sandbox3d_draw_scene_objects_panel(
                 54.0f},
             asset_labels,
             2U,
-            1.0f,
-            0.0f,
-            12.0f,
-            6.0f,
-            24.0f,
-            6.0f,
             asset_action_rects,
             2U,
             &asset_action_row_count) == HENKA_SUCCESS)
@@ -43595,6 +43585,16 @@ details_group_physics:
                 (sandbox3d_game_authoring_get_play_state(state->game_authoring)==SANDBOX3D_PLAY_SESSION_RUNNING ||
                  sandbox3d_game_authoring_get_play_state(state->game_authoring)==SANDBOX3D_PLAY_SESSION_PAUSED))
             {
+                sandbox3d_gait_observation gait;
+                const bool automatic=sandbox3d_game_authoring_observe_gait(
+                    state->game_authoring,authored_document_id,&gait);
+                if (automatic && sandbox3d_details_flow_next_row(state,flow_desc.bounds,22.0f,1U,&row))
+                {
+                    char status[96];
+                    (void)snprintf(status,sizeof(status),"Controller: %s | Tick %llu",gait.state,
+                        (unsigned long long)gait.fixed_tick);
+                    (void)henka_ui_label(state->ui,row.x,row.y+4.0f,0.8f,status);
+                }
                 sandbox3d_rig_field(state,flow_desc.bounds,"native_play_clip_slot","Saved clip slot",
                     state->native_play_clip_slot,sizeof(state->native_play_clip_slot));
                 if (sandbox3d_details_flow_next_row(state,flow_desc.bounds,26.0f,1U,&row))
@@ -43613,7 +43613,8 @@ details_group_physics:
                             (unsigned long long)authored_document_id,(double)row.x,(double)row.y,(double)row.width,(double)row.height);
                         fflush(stdout);
                     }
-                    if (henka_ui_button(state->ui,"native_play_clip_start",row,"Play saved clip"))
+                    if (henka_ui_button(state->ui,"native_play_clip_start",row,
+                        automatic?"Override gait with clip":"Play saved clip"))
                     {
                         size_t slot;
                         const henka_result r=sandbox3d_clip_parse_slot(state->native_play_clip_slot,&slot)?
@@ -43623,18 +43624,21 @@ details_group_physics:
                             "Runtime saved clip: %s.",henka_result_to_string(r));
                     }
                 }
-                sandbox3d_rig_field(state,flow_desc.bounds,"native_play_clip_fade","Runtime fade ms",
-                    state->native_play_clip_fade,sizeof(state->native_play_clip_fade));
-                if (sandbox3d_rig_button(state,flow_desc.bounds,"native_play_clip_transition","Fade to saved slot"))
+                if (!automatic)
                 {
-                    size_t target;
-                    uint32_t duration;
-                    const henka_result r=sandbox3d_clip_parse_slot(state->native_play_clip_slot,&target) &&
-                        sandbox3d_rig_uint(state->native_play_clip_fade,&duration)?
-                        sandbox3d_game_authoring_transition_native_clip(state->game_authoring,authored_document_id,
-                            target,state->native_play_clip_mode,duration):HENKA_ERROR_INVALID_ARGUMENT;
-                    sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,true,
-                        "Runtime clip fade: %s.",henka_result_to_string(r));
+                    sandbox3d_rig_field(state,flow_desc.bounds,"native_play_clip_fade","Runtime fade ms",
+                        state->native_play_clip_fade,sizeof(state->native_play_clip_fade));
+                    if (sandbox3d_rig_button(state,flow_desc.bounds,"native_play_clip_transition","Fade to saved slot"))
+                    {
+                        size_t target;
+                        uint32_t duration;
+                        const henka_result r=sandbox3d_clip_parse_slot(state->native_play_clip_slot,&target) &&
+                            sandbox3d_rig_uint(state->native_play_clip_fade,&duration)?
+                            sandbox3d_game_authoring_transition_native_clip(state->game_authoring,authored_document_id,
+                                target,state->native_play_clip_mode,duration):HENKA_ERROR_INVALID_ARGUMENT;
+                        sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,true,
+                            "Runtime clip fade: %s.",henka_result_to_string(r));
+                    }
                 }
                 size_t slot;uint64_t phase;bool playing;
                 if (sandbox3d_game_authoring_get_native_clip_state(state->game_authoring,authored_document_id,
@@ -50777,8 +50781,7 @@ fail:
     state->script_editor_model = NULL;
     sandbox3d_mcp_server_destroy(state->mcp_server);
     state->mcp_server = NULL;
-    sandbox3d_game_authoring_destroy(state->game_authoring);
-    state->game_authoring = NULL;
+    sandbox3d_release_game_authoring(state);
     sandbox3d_audio_runtime_destroy(state->audio_runtime);
     state->audio_runtime = NULL;
     sandbox3d_release_owned_resources(state);
@@ -54419,8 +54422,7 @@ static void sandbox3d_shutdown(henka_engine* engine, void* user_data)
     state->script_editor_model = NULL;
     sandbox3d_mcp_server_destroy(state->mcp_server);
     state->mcp_server = NULL;
-    sandbox3d_game_authoring_destroy(state->game_authoring);
-    state->game_authoring = NULL;
+    sandbox3d_release_game_authoring(state);
     sandbox3d_audio_runtime_destroy(state->audio_runtime);
     state->audio_runtime = NULL;
     sandbox3d_release_owned_resources(state);

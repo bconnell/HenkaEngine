@@ -599,6 +599,18 @@ henka_result sandbox3d_game_authoring_play_native_clip(
     sandbox3d_game_authoring* authoring,henka_scene_document_id document_id,
     size_t slot,henka_skeletal_playback mode);
 #include "gait_profile.h"
+/* Committed source while fading. A manual override or Stop clears it. */
+typedef struct sandbox3d_gait_observation
+{
+    const char* state;
+    uint64_t fixed_tick;
+    double phase_fraction;
+    double incoming_fraction;
+    double local_yaw;
+} sandbox3d_gait_observation;
+bool sandbox3d_game_authoring_observe_gait(const sandbox3d_game_authoring* authoring,
+    henka_scene_document_id actor,sandbox3d_gait_observation* out);
+
 /* Read a committed model-space joint for contact and attachments. */
 henka_result sandbox3d_game_authoring_get_native_joint_model(
     const sandbox3d_game_authoring* authoring,henka_scene_document_id actor,

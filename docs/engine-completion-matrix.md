@@ -398,6 +398,10 @@ Rig & Skin can explicitly save the owned HSKN rest binding, including a clearly 
 
 - Partial face subdivision: incident unselected face loops now share the selected-edge midpoint instead of forming a T-junction. Neighbor identities, material regions, smoothing, interpolated corner UVs and split-edge hard/seam intent are preserved. Insufficient neighbor corner capacity rejects the transaction unchanged. Native regression and the existing authoring suite pass on Linux; Windows and graphical shading acceptance remain outstanding.
 
+- Native face evaluation: prefer the same area-derived normal used by the public face-normal query, retaining the first-valid-cross fallback for transient cancelling surfaces. Planar tessellation repairs degenerate historical fans with the existing polygon triangulator; ordered exact collinear fan boundary chains can also split adjacent valid triangles without changing their piecewise surface, including warped loops. Regression covers planar, warped prefix/suffix/two-boundary chains, near-collinear normal stability, boundary participation, exact area and triangle export. Native Linux tests pass; broader graphical and Windows validation remains outstanding.
+
+- Scene Objects action layout: existing measured grid now uses consistent two-column widths for short actions, with longer measured labels on full-width rows and Add Cube separated from Clone/Delete. Scroll, object identity and canonical command routing are unchanged. Native layout checks cover equal widths, narrow wrapping, full-width primary actions and transactional failure. Actual graphical, laptop and Windows acceptance remain outstanding.
+
 - Hardware resource discovery: public read-only host CPU, physical memory, Windows commit/address-space and path-specific storage queries report validity explicitly, plus the engine exposes the limits measured by its existing graphics context probe. Unknown capacity is never replaced with invented VRAM or hardware values. An advisory working-byte calculation follows the smallest known availability after caller-selected reserve, without blocking asset sizes. Headless regression source exercises low/high memory, zero/unknown values, numeric boundary and actual host/volume queries. The separate current-process memory query reports OS working-set/peak and Windows private commit where known; Linux RSS/high-water measurements are explicitly estimated and private commit remains unknown. Linux native allocation-touch and instance-isolation checks cover CPU memory only. An editor header memory indicator uses a measured available gap without resizing the viewport; an existing Diagnostics page provides details at narrow layouts. The once-per-second sample, known/unknown formatting and header-fit logic have standalone native checks. Actual graphical/Windows acceptance, detailed resource attribution, process/container limits, actual VRAM capacity and resource-driven workload/residency integration remain outstanding.
 
 - Texture residency queue: replaced the 64-request array and weakest-entry overwrite policy with expandable checked records. Deterministic priority/mip/FIFO processing and request coalescing retain all distinct pending textures; allocation failure preserves existing work. Both synchronous and asynchronous dispatch use one queue authority and stale revisions are cancelled rather than refreshed implicitly. Cancellation explicitly releases queue storage. Regression source covers 129 distinct requests, injected growth failure, priority order and cancellation ownership. Queue scans remain linear per selection and coalescing; measured per-frame processing, actual VRAM capacity and native execution remain outstanding.
@@ -1640,3 +1644,16 @@ The player test covers loop wrap, invalid fractions, output rollback and fade pr
 The native geometry fixture also accepts --save-rotated-gait DIR. Reopen with --check-gait DIR CAPTURES. A quarter turn on the authored actor must not rotate the controller travel twice. Check world hip facing during steady forward and right travel. This tests orientation independently of contact quality.
 
 Use --check-equipment-gait DIR CAPTURES on the rotated fixture to verify an independently rooted equipment joint. Its offset and basis must follow the same heading as the hips. The unweighted anchor verifies native joint queries only. Skinned garments and rendered props require separate coverage.
+
+### Native controller ownership
+
+The staged skin palette supplies both deformation and actor joint queries. The optional influence mask affects reuse only. The gait fixture covers repeated Play, allocation failure, query stability and retry. Exit from running, paused, stepped and stopped sessions must preserve authored files and retire both scenes. Check the shutdown allocation report independently of process memory. Planted contacts in bends and transitions, clothing and hardware acceptance remain open.
+
+### Support relative movement
+
+Character controller coverage includes a translated quarter turn with and
+without finite movement response and disposal of the supporting body.
+Play session coverage includes a kinematic scene floor, stationary rider,
+perpendicular walk, Stop and restart. Compare measured relative travel
+and heading with scene displacement. Per foot contact through braking,
+moving stairs, rendered production characters and hardware remain open.

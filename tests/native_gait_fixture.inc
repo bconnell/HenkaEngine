@@ -249,6 +249,9 @@ static void gait_play(henka_engine* engine,const char* root,const char* output,b
     sandbox3d_gait_profile bad=profile;
     bad.walk=SIZE_MAX;
     assert(sandbox3d_game_authoring_bind_gait(a,actor,&bad)==HENKA_ERROR_ASSET_SOURCE);
+    sandbox3d_gait_observation gait;
+    assert(sandbox3d_game_authoring_observe_gait(a,actor,&gait) && !strcmp(gait.state,"idle"));
+    assert(!sandbox3d_game_authoring_observe_gait(a,0U,&gait) && !gait.state);
     /* Activation must have come from the saved document alone. */
     assert(sandbox3d_game_authoring_transition_native_clip(a,actor,1U,HENKA_SKELETAL_LOOP,100U)==HENKA_ERROR_INVALID_STATE);
     assert(henka_engine_set_viewport_shading_mode(engine,HENKA_VIEWPORT_SHADING_RENDERED)==HENKA_SUCCESS);
@@ -271,6 +274,10 @@ static void gait_play(henka_engine* engine,const char* root,const char* output,b
         size_t slot;uint64_t phase;bool playing;
         assert(sandbox3d_game_authoring_get_native_clip_state(a,actor,&slot,&phase,&playing)==HENKA_SUCCESS);
         sandbox3d_native_fade fade;
+        const char* const names[]={"idle","walk","run","turn_left","turn_right","stop"};
+        assert(sandbox3d_game_authoring_observe_gait(a,actor,&gait));
+        assert(slot<6U && !strcmp(gait.state,names[slot]) && gait.fixed_tick==(uint64_t)i+1U);
+        assert(gait.phase_fraction>=0.0 && gait.phase_fraction<1.0 && isfinite(gait.local_yaw));
         const bool blending=sandbox3d_game_authoring_get_native_fade(a,actor,&fade);
         henka_mat4 l,rfoot;
         assert(sandbox3d_game_authoring_get_native_joint_model(a,actor,5U,&l)==HENKA_SUCCESS);
@@ -311,7 +318,37 @@ static void gait_play(henka_engine* engine,const char* root,const char* output,b
         seen|=1U<<slot;
         last=slot;
     }
+    assert(sandbox3d_game_authoring_pause_play(a)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_play_native_clip(a,actor,SIZE_MAX,HENKA_SKELETAL_LOOP)==HENKA_ERROR_ASSET_SOURCE);
+    assert(sandbox3d_game_authoring_observe_gait(a,actor,&gait) && gait.fixed_tick==210U);
+    assert(sandbox3d_game_authoring_play_native_clip(a,actor,1U,HENKA_SKELETAL_LOOP)==HENKA_SUCCESS);
+    assert(!sandbox3d_game_authoring_observe_gait(a,actor,&gait) && !gait.state);
     assert(sandbox3d_game_authoring_stop_play(a)==HENKA_SUCCESS);
+    assert(!sandbox3d_game_authoring_observe_gait(a,actor,&gait));
+    size_t retained=0U;
+    for (unsigned cycle=0;cycle<4U;++cycle)
+    {
+        assert(sandbox3d_game_authoring_start_play(a)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_observe_gait(a,actor,&gait) && gait.fixed_tick==0U);
+        assert(sandbox3d_game_authoring_tick_play(a)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_pause_play(a)==HENKA_SUCCESS);
+        henka_mat4 before,query;
+        assert(sandbox3d_game_authoring_get_native_joint_model(a,actor,5U,&before)==HENKA_SUCCESS);
+        henka_memory_test_fail_after(0U);
+        const henka_result failure=sandbox3d_game_authoring_play_native_clip(a,actor,1U,HENKA_SKELETAL_LOOP);
+        const henka_result lookup=sandbox3d_game_authoring_get_native_joint_model(a,actor,5U,&query);
+        henka_memory_test_disable_failures();
+        assert(failure==HENKA_ERROR_OUT_OF_MEMORY && lookup==HENKA_SUCCESS);
+        assert(!memcmp(before.m,query.m,sizeof(before.m)));
+        assert(sandbox3d_game_authoring_observe_gait(a,actor,&gait) && gait.fixed_tick==1U);
+        assert(sandbox3d_game_authoring_step_play(a)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_play_native_clip(a,actor,1U,HENKA_SKELETAL_LOOP)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_stop_play(a)==HENKA_SUCCESS);
+        const size_t count=henka_memory_get_allocation_count();
+        printf("cycle %u retained %zu\n",cycle,count);
+        if (cycle) assert(count==retained);
+        retained=count;
+    }
     henka_transform after;
     assert(henka_scene_get_entity_transform(scene,live,&after)==HENKA_SUCCESS);
     assert(rest.position.x==after.position.x && rest.position.y==after.position.y && rest.position.z==after.position.z);

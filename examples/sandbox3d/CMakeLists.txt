@@ -44,6 +44,7 @@ add_executable(henka_sandbox3d
     air_hockey_rules.c
     foosball_rules.c
     game_authoring.c
+    gait_playback.c
     project_path.c
     project_save_transaction.c
     scene_name_editor.c

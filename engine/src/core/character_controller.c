@@ -23,8 +23,10 @@ struct henka_character_controller
     henka_vec3 ground_normal;
     henka_physics_body_id ground_body;
     bool support_sample_valid;
-    float synchronized_body_y;
+    henka_vec3 synchronized_body, synchronized_transport, prepared_transport;
     float synchronized_support_y;
+    henka_physics_body_id prepared_support;
+    henka_vec3 prepared_origin, prepared_chord, planar_carry;
 };
 
 static bool henka_character_controller_vec3_finite(henka_vec3 value)
@@ -338,6 +340,8 @@ henka_result henka_character_controller_create(
     controller->tangent_slopes=false;
     controller->desired_velocity = (henka_vec3){0.0f, 0.0f, 0.0f};
     controller->jump_queued = false;
+    controller->prepared_support = HENKA_INVALID_PHYSICS_BODY_ID;
+    controller->planar_carry = (henka_vec3){0};
     controller->support_sample_valid = false;
     controller->grounded = false;
     controller->ground_normal = (henka_vec3){0.0f, 0.0f, 0.0f};
@@ -417,7 +421,11 @@ henka_result henka_character_controller_set_slope_limit(
         return HENKA_ERROR_NUMERIC_RANGE;
     }
     if (!grounded || controller->ground_body != ground_body)
+    {
+        controller->prepared_support = HENKA_INVALID_PHYSICS_BODY_ID;
+        controller->planar_carry = (henka_vec3){0};
         controller->support_sample_valid = false;
+    }
     controller->grounded = grounded;
     controller->ground_normal = ground_normal;
     controller->ground_body = ground_body;
@@ -468,6 +476,8 @@ henka_result henka_character_controller_teleport(
         clear_velocity);
     if (result == HENKA_SUCCESS)
     {
+        controller->prepared_support = HENKA_INVALID_PHYSICS_BODY_ID;
+        controller->planar_carry = (henka_vec3){0};
         controller->support_sample_valid = false;
         controller->grounded = false;
         controller->ground_normal = (henka_vec3){0.0f, 0.0f, 0.0f};
@@ -556,6 +566,7 @@ henka_result henka_character_controller_prepare_step(
     henka_vec3 support_velocity = {0.0f, 0.0f, 0.0f};
     bool apply_jump;
     bool inherit_support_motion = false;
+    henka_vec3 origin = {0}, chord = {0};
     henka_result result;
 
     if (controller == NULL || controller->world == NULL)
@@ -614,6 +625,7 @@ henka_result henka_character_controller_prepare_step(
                 return HENKA_ERROR_NUMERIC_RANGE;
             }
             support_velocity = support_state.linear_velocity;
+            origin = support_state.transform.position;
             /* Yaw-only upright kinematic platforms have an invariant
              * vertical contact normal. While grounded, inherit the finite
              * horizontal chord of the support's rotation, not a tangent
@@ -647,6 +659,9 @@ henka_result henka_character_controller_prepare_step(
                     const double sx=(double)support_velocity.x+vx,sz=(double)support_velocity.z+vz;
                     if (!henka_character_controller_double_fits_float(sx) ||
                         !henka_character_controller_double_fits_float(sz)) return HENKA_ERROR_NUMERIC_RANGE;
+                    if (!henka_character_controller_double_fits_float(vx*dt) ||
+                        !henka_character_controller_double_fits_float(vz*dt)) return HENKA_ERROR_NUMERIC_RANGE;
+                    chord=(henka_vec3){(float)(vx*dt),0,(float)(vz*dt)};
                     support_velocity.x=(float)sx;
                     support_velocity.z=(float)sz;
                 }
@@ -675,7 +690,7 @@ henka_result henka_character_controller_prepare_step(
          * If a caller supplied a new world velocity after sync, respect it
          * in the current support frame instead. */
         const bool unchanged = controller->support_sample_valid &&
-            body_state.linear_velocity.y == controller->synchronized_body_y;
+            body_state.linear_velocity.y == controller->synchronized_body.y;
         vertical_velocity -= unchanged ? (double)controller->synchronized_support_y
                                        : (double)support_velocity.y;
     }
@@ -737,13 +752,28 @@ henka_result henka_character_controller_prepare_step(
         target_planar_velocity.x = (float)next_x;
         target_planar_velocity.z = (float)next_z;
     }
+    /* Preserve solved relative motion across platform starts, reversals and
+     * turns. An explicit external velocity edit is already in world space. */
+    henka_vec3 response_start = {body_state.linear_velocity.x, 0, body_state.linear_velocity.z};
+    if (inherit_support_motion && controller->support_sample_valid &&
+        (controller->acceleration > 0 || controller->deceleration > 0))
+    {
+        const henka_vec3 old = controller->synchronized_transport;
+        const double x = response_start.x == controller->synchronized_body.x ?
+            ((double)response_start.x - old.x) + support_velocity.x : response_start.x;
+        const double z = response_start.z == controller->synchronized_body.z ?
+            ((double)response_start.z - old.z) + support_velocity.z : response_start.z;
+        if (!henka_character_controller_double_fits_float(x) ||
+            !henka_character_controller_double_fits_float(z)) return HENKA_ERROR_NUMERIC_RANGE;
+        response_start = (henka_vec3){(float)x, 0, (float)z};
+    }
     traversal_drive=target_planar_velocity;
     if (controller->step_height>0 && (controller->acceleration>0 || controller->deceleration>0))
     {
         result=henka_character_controller_approach_planar_velocity(
-            (henka_vec3){body_state.linear_velocity.x,0,body_state.linear_velocity.z},
+            response_start,
             target_planar_velocity,
-            target_planar_velocity.x!=0 || target_planar_velocity.z!=0?controller->acceleration:controller->deceleration,
+            target_planar_velocity.x!=support_velocity.x || target_planar_velocity.z!=support_velocity.z ?controller->acceleration:controller->deceleration,
             henka_physics_world_get_fixed_timestep(controller->world),&traversal_drive);
         if (result!=HENKA_SUCCESS) return result;
     }
@@ -764,9 +794,9 @@ henka_result henka_character_controller_prepare_step(
             return HENKA_ERROR_NUMERIC_RANGE;
         }
         result = henka_character_controller_approach_planar_velocity(
-            (henka_vec3){body_state.linear_velocity.x, 0.0f, body_state.linear_velocity.z},
+            response_start,
             target_planar_velocity,
-            target_planar_velocity.x != 0.0f || target_planar_velocity.z != 0.0f ?
+            target_planar_velocity.x != support_velocity.x || target_planar_velocity.z != support_velocity.z ?
                 controller->acceleration : controller->deceleration,
             fixed_timestep,
             &planar_velocity);
@@ -796,12 +826,18 @@ henka_result henka_character_controller_prepare_step(
     }
     const henka_physics_traversal_request request={
         traversal && !apply_jump && (controller->step_height>0 || controller->ground_snap>0),
-        controller->step_height,controller->ground_snap,controller->slope_limit_cosine,traversal_drive};
+        controller->step_height,controller->ground_snap,controller->slope_limit_cosine,traversal_drive,
+        apply_jump ? 0 : support_velocity.x, apply_jump ? 0 : support_velocity.z};
     result=henka_physics_prepare_character_motion(controller->world,controller->body,velocity,request);
     if (result != HENKA_SUCCESS)
     {
         return result;
     }
+    controller->prepared_support = inherit_support_motion && !apply_jump ?
+        controller->ground_body : HENKA_INVALID_PHYSICS_BODY_ID;
+    controller->prepared_transport = support_velocity;
+    controller->prepared_origin = origin;
+    controller->prepared_chord = chord;
     if (apply_jump)
     {
         controller->jump_queued = false;
@@ -834,18 +870,42 @@ henka_result henka_character_controller_sync_after_step(
         return HENKA_ERROR_NUMERIC_RANGE;
     }
     henka_physics_body_state support = {0};
-    controller->support_sample_valid = grounded &&
+    const bool supported = grounded &&
         ground_body != HENKA_INVALID_PHYSICS_BODY_ID &&
         henka_physics_body_get_state(controller->world, ground_body, &support) == HENKA_SUCCESS &&
         support.type == HENKA_PHYSICS_BODY_KINEMATIC;
-    if (controller->support_sample_valid)
+    henka_vec3 carry = {0};
+    const bool persistent = supported && ground_body == controller->prepared_support;
+    if (persistent)
     {
-        controller->synchronized_body_y = body_state.linear_velocity.y;
+        const double x = (double)support.transform.position.x - controller->prepared_origin.x +
+            controller->prepared_chord.x;
+        const double z = (double)support.transform.position.z - controller->prepared_origin.z +
+            controller->prepared_chord.z;
+        if (!henka_character_controller_double_fits_float(x) ||
+            !henka_character_controller_double_fits_float(z)) return HENKA_ERROR_NUMERIC_RANGE;
+        carry = (henka_vec3){(float)x, 0, (float)z};
+    }
+    controller->prepared_support = HENKA_INVALID_PHYSICS_BODY_ID;
+    controller->planar_carry = carry;
+    controller->support_sample_valid = supported;
+    if (supported)
+    {
+        controller->synchronized_body = body_state.linear_velocity;
+        controller->synchronized_transport = persistent ? controller->prepared_transport : support.linear_velocity;
         controller->synchronized_support_y = support.linear_velocity.y;
     }
     controller->grounded = grounded;
     controller->ground_normal = ground_normal;
     controller->ground_body = ground_body;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_character_controller_get_planar_carry(
+    const henka_character_controller* controller, henka_vec3* out_displacement)
+{
+    if (!controller || !out_displacement) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_displacement = controller->planar_carry;
     return HENKA_SUCCESS;
 }
 

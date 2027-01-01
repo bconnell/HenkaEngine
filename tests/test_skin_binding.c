@@ -1,5 +1,6 @@
 #include <henka/authoring_modifiers.h>
 #include <henka/skin_binding.h>
+#include "../engine/src/mesh/skin_binding_internal.h"
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -86,6 +87,18 @@ static bool test_binding_and_pose(void)
     CHECK(henka_authoring_mesh_get_counts(posed).faces==1U);
     CHECK(henka_authoring_mesh_get_vertex(posed,ids[2])->uv.x==0.25f);
     CHECK(henka_authoring_mesh_get_vertex(source,ids[2])->position.y==1.0f);
+    henka_authoring_mesh_destroy(posed);posed=NULL;
+    henka_skeleton_palette palette={0};
+    CHECK(henka_skin_binding_apply_evaluated_pose(binding,&palette,&posed)==HENKA_ERROR_INVALID_ARGUMENT && !posed);
+    CHECK(henka_skeleton_evaluate(henka_skin_binding_get_skeleton(binding),&pose,&palette)==HENKA_SUCCESS);
+    henka_memory_test_fail_after(0U);
+    const henka_result injected=henka_skin_binding_apply_evaluated_pose(binding,&palette,&posed);
+    henka_memory_test_disable_failures();
+    CHECK(injected==HENKA_ERROR_OUT_OF_MEMORY && !posed);
+    CHECK(henka_skin_binding_apply_evaluated_pose(binding,&palette,&posed)==HENKA_SUCCESS);
+    henka_skeleton_palette_destroy(&palette);
+    CHECK(closef(henka_authoring_mesh_get_vertex(posed,ids[2])->position.y,2.5f));
+    CHECK(henka_authoring_mesh_get_vertex(posed,ids[2])->uv.x==0.25f);
     henka_authoring_mesh_destroy(posed);posed=NULL;
     /* Caller mutation cannot replace the bind source or joint definition. */
     CHECK(henka_authoring_mesh_set_vertex_position(source,ids[2],(henka_vec3){1,99,0})==HENKA_SUCCESS);

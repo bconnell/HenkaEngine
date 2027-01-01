@@ -1,4 +1,5 @@
 #include "game_authoring.h"
+#include "gait_playback.h"
 #include "project_path.h"
 #include "project_save_transaction.h"
 #include "native_paint_texture.h"
@@ -14,6 +15,7 @@
 
 #include <henka/memory.h>
 #include "../../engine/src/core/checked.h"
+#include "../../engine/src/mesh/skin_binding_internal.h"
 #include <henka/dialogue_asset.h>
 #include <henka/authoring_modeling.h>
 #include <henka/engine.h>
@@ -52,15 +54,6 @@ typedef struct sandbox3d_game_authoring_history_entry
 /* Per-Play ownership; authored mesh, rig and clip files are never changed.
  * Candidate meshes and cursors are staged across every active instance before
  * the corresponding fixed simulation tick and atomically published afterward. */
-typedef struct sandbox3d_gait_state
-{
-    sandbox3d_stride_clock clock;
-    double heading;
-    double yaw;
-    bool has_heading;
-    size_t target;
-} sandbox3d_gait_state;
-
 typedef struct sandbox3d_native_play_animation
 {
     henka_entity entity;
@@ -257,7 +250,8 @@ static henka_result sandbox3d_native_play_reserve(sandbox3d_game_authoring* auth
  * immutable Play binding are positive by contract; a parent changing an
  * influenced child is covered by comparing the evaluated skin matrix, not
  * by comparing local joint transforms or clip phase. An optional cache
- * allocation failure leaves the ordinary independent evaluator available. */
+ * allocation failure disables reuse only. The posed mesh and joint queries
+ * always use the same evaluated palette. */
 static henka_result sandbox3d_native_play_initialize_reuse(
     sandbox3d_native_play_animation* entry)
 {
@@ -280,8 +274,6 @@ static henka_result sandbox3d_native_play_initialize_reuse(
             else used[weights.influences[j].bone]=1U;
         }
     }
-    if(r==HENKA_SUCCESS)
-        r=henka_skeleton_evaluate(rig,&entry->scratch,&entry->committed_palette);
     if(r==HENKA_SUCCESS)entry->used_bones=used;
     else
     {
@@ -310,7 +302,8 @@ static henka_result sandbox3d_native_play_prepare_mesh(henka_engine* engine,
     sandbox3d_native_play_animation* entry,henka_scene_geometry_change* change)
 {
     henka_authoring_mesh* evaluated=NULL;
-    henka_result r=henka_skin_binding_evaluate(entry->binding,&entry->scratch,&evaluated);
+    henka_result r=henka_skin_binding_apply_evaluated_pose(entry->binding,
+        &entry->candidate_palette,&evaluated);
     if (r==HENKA_SUCCESS)
         r=henka_authoring_mesh_get_bounds(evaluated,&change->bounds.center,&change->bounds.extents);
     if (r==HENKA_SUCCESS)
@@ -336,22 +329,6 @@ static void sandbox3d_native_play_discard_candidates(sandbox3d_game_authoring* a
     }
 }
 
-static void sandbox3d_gait_orient(const henka_skeleton* rig,henka_skeleton_pose* pose,double yaw)
-{
-    if (yaw!=0.0)
-    {
-        const henka_quat q=henka_quat_from_axis_angle((henka_vec3){0,1,0},(float)yaw);
-        /* A rig may have several independent roots. Rotate the whole
-         * model around the actor pivot. Descendants inherit it once. */
-        for (size_t i=0U;i<rig->count;++i)
-        {
-            if (rig->bones[i].parent!=HENKA_SKELETON_NO_PARENT) continue;
-            pose->local[i].position=henka_quat_rotate_vec3(q,pose->local[i].position);
-            pose->local[i].rotation=henka_quat_multiply(q,pose->local[i].rotation);
-        }
-    }
-}
-
 henka_result sandbox3d_game_authoring_get_native_joint_model(
     const sandbox3d_game_authoring* authoring,henka_scene_document_id actor,
     size_t joint,henka_mat4* out)
@@ -363,20 +340,10 @@ henka_result sandbox3d_game_authoring_get_native_joint_model(
         if (actor!=entry->document_id) continue;
         const henka_skeleton* rig=henka_skin_binding_get_skeleton(entry->binding);
         if (joint>=rig->count) return HENKA_ERROR_INVALID_ARGUMENT;
-        if (entry->committed_palette.pose_global)
-        {
-            *out=entry->committed_palette.pose_global[joint];
-            return HENKA_SUCCESS;
-        }
-        henka_skeleton_pose pose={0};
-        henka_skeleton_palette palette={0};
-        henka_result r=henka_skeletal_player_sample(&entry->player,&pose);
-        if (r==HENKA_SUCCESS) sandbox3d_gait_orient(rig,&pose,entry->motion.yaw);
-        if (r==HENKA_SUCCESS) r=henka_skeleton_evaluate(rig,&pose,&palette);
-        if (r==HENKA_SUCCESS) *out=palette.pose_global[joint];
-        henka_skeleton_pose_destroy(&pose);
-        henka_skeleton_palette_destroy(&palette);
-        return r;
+        if (!entry->committed_palette.pose_global || joint>=entry->committed_palette.count)
+            return HENKA_ERROR_INVALID_STATE;
+        *out=entry->committed_palette.pose_global[joint];
+        return HENKA_SUCCESS;
     }
     return HENKA_ERROR_INVALID_STATE;
 }
@@ -403,84 +370,6 @@ henka_result sandbox3d_game_authoring_bind_gait(sandbox3d_game_authoring* author
     return HENKA_ERROR_INVALID_STATE;
 }
 
-static double sandbox3d_gait_distance(const sandbox3d_gait_profile* g,size_t slot)
-{
-    if (slot==g->walk) return g->walk_distance;
-    return slot==g->run || slot==g->left_turn || slot==g->right_turn?g->run_distance:0.0;
-}
-
-static henka_result sandbox3d_prepare_gait(sandbox3d_play_session* session,henka_scene* scene,
-    sandbox3d_native_play_animation* e)
-{
-    const sandbox3d_gait_profile* g=&e->gait;
-    sandbox3d_gait_state* next=&e->candidate_motion;
-    *next=e->motion;
-    henka_skeletal_player* p=&e->candidate_player;
-    sandbox3d_character_motion m;
-    henka_result r=sandbox3d_play_session_get_character_motion(session,e->document_id,&m);
-    if (r!=HENKA_SUCCESS) return r;
-    /* Friction can arrest the final velocity after nonzero displacement. */
-    const double travel_speed=m.grounded_distance*SANDBOX3D_PLAY_TICKS_PER_SECOND;
-    const bool moving=m.grounded && travel_speed>g->stationary_speed;
-    const double change=next->has_heading?remainder(m.travel_heading-next->heading,2.0*acos(-1.0)):0.0;
-    if (moving)
-    {
-        next->heading=m.travel_heading;
-        next->has_heading=true;
-        /* The controller reports world travel. Solve for the local facing
-         * on the projected XZ basis before applying the skin rotation.
-         * Keep turn selection and authored cycle distances in world units. */
-        henka_transform world;
-        r=henka_scene_get_entity_world_transform(scene,e->entity,&world);
-        if (r!=HENKA_SUCCESS) return r;
-        const henka_mat4 basis=henka_transform_to_mat4(world);
-        const double xx=basis.m[0],xz=basis.m[8],zx=basis.m[2],zz=basis.m[10];
-        const double determinant=xx*zz-xz*zx;
-        if (!isfinite(determinant) || determinant==0.0) return HENKA_ERROR_NUMERIC_RANGE;
-        const double dx=sin(m.travel_heading),dz=-cos(m.travel_heading);
-        const double local_x=(zz*dx-xz*dz)/determinant;
-        const double local_z=(xx*dz-zx*dx)/determinant;
-        next->yaw=atan2(-local_x,-local_z);
-    }
-    else if (m.grounded) next->has_heading=false;
-    size_t wanted=e->slot;
-    if (!p->incoming && m.grounded)
-    {
-        if (!moving)
-        {
-            if (e->slot==g->stop) wanted=p->playing?g->stop:g->idle;
-            else if (e->slot!=g->idle) wanted=g->stop;
-        }
-        else if (fabs(change)>=g->turn_radians)
-            wanted=change>0.0?g->right_turn:g->left_turn;
-        else wanted=travel_speed>=g->run_speed?g->run:g->walk;
-    }
-    const double source=sandbox3d_gait_distance(g,e->slot);
-    if (!p->incoming && wanted!=e->slot)
-    {
-        const bool once=wanted==g->stop;
-        uint64_t start=0U;
-        if (source>0.0 && sandbox3d_gait_distance(g,wanted)>0.0)
-        {
-            /* Preserve normalized gait phase across unequal cycle lengths. */
-            const double phase=((double)p->active_phase+next->clock.active_fraction)/
-                henka_skeletal_clip_get_duration(p->active);
-            const double scaled=phase*henka_skeletal_clip_get_duration(e->clips[wanted]);
-            start=(uint64_t)scaled;
-            next->clock.incoming_fraction=scaled-(double)start;
-        }
-        r=henka_skeletal_player_transition(p,e->clips[wanted],
-            once?HENKA_SKELETAL_CLAMP:HENKA_SKELETAL_LOOP,start,g->fade_ms,&e->scratch);
-        if (r==HENKA_SUCCESS) r=henka_skeletal_player_set_playing(p,true);
-        if (r!=HENKA_SUCCESS) return r;
-        next->target=wanted;
-    }
-    r=sandbox3d_play_session_advance_stride(session,&next->clock,p,source,
-        p->incoming?sandbox3d_gait_distance(g,next->target):0.0,&e->scratch);
-    if (r==HENKA_SUCCESS) sandbox3d_gait_orient(henka_skin_binding_get_skeleton(e->binding),&e->scratch,next->yaw);
-    return r;
-}
-
 static henka_result sandbox3d_native_play_prepare_tick(sandbox3d_game_authoring* authoring,
     size_t* count,uint32_t* remainder,bool after_physics)
 {
@@ -495,9 +384,12 @@ static henka_result sandbox3d_native_play_prepare_tick(sandbox3d_game_authoring*
         if ((entry->gait.fade_ms!=0U)!=after_physics) continue;
         if (!after_physics && !entry->player.playing) continue;
         entry->candidate_player=entry->player;
-        henka_result r=after_physics?sandbox3d_prepare_gait(authoring->play_session,authoring->play_scene,entry):
+        if (after_physics) entry->candidate_motion=entry->motion;
+        henka_result r=after_physics?sandbox3d_gait_prepare(authoring->play_session,authoring->play_scene,
+            entry->entity,henka_skin_binding_get_skeleton(entry->binding),&entry->gait,
+            entry->clips,entry->slot,&entry->candidate_motion,&entry->candidate_player,&entry->scratch):
             henka_skeletal_player_advance(&entry->candidate_player,ticks,&entry->scratch);
-        if(r==HENKA_SUCCESS && entry->used_bones)
+        if(r==HENKA_SUCCESS)
             r=henka_skeleton_evaluate(henka_skin_binding_get_skeleton(entry->binding),
                 &entry->scratch,&entry->candidate_palette);
         henka_scene_geometry_change* change=&authoring->native_play_changes[i];
@@ -8898,6 +8790,9 @@ static henka_result sandbox3d_game_authoring_publish_native_clip(
         r=henka_skeletal_player_start(&candidate.player,candidate.clips[slot],mode,0U,true,&candidate.scratch);
     }
     if (r==HENKA_SUCCESS)
+        r=henka_skeleton_evaluate(henka_skin_binding_get_skeleton(candidate.binding),
+            &candidate.scratch,&candidate.candidate_palette);
+    if (r==HENKA_SUCCESS)
         r=sandbox3d_native_play_prepare_mesh(authoring->project_engine,&candidate,&change);
     if(r==HENKA_SUCCESS)r=sandbox3d_native_play_initialize_reuse(&candidate);
     if (r==HENKA_SUCCESS)
@@ -8905,6 +8800,8 @@ static henka_result sandbox3d_game_authoring_publish_native_clip(
     if (r==HENKA_SUCCESS)
     {
         candidate.mesh=candidate.candidate_mesh;candidate.candidate_mesh=NULL;
+        candidate.committed_palette=candidate.candidate_palette;
+        candidate.candidate_palette=(henka_skeleton_palette){0};
         candidate.committed_bounds=change.bounds;
         if (replacing)
             sandbox3d_native_play_release(&authoring->native_play[position]);
@@ -8976,6 +8873,29 @@ henka_result sandbox3d_game_authoring_transition_native_clip(
         return r;
     }
     return HENKA_ERROR_INVALID_ARGUMENT;
+}
+
+bool sandbox3d_game_authoring_observe_gait(const sandbox3d_game_authoring* authoring,
+    henka_scene_document_id actor,sandbox3d_gait_observation* out)
+{
+    if (!out) return false;
+    *out=(sandbox3d_gait_observation){0};
+    if (!actor || !authoring || !authoring->play_scene) return false;
+    for (size_t i=0U;i<authoring->native_play_count;++i)
+    {
+        const sandbox3d_native_play_animation* e=&authoring->native_play[i];
+        if (e->document_id!=actor) continue;
+        const sandbox3d_gait_profile* g=&e->gait;
+        if (!sandbox3d_gait_uses(g,e->slot)) return false;
+        const char* name=e->slot==g->idle?"idle":e->slot==g->walk?"walk":
+            e->slot==g->run?"run":e->slot==g->left_turn?"turn_left":
+            e->slot==g->right_turn?"turn_right":"stop";
+        const sandbox3d_stride_clock* clock=&e->motion.clock;
+        *out=(sandbox3d_gait_observation){name,clock->fixed_tick,clock->active_fraction,
+            clock->incoming_fraction,e->motion.yaw};
+        return true;
+    }
+    return false;
 }
 
 bool sandbox3d_game_authoring_get_native_fade(
@@ -9053,12 +8973,9 @@ static henka_result sandbox3d_game_authoring_tick_native_play(
                 entry->mesh=entry->candidate_mesh;entry->candidate_mesh=NULL;
             }
             entry->committed_bounds=entry->candidate_bounds;
-            if(entry->used_bones)
-            {
-                henka_skeleton_palette_destroy(&entry->committed_palette);
-                entry->committed_palette=entry->candidate_palette;
-                entry->candidate_palette=(henka_skeleton_palette){0};
-            }
+            henka_skeleton_palette_destroy(&entry->committed_palette);
+            entry->committed_palette=entry->candidate_palette;
+            entry->candidate_palette=(henka_skeleton_palette){0};
             if (entry->gait.fade_ms)
             {
                 entry->motion=entry->candidate_motion;

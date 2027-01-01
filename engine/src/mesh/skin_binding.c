@@ -1,4 +1,4 @@
-#include <henka/skin_binding.h>
+#include "skin_binding_internal.h"
 #include <henka/memory.h>
 #include <henka/resources.h>
 #include "authoring_mesh_stream.h"
@@ -901,9 +901,20 @@ henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
     henka_skeleton_palette palette={0};
     henka_result r=henka_skeleton_evaluate(&binding->skeleton,pose,&palette);
     if (r!=HENKA_SUCCESS) return r;
+    r=henka_skin_binding_apply_evaluated_pose(binding,pose?&palette:NULL,out);
+    henka_skeleton_palette_destroy(&palette);
+    return r;
+}
+
+henka_result henka_skin_binding_apply_evaluated_pose(const henka_skin_binding* binding,
+    const henka_skeleton_palette* palette,henka_authoring_mesh** out)
+{
+    if (out) *out=NULL;
+    if (!binding || !out || (palette && (!palette->skin ||
+        palette->count!=binding->skeleton.count))) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_authoring_mesh* candidate=NULL;
-    r=henka_authoring_mesh_clone(binding->rest,&candidate);
-    for (size_t i=0U;pose && i<binding->capacity && r==HENKA_SUCCESS;++i)
+    henka_result r=henka_authoring_mesh_clone(binding->rest,&candidate);
+    for (size_t i=0U;palette && i<binding->capacity && r==HENKA_SUCCESS;++i)
     {
         henka_authoring_vertex_id id;
         if (henka_authoring_mesh_get_vertex_id_at(binding->rest,i,&id)!=HENKA_SUCCESS) continue;
@@ -913,7 +924,7 @@ henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
         double p[3]={0.0,0.0,0.0},sum=0.0;
         for (size_t j=0U;j<w->count;++j)
         {
-            const henka_mat4* m=&palette.skin[w->values[j].bone];
+            const henka_mat4* m=&palette->skin[w->values[j].bone];
             const double weight=w->values[j].weight;
             for (size_t k=0U;k<3U;++k)
                 p[k]+=weight*((double)m->m[k]*v.x+(double)m->m[4U+k]*v.y+
@@ -926,7 +937,6 @@ henka_result henka_skin_binding_evaluate(const henka_skin_binding* binding,
             r=HENKA_ERROR_NUMERIC_RANGE;
         else r=henka_authoring_mesh_set_vertex_position(candidate,id,next);
     }
-    henka_skeleton_palette_destroy(&palette);
     if (r==HENKA_SUCCESS && !henka_authoring_mesh_validate(candidate)) r=HENKA_ERROR_INVALID_ARGUMENT;
     if (r!=HENKA_SUCCESS) {henka_authoring_mesh_destroy(candidate);return r;}
     *out=candidate;

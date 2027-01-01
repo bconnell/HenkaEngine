@@ -303,9 +303,9 @@ Play uses a bounded clone of the Edit baseline, so runtime state cannot leak bac
 
 ### Saved skeletal slots in Play
 
-For a saved native mesh with a current skin binding, start Play and use the object's **Play saved clip** control or its authored startup clip. To blend, select the destination saved slot (one based), choose the runtime mode, enter a positive duration in **Runtime fade ms** and press **Fade to saved slot**. The destination starts at zero. Step advances the fade while paused. A completed Once clip can fade out from its final pose. An immediate start replaces the runtime player.
+For a saved native mesh with a current skin binding, start Play and use the object's **Play saved clip** control or its authored startup clip. To blend, select the destination saved slot (one based), choose the runtime mode, enter a positive duration in **Runtime fade ms** and press **Fade to saved slot**. The destination starts at zero. Step advances the fade while paused. A completed Once clip can fade out from its final pose. Override gait with clip explicitly replaces controller animation until the next Play. Manual fades become available after replacement.
 
-The MCP scene summary reports the zero based destination slot, destination phase, elapsed time and duration under `native_play_clip.fade` during a transition. Each activated actor keeps the validated clip set from activation until replacement or Stop. The displayed slot changes when the destination pose commits. Empty slots and overlapping fades are rejected. This operation does not edit keys or create an undo entry. Saving the animation cursor, automatic locomotion and foot locking remain open.
+The MCP scene summary reports the zero based destination slot, destination phase, elapsed time and duration under `native_play_clip.fade` during a transition. Each activated actor keeps the validated clip set from activation until replacement or Stop. The displayed slot changes when the destination pose commits. Empty slots and overlapping fades are rejected. This operation does not edit keys or create an undo entry. Automatic locomotion requires a saved gait profile. Live cursor persistence, profile editing and foot locking remain open.
 
 ### Routed project guards and in-world media
 

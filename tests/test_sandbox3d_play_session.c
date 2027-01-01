@@ -49,7 +49,7 @@ static bool test_character_controller_input_query(
     return false;
 }
 
-static bool test_character_controller_play_integration(bool advanced, bool owned)
+static bool test_character_controller_play_integration(bool advanced, bool owned, bool moving_deck)
 {
     henka_scene_document* document = NULL;
     sandbox3d_scene_document_bridge* bridge = NULL;
@@ -81,7 +81,7 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
     ground.source.primitive = HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
     ground.source.primitive_dimensions = (henka_vec3){40.0f, 1.0f, 40.0f};
     ground.physics.enabled = true;
-    ground.physics.body_type = HENKA_PHYSICS_BODY_STATIC;
+    ground.physics.body_type = moving_deck ? HENKA_PHYSICS_BODY_KINEMATIC : HENKA_PHYSICS_BODY_STATIC;
     ground.physics.shape = HENKA_PHYSICS_SHAPE_BOX;
     ground.physics.box_half_extents = (henka_vec3){20.0f, 0.5f, 20.0f};
     ground.physics.mass = 0.0f;
@@ -170,6 +170,41 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
         goto cleanup;
     }
 
+    if (moving_deck)
+    {
+        failure_phase = "kinematic support stride";
+        input.forward=false;
+        for (tick_index=0;tick_index<90;++tick_index)
+            if (sandbox3d_play_session_tick(session)!=HENKA_SUCCESS) goto cleanup;
+        size_t count=0;
+        const henka_physics_contact* contacts=henka_physics_world_get_contacts(physics_world,&count);
+        henka_physics_body_state first;
+        if (!count || !contacts || henka_physics_body_get_state(physics_world,contacts[0].body_a,&first)!=HENKA_SUCCESS)
+            goto cleanup;
+        const henka_physics_body_id platform=first.type==HENKA_PHYSICS_BODY_KINEMATIC?
+            first.id:contacts[0].body_b;
+        henka_transform start,end;
+        if (henka_scene_get_entity_transform(scene,player_entity,&start)!=HENKA_SUCCESS ||
+            henka_physics_body_set_linear_velocity(physics_world,platform,(henka_vec3){1,0,0})!=HENKA_SUCCESS)
+            goto cleanup;
+        double idle=0,walk=0;
+        for (tick_index=0;tick_index<120;++tick_index)
+        {
+            input.forward=tick_index>=60;
+            if (sandbox3d_play_session_tick(session)!=HENKA_SUCCESS ||
+                sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS ||
+                !motion.grounded) goto cleanup;
+            if (input.forward) walk+=motion.grounded_distance;
+            else idle+=motion.grounded_distance;
+        }
+        if (henka_scene_get_entity_transform(scene,player_entity,&end)!=HENKA_SUCCESS) goto cleanup;
+        fprintf(stderr,"support carry=%.8f idle=%.8f walk=%.8f heading=%.8f\n",
+            end.position.x-start.position.x,idle,walk,motion.travel_heading);
+        if (fabs(end.position.x-start.position.x-2.0)>1e-4 || idle>1e-5 ||
+            walk<1.9 || fabs(walk+end.position.z-start.position.z)>1e-5 || fabs(motion.travel_heading)>1e-5 ||
+            sandbox3d_play_session_stop(session)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_start(session)!=HENKA_SUCCESS) goto cleanup;
+    }
     failure_phase = "stride activation";
     henka_skeleton_bone bone={0};
     (void)snprintf(bone.name,sizeof(bone.name),"pelvis");
@@ -1665,7 +1700,10 @@ int main(void)
         fprintf(stderr, "authored capsule persistence and Play integration test failed\n");
         return 1;
     }
-    if (!test_character_controller_play_integration(false,false) || !test_character_controller_play_integration(true,false) || !test_character_controller_play_integration(false,true))
+    if (!test_character_controller_play_integration(false,false,false) ||
+        !test_character_controller_play_integration(true,false,false) ||
+        !test_character_controller_play_integration(false,true,false) ||
+        !test_character_controller_play_integration(false,false,true))
     {
         fprintf(stderr, "character controller Play integration test failed\n");
         return 1;

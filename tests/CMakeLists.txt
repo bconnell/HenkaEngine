@@ -648,6 +648,7 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_scene_catalog.c
     ../examples/sandbox3d/project_progress.c
@@ -703,6 +704,7 @@ add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_native_geometry.c)
@@ -735,6 +737,7 @@ add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/script_editor_model.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -777,6 +780,7 @@ add_executable(henka_sandbox3d_game_authoring_camera_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_camera.c
@@ -800,6 +804,7 @@ add_executable(henka_sandbox3d_game_authoring_hierarchy_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_hierarchy.c
@@ -823,6 +828,7 @@ add_executable(henka_sandbox3d_project_manifest_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_project_manifest.c
@@ -847,6 +853,7 @@ if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
         ../examples/sandbox3d/game_authoring.c
+        ../examples/sandbox3d/gait_playback.c
         ../examples/sandbox3d/project_path.c
         ../examples/sandbox3d/project_save_transaction.c
         ../examples/sandbox3d/project_scene_catalog.c
@@ -912,6 +919,7 @@ add_executable(henka_sandbox3d_game_authoring_identity_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_identity.c
@@ -1903,6 +1911,11 @@ add_test(
     NAME henka_authoring_quad_recovery_tests
     COMMAND henka_authoring_quad_recovery_tests
 )
+
+add_executable(henka_authoring_tessellation_tests test_authoring_tessellation.c)
+target_link_libraries(henka_authoring_tessellation_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_tessellation_tests)
+add_test(NAME henka_authoring_tessellation_tests COMMAND henka_authoring_tessellation_tests)
 
 add_executable(henka_subdivision_boundary_tests test_subdivision_boundary.c)
 target_link_libraries(henka_subdivision_boundary_tests PRIVATE henka_runtime)

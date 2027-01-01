@@ -3113,9 +3113,92 @@ henka_result henka_authoring_mesh_get_face_normal(
 static henka_vec3 authoring_face_normal(const henka_authoring_mesh* mesh, const henka_authoring_face* face)
 {
     double n[3];
-    if (!authoring_face_normal_components(mesh, face, false, n))
+    /* Prefer the same area-derived normal exposed by the public face query.
+     * The first nonzero cross product can be dominated by rounding when
+     * a face loop contains a nearly collinear inserted edge point. Retain
+     * the historical fallback for transient surfaces with cancelling area. */
+    if (!henka_authoring_mesh_face_normal_area_internal(mesh, face, n) &&
+        !authoring_face_normal_components(mesh, face, false, n))
         return (henka_vec3){0.0f, 0.0f, 0.0f};
     return (henka_vec3){(float)n[0], (float)n[1], (float)n[2]};
+}
+
+/* An exact collinear point at the beginning/end of a historical fan
+ * can be put into the adjacent nonzero triangle without changing that
+ * triangle's geometric surface, including on nonplanar polygon loops. */
+static bool authoring_fan_triangle_is_zero(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* face, size_t triangle)
+{
+    const henka_vec3 p = authoring_vertex_const(mesh, face->vertices[0])->position;
+    const henka_vec3 q = authoring_vertex_const(mesh, face->vertices[triangle + 1U])->position;
+    const henka_vec3 r = authoring_vertex_const(mesh, face->vertices[triangle + 2U])->position;
+    const double a[3] = {(double)q.x - p.x, (double)q.y - p.y, (double)q.z - p.z};
+    const double b[3] = {(double)r.x - p.x, (double)r.y - p.y, (double)r.z - p.z};
+    return a[1]*b[2] - a[2]*b[1] == 0.0 &&
+        a[2]*b[0] - a[0]*b[2] == 0.0 &&
+        a[0]*b[1] - a[1]*b[0] == 0.0;
+}
+
+static bool authoring_fan_boundary_ordered(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* face,
+    size_t first, size_t final)
+{
+    const henka_vec3 p = authoring_vertex_const(mesh, face->vertices[first])->position;
+    const henka_vec3 q = authoring_vertex_const(mesh, face->vertices[final % face->corner_count])->position;
+    const double axis[3] = {(double)q.x-p.x, (double)q.y-p.y, (double)q.z-p.z};
+    const double length_squared = axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2];
+    if (!isfinite(length_squared) || length_squared <= 0.0) return false;
+    double previous = 0.0;
+    for (size_t i = first + 1U; i < final; ++i)
+    {
+        const henka_vec3 point = authoring_vertex_const(mesh, face->vertices[i])->position;
+        const double delta[3] = {(double)point.x-p.x, (double)point.y-p.y, (double)point.z-p.z};
+        const double projection = delta[0]*axis[0] + delta[1]*axis[1] + delta[2]*axis[2];
+        if (!(projection > previous && projection < length_squared)) return false;
+        previous = projection;
+    }
+    return true;
+}
+
+static henka_result authoring_repair_collinear_fan(
+    const henka_authoring_mesh* mesh, const henka_authoring_face* face,
+    henka_authoring_triangle_corners** out)
+{
+    const size_t count = face->corner_count - 2U;
+    size_t prefix = 0U;
+    size_t suffix = 0U;
+    while (prefix < count && authoring_fan_triangle_is_zero(mesh, face, prefix)) ++prefix;
+    if (prefix == count) return HENKA_SUCCESS;
+    while (suffix < count - prefix &&
+        authoring_fan_triangle_is_zero(mesh, face, count - suffix - 1U)) ++suffix;
+    if (prefix == 0U && suffix == 0U) return HENKA_SUCCESS;
+    /* A single valid triangle bounded by both collinear chains is planar;
+     * the ordinary planar triangulator handles that case. */
+    if (prefix != 0U && suffix != 0U && count - prefix - suffix == 1U) return HENKA_SUCCESS;
+    for (size_t i = prefix; i < count - suffix; ++i)
+        if (authoring_fan_triangle_is_zero(mesh, face, i)) return HENKA_SUCCESS;
+    if (prefix != 0U && !authoring_fan_boundary_ordered(mesh, face, 0U, prefix + 1U)) return HENKA_SUCCESS;
+    if (suffix != 0U && !authoring_fan_boundary_ordered(mesh, face,
+        count - suffix + 1U, face->corner_count)) return HENKA_SUCCESS;
+
+    henka_authoring_triangle_corners* triangles = henka_calloc(count, sizeof(*triangles));
+    if (triangles == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    for (size_t i = 0U; i < count; ++i)
+        triangles[i] = (henka_authoring_triangle_corners){{0U, i + 1U, i + 2U}};
+    if (prefix != 0U)
+    {
+        for (size_t i = 0U; i <= prefix; ++i)
+            triangles[i] = (henka_authoring_triangle_corners){{i, i + 1U, prefix + 2U}};
+    }
+    if (suffix != 0U)
+    {
+        const size_t start = count - suffix - 1U;
+        for (size_t i = start; i < count; ++i)
+            triangles[i] = (henka_authoring_triangle_corners){{
+                start + 1U, i + 2U, (i + 3U) % face->corner_count}};
+    }
+    *out = triangles;
+    return HENKA_SUCCESS;
 }
 
 henka_result henka_authoring_mesh_face_tessellation(
@@ -3127,14 +3210,16 @@ henka_result henka_authoring_mesh_face_tessellation(
     const henka_authoring_face* face = henka_authoring_mesh_get_face(mesh, id);
     if (!face || face->corner_count < 3U) return HENKA_ERROR_INVALID_ARGUMENT;
     if (face->corner_count == 3U) return HENKA_SUCCESS;
-    /* Retain the historical diagonal for convex and warped surfaces. Only
-     * change a planar fan when one of its triangles reverses winding. */
+    /* Retain the historical diagonal when possible. A planar fan with a
+     * degenerate triangle can omit a real boundary vertex from the rendered
+     * surface, so use the shared polygon triangulation in that case as well. */
     const henka_authoring_vertex* first = authoring_vertex_const(mesh, face->vertices[0]);
     if (!first) return HENKA_ERROR_INVALID_ARGUMENT;
     const henka_vec3 origin = first->position;
     henka_vec3 prior = {0};
     henka_vec3 reference = {0};
     bool reversed = false;
+    bool degenerate = false;
     for (size_t i = 1U; i < face->corner_count; ++i)
     {
         const henka_authoring_vertex* v = authoring_vertex_const(mesh, face->vertices[i]);
@@ -3143,9 +3228,15 @@ henka_result henka_authoring_mesh_face_tessellation(
         const henka_vec3 area = henka_vec3_cross(prior, delta);
         if (henka_vec3_dot(area, reference) < 0.0f) reversed = true;
         if (henka_vec3_dot(area, area) > 0.0f) reference = area;
+        else if (i > 1U) degenerate = true;
         prior = delta;
     }
-    if (!reversed) return HENKA_SUCCESS;
+    if (!reversed && !degenerate) return HENKA_SUCCESS;
+    if (!reversed && degenerate)
+    {
+        const henka_result repair = authoring_repair_collinear_fan(mesh, face, out);
+        if (repair != HENKA_SUCCESS || *out != NULL) return repair;
+    }
 
     double normal[3];
     if (!henka_authoring_mesh_face_normal_area_internal(mesh, face, normal))

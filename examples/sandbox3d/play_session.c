@@ -2245,10 +2245,15 @@ static henka_result sandbox3d_play_session_sync_character_controllers(
             const henka_vec3 previous=snapshot->last_ground_sample;
             /* Measure horizontal travel after collision resolution. Vertical
              * snapping and airborne motion never generate a walking stride. */
-            snapshot->grounded_distance=state.grounded?
-                hypot((double)p.x-previous.x,(double)p.z-previous.z):0.0;
+            henka_vec3 carry;
+            const henka_result transport = henka_character_controller_get_planar_carry(
+                snapshot->character_controller, &carry);
+            if (transport != HENKA_SUCCESS) return transport;
+            const double dx = (double)p.x - previous.x - carry.x;
+            const double dz = (double)p.z - previous.z - carry.z;
+            snapshot->grounded_distance=state.grounded ? hypot(dx,dz) : 0.0;
             if (snapshot->grounded_distance>0.0)
-                snapshot->travel_heading=atan2((double)p.x-previous.x,(double)previous.z-p.z);
+                snapshot->travel_heading=atan2(dx,-dz);
             snapshot->last_ground_sample=p;
         }
     }

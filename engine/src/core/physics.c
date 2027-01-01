@@ -4609,9 +4609,10 @@ static henka_result henka_physics_simulate_candidate(
                     acceleration,
                     (double)delta_seconds,
                     &velocity) ||
-                !henka_physics_try_scale_vec3(
-                    velocity,
-                    linear_factor,
+                !henka_physics_try_vec3(
+                    (double)velocity.x * linear_factor + body->traversal.carry_x * (1.0 - linear_factor),
+                    (double)velocity.y * linear_factor,
+                    (double)velocity.z * linear_factor + body->traversal.carry_z * (1.0 - linear_factor),
                     &body->state.linear_velocity) ||
                 !henka_physics_try_add_scaled_vec3(
                     body->state.angular_velocity,
@@ -5937,6 +5938,7 @@ henka_result henka_physics_prepare_character_motion(henka_physics_world* world,
 {
     henka_physics_body_record* record=henka_physics_find_body(world,body);
     if (!record || !henka_physics_is_finite_vec3(velocity)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!isfinite(request.carry_x) || !isfinite(request.carry_z)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (request.active)
     {
         if (!world->continuous_collision || record->state.type!=HENKA_PHYSICS_BODY_DYNAMIC ||
@@ -5951,7 +5953,7 @@ henka_result henka_physics_prepare_character_motion(henka_physics_world* world,
             !henka_physics_is_finite_vec3(request.drive)) return HENKA_ERROR_INVALID_ARGUMENT;
     }
     record->state.linear_velocity=velocity;
-    record->traversal=request.active?request:(henka_physics_traversal_request){0};
+    record->traversal=request;
     physics_warm_invalidate_body(world,body);
     return HENKA_SUCCESS;
 }
