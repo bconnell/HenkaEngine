@@ -326,6 +326,23 @@ static inline henka_result sandbox3d_scene_metadata_validate_renderer(
     return HENKA_SUCCESS;
 }
 
+/* The static collider uses the original indexed HAMS geometry. Admit only
+ * canonical, material-only metadata (no alternate deformation authority).
+ * Call after the existing full decode and renderer validation, never on an
+ * unchecked sidecar or a startup-only partial decode. */
+static inline henka_result sandbox3d_scene_metadata_validate_static_triangle(
+    const henka_settings* settings,const sandbox3d_native_scene_metadata* decoded)
+{
+    if (!settings || !decoded) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (henka_settings_get_int(settings,"native_scene.version",0)!=3 ||
+        henka_settings_get_bool(settings,"native_scene.layered",true) ||
+        !decoded->definition || decoded->recipe.count || decoded->rig.count ||
+        decoded->binding || decoded->slots || decoded->startup_clip_enabled ||
+        decoded->paint.extra || decoded->paint.base_hidden || decoded->applied)
+        return HENKA_ERROR_ASSET_SOURCE;
+    return HENKA_SUCCESS;
+}
+
 static inline henka_result sandbox3d_scene_metadata_validate_material_file(
     const char* root,const sandbox3d_native_scene_metadata* decoded,const henka_scene_document_renderer* renderer)
 {
@@ -356,7 +373,9 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh_mode(
     if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(metadata_path,&exists,&regular);
     if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
     if (r==HENKA_SUCCESS) r=henka_settings_create(output);
-    if (r==HENKA_SUCCESS) r=henka_settings_load_file(*output,metadata_path);
+    /* Native scene sidecars are canonical settings maps; accepting repeated
+     * physical keys here would let a lossy parse defeat round-trip equality. */
+    if (r==HENKA_SUCCESS) r=henka_settings_load_file_unique(*output,metadata_path);
     if (r==HENKA_SUCCESS)
     {
         henka_authoring_mesh* owned=NULL;
@@ -364,7 +383,8 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh_mode(
         /* During initial Play admission, only v7 needs geometry/clip
          * decoding. Earlier formats were already admitted by scene load;
          * do not clone every nonparticipating rig/paint/material again. */
-        if(startup_only && format>=1 && format<=6)
+        if(startup_only && format>=1 && format<=6 &&
+            object->physics.shape!=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
         {
             henka_free(mesh_path);henka_free(metadata_path);
             return HENKA_SUCCESS;
@@ -382,6 +402,8 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh_mode(
         {
             r=sandbox3d_scene_metadata_validate_renderer(decoded,&object->renderer);
             if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_material_file(root,decoded,&object->renderer);
+            if (r==HENKA_SUCCESS && object->physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
+                r=sandbox3d_scene_metadata_validate_static_triangle(*output,decoded);
             if (r!=HENKA_SUCCESS) sandbox3d_scene_metadata_destroy(decoded);
         }
     }

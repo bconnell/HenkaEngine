@@ -50,6 +50,7 @@ struct sandbox3d_authoring_object
     char scene_saved_geometry_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     char scene_saved_metadata_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     henka_settings* scene_saved_metadata;
+    bool scene_saved_material_triangle_candidate;
     henka_mesh* previous_scene_mesh;
     bool had_previous_bounds;
     henka_bounds previous_bounds;
@@ -2993,7 +2994,7 @@ henka_result sandbox3d_authoring_object_scene_checkpoint_matches(
         {
             henka_settings* disk=NULL;
             r=henka_settings_create(&disk);
-            if (r==HENKA_SUCCESS) r=henka_settings_load_file(disk,metadata_path);
+            if (r==HENKA_SUCCESS) r=henka_settings_load_file_unique(disk,metadata_path);
             if (r==HENKA_SUCCESS) matches=henka_settings_equal(disk,object->scene_saved_metadata);
             else if (r==HENKA_ERROR_ASSET_SOURCE) r=HENKA_SUCCESS;
             henka_settings_destroy(disk);
@@ -3031,6 +3032,42 @@ void sandbox3d_authoring_object_mark_scene_source_saved(
     henka_settings_destroy(object->scene_saved_metadata);
     object->scene_saved_metadata=*owned_metadata;
     *owned_metadata=NULL;
+    object->scene_saved_material_triangle_candidate=false;
+    if (object->scene_saved_metadata &&
+        henka_settings_get_int(object->scene_saved_metadata,"native_scene.version",0)==3 &&
+        !henka_settings_get_bool(object->scene_saved_metadata,"native_scene.layered",true) &&
+        !henka_settings_get_bool(object->scene_saved_metadata,"native_scene.applied",true))
+    {
+        sandbox3d_native_scene_metadata decoded={0};
+        henka_result r=sandbox3d_scene_metadata_decode_mesh(
+            object->scene_saved_metadata,object->mesh,&decoded);
+        if (r==HENKA_SUCCESS)
+            r=sandbox3d_scene_metadata_validate_renderer(&decoded,&document_object->renderer);
+        if (r==HENKA_SUCCESS)
+            r=sandbox3d_scene_metadata_validate_static_triangle(object->scene_saved_metadata,&decoded);
+        object->scene_saved_material_triangle_candidate=r==HENKA_SUCCESS;
+        sandbox3d_scene_metadata_destroy(&decoded);
+    }
+}
+
+/* An inexpensive UI hint from the validated saved checkpoint, not authority
+ * to publish physics. The bridge independently revalidates the current disk
+ * sidecar. Unsupported metadata must never trap the ordinary shape cycle. */
+bool sandbox3d_authoring_object_saved_material_triangle_candidate(
+    const sandbox3d_authoring_object* object,const henka_scene_document_object* document_object)
+{
+    if (!object || !document_object || !object->scene_saved_material_triangle_candidate ||
+        !object->scene_saved_metadata || object->preview_active ||
+        object->scene_saved_geometry_id!=document_object->id ||
+        object->geometry_revision!=object->scene_saved_geometry_revision ||
+        strcmp(object->scene_saved_geometry_path,document_object->source.path) ||
+        strcmp(object->scene_saved_metadata_path,document_object->source.native_metadata_path) ||
+        object->modifier_recipe.count || object->rig.count || object->skin_binding ||
+        object->paint.extra || object->paint.base_hidden || object->startup_clip_enabled)
+        return false;
+    const char* identity=henka_settings_get_string(object->scene_saved_metadata,
+        "native_scene.definition_identity",NULL);
+    return identity && !strcmp(identity,document_object->renderer.material_path);
 }
 
 /* All fallible work, including validation of the skin and every clip,

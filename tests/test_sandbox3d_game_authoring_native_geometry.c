@@ -2192,6 +2192,99 @@ int main(int argc,char** argv)
     assert(henka_assets_decode_native_material_settings(assets,definition_settings,&runtime_base,&decoded_base)!=HENKA_SUCCESS);
     assert(decoded_base.roughness==0.25f);
     assert(henka_settings_remove(definition_settings,"unknown.key")==HENKA_SUCCESS);
+    /* Exercise the exact real manager-owned material encoding, not a
+     * fabricated version-only sidecar. Static source colliders accept its
+     * material-only form but reject canonical paint and modifier variants. */
+    {
+        henka_settings* material_only=NULL;
+        sandbox3d_native_scene_metadata decoded={0};
+        sandbox3d_paint no_layers={0};
+        assert(sandbox3d_scene_metadata_encode_full(&recipe,&no_layers,NULL,definition_settings,identity,&material_only)==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_decode_mesh(material_only,plane,&decoded)==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_validate_static_triangle(material_only,&decoded)==HENKA_SUCCESS);
+        sandbox3d_scene_metadata_destroy(&decoded);
+        /* A separate canonical project exercises actual client material
+         * rematerialization, the saved inspector hint, and isolated Play. */
+        char collider_root[256];
+        assert(snprintf(collider_root,sizeof(collider_root),"%s/material-collider",root)>0 &&
+            CREATE_DIRECTORY(collider_root)==0);
+        henka_scene_document *collider_doc=NULL,*saved_collider=NULL;
+        henka_settings* collider_manifest=NULL;
+        henka_scene_document_object collider=henka_scene_document_object_default();
+        collider.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+        memcpy(collider.source.path,"surface.hams",sizeof("surface.hams"));
+        memcpy(collider.renderer.material_path,identity,strlen(identity)+1U);
+        collider.physics.enabled=true;
+        collider.physics.shape=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH;
+        henka_scene_document_id collider_id=0;
+        assert(henka_scene_document_create(&collider_doc)==HENKA_SUCCESS);
+        assert(henka_scene_document_add_object(collider_doc,&collider,&collider_id)==HENKA_SUCCESS);
+        assert(henka_settings_create(&collider_manifest)==HENKA_SUCCESS);
+        assert(henka_settings_set_int(collider_manifest,"schema_version",1)==HENKA_SUCCESS);
+        assert(henka_settings_set_string(collider_manifest,"startup_scene","scene.hscene")==HENKA_SUCCESS);
+        const sandbox3d_project_native_geometry material_source={collider_id,plane,material_only,NULL};
+        assert(sandbox3d_project_save_native_geometry_transaction(collider_doc,collider_manifest,
+            collider_root,"scene.hscene","henka.project",false,&material_source,1,&saved_collider)==HENKA_SUCCESS);
+        assert(henka_scene_document_get_object(saved_collider,collider_id,&collider)==HENKA_SUCCESS);
+        char *collider_hams=NULL,*collider_metadata=NULL,*collider_scene_path=NULL,*collider_manifest_path=NULL;
+        assert(henka_path_resolve_confined(collider_root,collider.source.path,&collider_hams)==HENKA_SUCCESS);
+        assert(henka_path_resolve_confined(collider_root,collider.source.native_metadata_path,&collider_metadata)==HENKA_SUCCESS);
+        assert(henka_path_resolve_confined(collider_root,"scene.hscene",&collider_scene_path)==HENKA_SUCCESS);
+        assert(henka_path_resolve_confined(collider_root,"henka.project",&collider_manifest_path)==HENKA_SUCCESS);
+        henka_scene* collider_scene=NULL;
+        sandbox3d_game_authoring* collider_authoring=NULL;
+        assert(sandbox3d_game_authoring_open_scene_with_engine(collider_root,"scene.hscene",engine,
+            &collider_scene,&collider_authoring)==HENKA_SUCCESS);
+        henka_entity collider_entity=HENKA_INVALID_ENTITY;
+        assert(sandbox3d_game_authoring_get_entity_for_document_id(collider_authoring,collider_id,&collider_entity)==HENKA_SUCCESS);
+        henka_material surfaced={0};
+        assert(henka_scene_get_entity_material(collider_scene,collider_entity,&surfaced)==HENKA_SUCCESS);
+        assert(surfaced.roughness==decoded_base.roughness && surfaced.base_color_texture==NULL);
+        sandbox3d_authoring_object* collider_owner=NULL;
+        assert(sandbox3d_authoring_object_restore_scene_geometry(engine,collider_scene,collider_entity,
+            collider_root,&collider,8U,&collider_owner)==HENKA_SUCCESS);
+        assert(sandbox3d_authoring_object_saved_material_triangle_candidate(collider_owner,&collider));
+        henka_scene_document_object different=collider;
+        memcpy(different.source.native_metadata_path,"other.native-settings",sizeof("other.native-settings"));
+        assert(!sandbox3d_authoring_object_saved_material_triangle_candidate(collider_owner,&different));
+        sandbox3d_authoring_object_destroy(collider_owner);
+        assert(sandbox3d_game_authoring_start_play(collider_authoring)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_tick_play(collider_authoring)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_stop_play(collider_authoring)==HENKA_SUCCESS);
+        /* Even a repeated identical key is not the canonical file form.
+         * Recheck on Play rather than trusting the former successful load. */
+        FILE* repeated=NULL;
+#if defined(_WIN32)
+        assert(fopen_s(&repeated,collider_metadata,"ab")==0);
+#else
+        repeated=fopen(collider_metadata,"ab");
+#endif
+        assert(repeated!=NULL);
+        assert(fputs("\nnative_scene.version=3\n",repeated)>=0 && fclose(repeated)==0);
+        assert(sandbox3d_game_authoring_start_play(collider_authoring)!=HENKA_SUCCESS);
+        assert(!sandbox3d_game_authoring_is_play_locked(collider_authoring));
+        sandbox3d_game_authoring_destroy(collider_authoring);henka_scene_destroy(collider_scene);
+        henka_scene_document_destroy(saved_collider);henka_scene_document_destroy(collider_doc);
+        henka_settings_destroy(collider_manifest);
+        assert(remove(collider_hams)==0 && remove(collider_metadata)==0 &&
+            remove(collider_scene_path)==0 && remove(collider_manifest_path)==0);
+        henka_free(collider_hams);henka_free(collider_metadata);henka_free(collider_scene_path);henka_free(collider_manifest_path);
+        assert(REMOVE_DIRECTORY(collider_root)==0);
+        assert(henka_settings_set_string(material_only,"unexpected.field","reject")==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_decode_mesh(material_only,plane,&decoded)!=HENKA_SUCCESS);
+        henka_settings_destroy(material_only);material_only=NULL;
+        assert(sandbox3d_scene_metadata_encode_full(&recipe,&editable,&applied_runtime_tile,definition_settings,identity,&material_only)==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_decode_mesh(material_only,plane,&decoded)==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_validate_static_triangle(material_only,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+        sandbox3d_scene_metadata_destroy(&decoded);henka_settings_destroy(material_only);material_only=NULL;
+        henka_authoring_modifier_recipe modified={0};
+        const henka_authoring_modifier mirror={.type=HENKA_AUTHORING_MODIFIER_MIRROR,.axis=HENKA_AUTHORING_MODIFIER_X,.enabled=true};
+        assert(henka_authoring_modifier_recipe_insert(&modified,0,&mirror)==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_encode_full(&modified,&no_layers,NULL,definition_settings,identity,&material_only)==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_decode_mesh(material_only,plane,&decoded)==HENKA_SUCCESS);
+        assert(sandbox3d_scene_metadata_validate_static_triangle(material_only,&decoded)==HENKA_ERROR_ASSET_SOURCE);
+        sandbox3d_scene_metadata_destroy(&decoded);henka_settings_destroy(material_only);
+    }
     metadata=NULL;
     assert(sandbox3d_scene_metadata_encode_full(&recipe,&editable,&applied_runtime_tile,definition_settings,identity,&metadata)==HENKA_SUCCESS);
     henka_settings_destroy(definition_settings);

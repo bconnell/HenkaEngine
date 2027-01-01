@@ -2990,12 +2990,35 @@ static bool test_native_static_mesh_document(void)
     MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
     candidate=o;candidate.physics.is_trigger=true;
     MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
-    candidate=o;memcpy(candidate.source.native_metadata_path,"mod.native-settings",sizeof("mod.native-settings"));
-    MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    /* The document owns only the structural reference; the native owner
+     * must validate canonical material-only metadata before publication.
+     * First prove all prior denials preserve the existing document. */
     candidate=o;candidate.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_ASSET;candidate.source.asset_kind=HENKA_SCENE_DOCUMENT_ASSET_MESH;
     MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
     MESH_DOC_CHECK(henka_scene_document_get_object(doc,id,&seen)==HENKA_SUCCESS&&seen.physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH);
     MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    candidate=o;memcpy(candidate.source.native_metadata_path,"material.native-settings",sizeof("material.native-settings"));
+    MESH_DOC_CHECK(henka_scene_document_set_object(doc,&candidate)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_save_file(doc,".",path)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    MESH_DOC_CHECK(henka_scene_document_save_file(loaded,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(path,round));
+    MESH_DOC_CHECK(test_scene_document_patch_u32(path,4L,36U));
+    MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_ERROR_INVALID_ARGUMENT);
+    MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    MESH_DOC_CHECK(test_scene_document_patch_u32(path,4L,35U));
+    MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_ERROR_INVALID_ARGUMENT);
+    MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    /* v37 must coexist with actual v36 light profiles, without dropping
+     * either independently authored authority on decode/re-encode. */
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_SPOT,{0,1,0},{0,0,-1},{1,1,1},10,50,.94f,.85f,true,{0}};
+    light.upper_cutoff=(henka_scene_spot_cutoff){true,{0,1,0},-.02f,.01f};
+    uint32_t light_id=UINT32_MAX;
+    MESH_DOC_CHECK(henka_scene_document_add_light(doc,light,&light_id)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_save_file(doc,".",path)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS);
+    MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    MESH_DOC_CHECK(henka_scene_document_save_file(loaded,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(path,round));
     pass=true;
 done_mesh:
     henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);

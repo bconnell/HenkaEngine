@@ -575,6 +575,7 @@ add_test(NAME henka_henkascript_tests COMMAND henka_henkascript_tests)
 if(HENKA_BUILD_CLIENT)
     add_executable(henka_sandbox3d_scene_document_bridge_tests
         ../examples/sandbox3d/scene_document_bridge.c
+        ../examples/sandbox3d/project_path.c
         test_sandbox3d_scene_document_bridge.c
     )
 
@@ -614,6 +615,7 @@ add_executable(henka_sandbox3d_play_session_tests
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
+    ../examples/sandbox3d/project_path.c
     test_sandbox3d_play_session.c
 )
 

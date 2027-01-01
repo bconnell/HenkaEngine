@@ -499,6 +499,15 @@ static bool test_native_static_mesh_bridge(void)
     STATIC_MESH_CHECK(henka_physics_world_get_body_count(world)==1);
     henka_physics_body_state state;STATIC_MESH_CHECK(henka_physics_body_get_state(world,body,&state)==HENKA_SUCCESS);
     STATIC_MESH_CHECK(state.collider.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH&&state.collider.layer==4&&state.collider.mask==8&&state.collider.data.triangle_mesh.vertex_count==8&&state.collider.data.triangle_mesh.index_count==12);
+    const henka_scene_document_object original=object;
+    STATIC_MESH_CHECK(henka_scene_document_get_object(doc,id,&object)==HENKA_SUCCESS);
+    memcpy(object.source.native_metadata_path,"test-missing-material.native-settings",sizeof("test-missing-material.native-settings"));
+    STATIC_MESH_CHECK(henka_scene_document_set_object(doc,&object)==HENKA_SUCCESS);
+    STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_apply_object(bridge,id)!=HENKA_SUCCESS);
+    STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_create_native_mesh_body(bridge,id,world,&failed)!=HENKA_SUCCESS&&failed==HENKA_INVALID_PHYSICS_BODY_ID);
+    STATIC_MESH_CHECK(henka_physics_world_get_body_count(world)==1);
+    object=original;object.id=id;
+    STATIC_MESH_CHECK(henka_scene_document_set_object(doc,&object)==HENKA_SUCCESS);
     STATIC_MESH_CHECK(remove(path)==0);owned=false; /* body owns its copied topology */
     STATIC_MESH_CHECK(sandbox3d_scene_document_bridge_create_native_mesh_body(bridge,id,world,&failed)!=HENKA_SUCCESS&&failed==HENKA_INVALID_PHYSICS_BODY_ID);
     STATIC_MESH_CHECK(henka_physics_world_get_body_count(world)==1);

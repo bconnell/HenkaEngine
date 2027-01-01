@@ -811,6 +811,8 @@ henka_result sandbox3d_project_prepare_native_geometry(
             r=sandbox3d_scene_metadata_decode_mesh(sources[i].metadata,sources[i].mesh,&decoded);
             if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_renderer(&decoded,&object.renderer);
             if (r==HENKA_SUCCESS) r=sandbox3d_scene_metadata_validate_material_file(project_root,&decoded,&object.renderer);
+            if (r==HENKA_SUCCESS && object.physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
+                r=sandbox3d_scene_metadata_validate_static_triangle(sources[i].metadata,&decoded);
             sandbox3d_scene_metadata_destroy(&decoded);
             if (r!=HENKA_SUCCESS) return r;
         }

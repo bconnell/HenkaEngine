@@ -43767,7 +43767,10 @@ details_group_physics:
                 sandbox3d_physics_next_body_type(authored_object.physics.body_type);
             const henka_physics_shape_type next_shape_type =
                 authored_object.physics.shape==HENKA_PHYSICS_SHAPE_ORIENTED_BOX &&
-                henka_scene_document_native_triangle_collider_eligible(&authored_object)
+                henka_scene_document_native_triangle_collider_eligible(&authored_object) &&
+                (!authored_object.source.native_metadata_path[0] ||
+                 sandbox3d_authoring_object_saved_material_triangle_candidate(
+                     sandbox3d_find_authoring_object(state,entity),&authored_object))
                 ? HENKA_PHYSICS_SHAPE_TRIANGLE_MESH :
                     sandbox3d_physics_next_shape_type(authored_object.physics.shape);
             const char* const physics_labels[3] = {
