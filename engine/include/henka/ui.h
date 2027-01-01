@@ -251,6 +251,15 @@ henka_result henka_ui_overlay_linear_gradient(
     henka_vec4 start,
     henka_vec4 end,
     bool vertical);
+/* Pointer-driven display-space HSV draft. x=hue (0..1), y=saturation,
+ * z=value (0..1). The two nonoverlapping areas have separate stable IDs;
+ * drag capture persists outside the area until release. Caller owns the
+ * draft and any alpha, keyboard/numeric entry, or material transaction.
+ * Invalid input or failure preserves draft, capture and queued geometry. */
+henka_result henka_ui_hsv_picker(
+    henka_ui_context* context, const char* sv_id, const char* hue_id,
+    henka_ui_rect sv_bounds, henka_ui_rect hue_bounds,
+    henka_vec3* hsv, bool* out_changed);
 henka_result henka_ui_overlay_line(henka_ui_context* context, henka_vec2 start, henka_vec2 end, float thickness, henka_vec4 color);
 henka_result henka_ui_overlay_triangle(
     henka_ui_context* context,
