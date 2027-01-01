@@ -3183,6 +3183,68 @@ cleanup:
     return result ? 1 : fail("dissolve vertex on large face");
 }
 
+/* A triangle fan may have identical neighboring corner UVs but distinct
+ * center-corner UVs. Explicit radial seams also have authority independent
+ * of coincident UV coordinates. Neither may be silently erased. */
+static int test_dissolve_vertex_uv_seam_case(bool explicit_seam)
+{
+    const henka_authoring_mesh_desc desc = {16U, 32U, 16U, 8U};
+    const henka_vec3 positions[5] = {{0,0,0},{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}};
+    henka_authoring_mesh* mesh = NULL;
+    henka_authoring_vertex_id ids[5];
+    henka_authoring_face_id faces[4];
+    henka_authoring_edge_id radial;
+    henka_authoring_mesh_counts before;
+    henka_authoring_modeling_report report = {0};
+    henka_vec2 center_uv;
+    int result = 0;
+    if (henka_authoring_mesh_create(&desc,&mesh)!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=0U;i<5U;++i)
+        if (henka_authoring_mesh_add_vertex(mesh,positions[i],
+                (henka_vec2){positions[i].x,positions[i].y},0U,&ids[i])!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=0U;i<4U;++i)
+    {
+        const henka_authoring_vertex_id triangle[3]={ids[0],ids[i+1U],ids[1U+(i+1U)%4U]};
+        if (henka_authoring_mesh_add_face(mesh,triangle,3U,0U,true,&faces[i])!=HENKA_SUCCESS) goto cleanup;
+    }
+    radial=henka_authoring_mesh_get_face(mesh,faces[0])->edges[0];
+    if (explicit_seam)
+    {
+        if (henka_authoring_mesh_set_edge_seam(mesh,radial,true)!=HENKA_SUCCESS) goto cleanup;
+    }
+    else if (henka_authoring_mesh_set_face_corner_uv(mesh,faces[0],0U,(henka_vec2){0.75f,0.25f})!=HENKA_SUCCESS) goto cleanup;
+    before=henka_authoring_mesh_get_counts(mesh);
+    {
+        const henka_result attempt=henka_authoring_mesh_dissolve_vertices(mesh,&ids[0],1U,&report);
+        if (attempt!=HENKA_ERROR_INVALID_ARGUMENT || report.changed || !henka_authoring_mesh_validate(mesh))
+        {
+            fprintf(stderr,"UV seam dissolve expected rejection; got %s, changed=%d, faces=%zu\n",
+                henka_result_to_string(attempt),report.changed,henka_authoring_mesh_get_counts(mesh).faces);
+            goto cleanup;
+        }
+    }
+    {
+        const henka_authoring_mesh_counts after=henka_authoring_mesh_get_counts(mesh);
+        if (after.vertices!=before.vertices || after.edges!=before.edges || after.faces!=before.faces ||
+            henka_authoring_mesh_get_vertex(mesh,ids[0])==NULL) goto cleanup;
+    }
+    for (size_t i=0U;i<4U;++i)
+        if (henka_authoring_mesh_get_face(mesh,faces[i])==NULL) goto cleanup;
+    if (henka_authoring_mesh_get_face_corner_uv(mesh,faces[0],0U,&center_uv)!=HENKA_SUCCESS ||
+        center_uv.x!=(explicit_seam?0.0f:0.75f) || center_uv.y!=(explicit_seam?0.0f:0.25f) ||
+        henka_authoring_mesh_edge_is_seam(mesh,radial)!=explicit_seam) goto cleanup;
+    /* A continuous fan remains dissolvable after the actual boundary is removed. */
+    if (henka_authoring_mesh_set_face_corner_uv(mesh,faces[0],0U,(henka_vec2){0,0})!=HENKA_SUCCESS ||
+        henka_authoring_mesh_set_edge_seam(mesh,radial,false)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_dissolve_vertices(mesh,&ids[0],1U,&report)!=HENKA_SUCCESS ||
+        !report.changed || henka_authoring_mesh_get_counts(mesh).faces!=1U ||
+        !henka_authoring_mesh_validate(mesh)) goto cleanup;
+    result=1;
+cleanup:
+    henka_authoring_mesh_destroy(mesh);
+    return result?1:fail(explicit_seam?"dissolve explicit UV seam":"dissolve discontinuous center UV");
+}
+
 static int test_dissolve_high_valence_vertex_operation(void)
 {
     enum { SEGMENTS = 40 };
@@ -17622,6 +17684,8 @@ int main(void)
 {
     return test_rgba_export() &&
         test_dissolve_vertex_on_large_face_operation() &&
+        test_dissolve_vertex_uv_seam_case(false) &&
+        test_dissolve_vertex_uv_seam_case(true) &&
         test_dissolve_high_valence_vertex_operation() &&
         test_split_edge_on_large_face_operation() &&
         test_split_shared_edge_between_large_faces_operation() &&

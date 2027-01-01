@@ -336,7 +336,7 @@ The rendered-only IBL fixture uses a dedicated nine-subject metallic roughness l
 - seven-level prefilter chain ready;
 - split-sum BRDF LUT ready at resolution 128.
 
-The prefilter and split-sum integration use bounded 128-sample Hammersley sequences.
+The prefilter and split-sum integration use bounded 128-sample Hammersley sequences. The split-sum specular term combines the material’s normal-incidence Fresnel value (`F0`) with the integrated coefficient pair (`F0 * A + B`). The view-dependent Schlick factor is retained for analytical and live-sky approximations and for transmission, but is not reapplied to the static split-sum coefficient.
 
 The checker verifies:
 

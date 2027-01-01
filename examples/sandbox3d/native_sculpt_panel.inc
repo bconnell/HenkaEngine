@@ -111,6 +111,30 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
             (henka_ui_rect){row.x,row.y,row.width,24.0f},
             state->native_sculpt_allow_features?"Feature protection: Off":"Feature protection: On"))
         state->native_sculpt_allow_features=!state->native_sculpt_allow_features;
+    if (sandbox3d_details_flow_next_row(state,viewport,22.0f,1U,&row))
+        (void)henka_ui_label(state->ui,row.x,row.y+4.0f,0.8f,"Symmetry (local origin)");
+    if (sandbox3d_details_flow_next_row(state,viewport,28.0f,1U,&row) && row.width>=180.0f)
+    {
+        const uint32_t axes[]={HENKA_AUTHORING_SCULPT_SYMMETRY_X,
+            HENKA_AUTHORING_SCULPT_SYMMETRY_Y,HENKA_AUTHORING_SCULPT_SYMMETRY_Z};
+        const char* ids[]={"sculpt_symmetry_x","sculpt_symmetry_y","sculpt_symmetry_z"};
+        const char* enabled[]={"X: On","Y: On","Z: On"};
+        const char* disabled[]={"X: Off","Y: Off","Z: Off"};
+        const float width=(row.width-12.0f)/3.0f;
+        for (size_t i=0U;i<3U;++i)
+        {
+            const bool on=(state->native_sculpt_symmetry_axes&axes[i])!=0U;
+            if (sandbox3d_model_button(state,ids[i],
+                    (henka_ui_rect){row.x+(float)i*(width+6.0f),row.y,width,24.0f},
+                    on?enabled[i]:disabled[i]) && !stroke->active && !stroke->live)
+            {
+                state->native_sculpt_symmetry_axes^=axes[i];
+                /* Any already armed brush must acquire the new explicit
+                 * symmetry options on its next arm, never during a stroke. */
+                sandbox3d_sculpt_finish(stroke);
+            }
+        }
+    }
     static const struct
     {
         const char* id;
@@ -189,23 +213,26 @@ static void sandbox3d_draw_native_sculpt(sandbox3d_state* state,henka_entity ent
                     return;
                 }
                 sandbox3d_sculpt_finish(stroke);
-                stroke->admitted = henka_authoring_mesh_sculpt_capacity(sandbox3d_authoring_object_get_mesh(object));
+                stroke->symmetry_axes=state->native_sculpt_symmetry_axes;
+                stroke->admitted=henka_authoring_mesh_sculpt_capacity_with_symmetry(
+                    sandbox3d_authoring_object_get_mesh(object),stroke->symmetry_axes);
                 stroke->owner=sandbox3d_authoring_object_get_entity(object);
                 stroke->revision=sandbox3d_authoring_object_get_geometry_revision(object);
                 stroke->brush=dab;
                 stroke->armed=true;
                 stroke->active=false;
                 if (state->observe_modeling)
-                    printf("MODEL_SCULPT %llu armed owner=%u revision=%llu brush=%s radius=%.6g strength=%.6g preserve=%d capacity=%zu select=%d\n",
+                    printf("MODEL_SCULPT %llu armed owner=%u revision=%llu brush=%s radius=%.6g strength=%.6g preserve=%d capacity=%zu symmetry=%u select=%d\n",
                         (unsigned long long)henka_engine_get_frame_index(state->engine),(unsigned)stroke->owner,
                         (unsigned long long)stroke->revision,brushes[k].id,(double)dab.radius,(double)dab.strength,
-                        (int)dab.preserve_features,stroke->admitted,
+                        (int)dab.preserve_features,stroke->admitted,(unsigned int)stroke->symmetry_axes,
                         (int)(state->viewport_tool==SANDBOX3D_VIEWPORT_TOOL_SELECT));
                 sandbox3d_set_status(state,false,"Drag on the mesh to preview. Release, then apply or cancel.");
                 return;
             }
             henka_authoring_sculpt_report report;
-            const henka_result result=sandbox3d_authoring_object_preview_selected_sculpt(object,&dab,&report);
+            const henka_result result=sandbox3d_authoring_object_preview_selected_sculpt_with_symmetry(
+                object,&dab,state->native_sculpt_symmetry_axes,&report);
             if (result==HENKA_SUCCESS && !report.changed_vertices)
                 sandbox3d_set_status(state,false,"Brush had no eligible displacement; inspect radius and feature protection.");
             else

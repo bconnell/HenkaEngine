@@ -275,7 +275,20 @@ The existing native UV atlas now exposes transactional island translations in bo
 
 ### Staged native sculpt strokes
 
-The runtime evaluates ordered radial dabs on a triangle-only authoring surface, with admission derived from live topology rather than the legacy 64-dab source-compatibility constant. Inflate and deflate use area-weighted vertex normals; Smooth uses simultaneous topological neighbor averages; Flatten projects toward an explicit local plane; Grab applies a bounded local displacement. The compact cubic falloff is zero outside the radius. Optional protection pins hard, explicit seam, boundary and wire-attachment vertices. Stable vertex/edge/face IDs, topology, material regions and corner UVs are retained. A private candidate evaluates the full stroke, rejecting non-finite or out-of-range results, zero-length edges, nearly collapsed triangles and face turns of 90 degrees or more per dab before publishing; global self-intersection is not certified. The work budget is 4,194,304 live-topology visits across all dabs, in addition to bounded mesh capacities. The changed-vertex report counts unique vertices that received a stored displacement at any dab. The editor Details Sculpt Brush panel provides selected-vertex dabs with explicit local radius and fractional strength, inflate/deflate, smooth, axis flatten, six directional pulls, and a feature-protection toggle. It uses the existing scene/render/physics preview, Apply/Cancel and undo/redo path. Triangulate the source first; accepted viewport hits update the visible preview during the drag, and release retains a single Apply/Cancel preview. Dynamic topology and generalized remeshing remain open. Analytic and scene-connected regression sources are authored. Native sculpt runtime and scene-bridge regressions pass in Windows Debug and Release; representative performance and individual visual acceptance remain outstanding.
+The runtime evaluates ordered radial dabs on polygonal authoring surfaces. Twelve native
+brush modes share an immutable per-dab position/normal/neighbor snapshot, compact radial
+falloff, optional feature protection, existing topology/UV/material identity and private
+candidate validation against collapse/inversion. Local-origin X/Y/Z symmetry evaluates
+nearest reflected brush images together, blends exact ties, preserves exact seam planes
+and reflects twist handedness. Selected mirror partners sharing an exact spatial orbit
+produce one dab; viewport capture retains the same axes for the live preview. The
+interactive frame allowance accounts for live topology and reflected vertex comparisons;
+caller-sized offline strokes are not capped by that allowance or the legacy 64-dab
+constant. The editor uses the existing render/physics preview, Apply/Cancel and undo/redo,
+including reusable morph geometry export. No new persistent brush format is introduced.
+General remeshing, dynamic topology and broad individual visual/usability acceptance
+remain open. Windows integrated candidate and package evidence remain required for this
+symmetry extension.
 
 ### Staged native procedural vegetation
 
@@ -439,7 +452,7 @@ Length-threshold triangle refinement, captured viewport sculpt strokes and 64 by
 
 | Contract | Scoped evidence | Remaining acceptance |
 | --- | --- | --- |
-| Sculpt capture and selection | Dynamic sample storage and shared live topology admission. A 129 dab evaluation matches separate ordered edits. Growth failure preserves prior samples. | Windows viewport and selection preview, cancellation and scene history. The synchronous visit budget remains in force. |
+| Sculpt capture and selection | Dynamic sample storage and shared live topology admission. A 129 dab evaluation matches separate ordered edits. Growth failure preserves prior samples. | Windows viewport and selection preview, cancellation and scene history. The interactive visit allowance remains a frame scheduling hint, not an offline stroke cap. |
 | UV paint | Brush and four connected Fill share object history. Sparse and packed differences support allocation free Undo and Redo. Invalid ink is rejected before export. | Hosted interaction, TGA parity, successful and failed project reopen. Session history is intentionally cleared on successful reload. |
 | Geometry and interchange | Shared midpoint with separate corner UVs, HAMS to PLY edge attributes, allocation rollback and skin weight persistence have focused native tests. | Combined editor, rig, material restoration, render and lifecycle checks on this exact candidate. |
 

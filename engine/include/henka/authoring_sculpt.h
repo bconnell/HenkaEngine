@@ -61,4 +61,24 @@ henka_result henka_authoring_mesh_sculpt_stroke(
     size_t dab_count,
     henka_authoring_sculpt_report* out_report);
 
+/* Explicit local reflection planes through the mesh origin. The default
+ * zero mask preserves the ordinary stroke. A dab is applied once to each
+ * affected vertex through the nearest reflected brush; exact ties blend
+ * displacements so seam/coincident brushes never double-apply. */
+#define HENKA_AUTHORING_SCULPT_SYMMETRY_X (UINT32_C(1) << 0U)
+#define HENKA_AUTHORING_SCULPT_SYMMETRY_Y (UINT32_C(1) << 1U)
+#define HENKA_AUTHORING_SCULPT_SYMMETRY_Z (UINT32_C(1) << 2U)
+
+/* Same existing scheduling allowance with reflected vertex work included.
+ * This never limits an offline ordered stroke. */
+size_t henka_authoring_mesh_sculpt_capacity_with_symmetry(
+    const henka_authoring_mesh* mesh, uint32_t symmetry_axes);
+
+henka_result henka_authoring_mesh_sculpt_stroke_with_symmetry(
+    henka_authoring_mesh* mesh,
+    const henka_authoring_sculpt_dab* dabs,
+    size_t dab_count,
+    uint32_t symmetry_axes,
+    henka_authoring_sculpt_report* out_report);
+
 #endif

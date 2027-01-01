@@ -153,6 +153,24 @@ authoring operation used by the editor. The response reports the geometry
 revision and topology counts before and after the operation. It does not
 implement a second mesh mutation path.
 
+### `henka.authoring_sculpt_dab`
+
+Applies one native local-space sculpt dab to the selected editable object in vertex
+mode. Supply the observed persistent `document_id` and expected `geometry_revision`
+along with `mode` (one of the twelve advertised native brush names), finite
+`center_x`, `center_y`, `center_z`, positive `radius`, `strength`,
+`direction_x`, `direction_y`, `direction_z`, boolean `preserve_features`,
+and `symmetry_axes` (0 disables; bits 1, 2, 4 enable local-origin X, Y, Z).
+The native brush-specific validation still applies. The command refuses stale
+revision, wrong owner/selection, Play, or competing preview/interaction state.
+A successful nonempty dab commits one existing authoring-history operation;
+a no-op reports zero changed vertices and does not create history. The response
+includes changed vertices, applied dabs, old/new geometry revision and whether
+a preview remains. The ordinary history tools undo and redo the committed
+geometry. The command does not modify any persistent settings or accept
+filesystem paths. Exact native and required Windows candidate validation
+remain part of acceptance.
+
 ### `henka.authoring_undo` and `henka.authoring_redo`
 
 Move the selected live editable object through its existing canonical

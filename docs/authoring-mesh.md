@@ -397,7 +397,7 @@ Bounded core and Sandbox Vertex Modeling paths provide:
 - vertex delete;
 - vertex connect.
 
-Dissolve supports boundary corner removal and unambiguous manifold triangle fans. It rejects ambiguous, hard-edge, UV-seamed, non-triangle, and non-manifold cases.
+Dissolve supports boundary corner removal and unambiguous manifold triangle fans. Fan dissolution rejects ambiguous, non-triangle, and non-manifold cases, radial hard edges or explicitly marked UV seams, and discontinuous UVs at the center or retained corners. Rejection leaves the source and its chart boundaries unchanged.
 
 Delete removes selected vertices and their incident faces, then removes only newly orphaned vertices in the affected neighborhood.
 
@@ -995,9 +995,20 @@ The existing native UV atlas now exposes transactional island translations in bo
 
 ### Staged native sculpt strokes
 
-The runtime evaluates ordered radial dabs on a polygonal authoring surface, with admission derived from live topology rather than the legacy 64-dab source-compatibility constant. Inflate and deflate use area-weighted vertex normals; Smooth uses simultaneous topological neighbor averages; Flatten projects toward an explicit local plane; Grab applies a bounded local displacement. The compact cubic falloff is zero outside the radius. Optional protection pins hard, explicit seam, boundary and wire-attachment vertices. Stable vertex/edge/face IDs, topology, material regions and corner UVs are retained. A private candidate evaluates the full stroke, rejecting non-finite or out-of-range results, zero-length edges, nearly collapsed triangles and face turns of 90 degrees or more per dab before publishing; global self-intersection is not certified. The work budget is 4,194,304 live-topology visits across all dabs (physical reserve slots are enumerated once per stroke, not per dab), in addition to bounded mesh capacities. The changed-vertex report counts unique vertices that received a stored displacement at any dab. The Details Sculpt Brush panel accepts one or more selected vertices. It captures all centers from the committed mesh in selection order, then evaluates one dab per center. Overlapping dabs accumulate and each uses the normals of the preceding result. Apply Brush commits one history entry. Cancel Brush discards the entire preview. Oversized selections fail together. Feature protection applies to every brush.
+The runtime evaluates ordered radial dabs on a polygonal authoring surface, with admission derived from live topology rather than the legacy 64-dab source-compatibility constant. Inflate and deflate use area-weighted vertex normals; Smooth uses simultaneous topological neighbor averages; Flatten projects toward an explicit local plane; Grab applies a bounded local displacement. The compact cubic falloff is zero outside the radius. Optional protection pins hard, explicit seam, boundary and wire-attachment vertices. Stable vertex/edge/face IDs, topology, material regions and corner UVs are retained. A private candidate evaluates the full stroke, rejecting non-finite or out-of-range results, zero-length edges, nearly collapsed triangles and face turns of 90 degrees or more per dab before publishing; global self-intersection is not certified. The interactive frame allowance estimates live-topology visits from actual source counts and reflected brush images; the caller-sized offline stroke is not capped by this scheduling allowance. Physical reserve slots are enumerated once per stroke, not per dab. The changed-vertex report counts unique vertices that received a stored displacement at any dab. The Details Sculpt Brush panel accepts one or more selected vertices. It captures all centers from the committed mesh in selection order, then evaluates one dab per center. Overlapping dabs accumulate and each uses the normals of the preceding result. Apply Brush commits one history entry. Cancel Brush discards the entire preview. Oversized selections fail together. Feature protection applies to every brush.
 
 Pinch and Spread move vertices toward or away from the center in their local tangent planes. Relax smooths the tangential component of the neighbor displacement. Polish smooths only the normal component. Crease and Ridge pinch while lowering or raising the surface along its normal by up to one quarter of the radius. Twist rotates around a signed local axis by up to a quarter turn at full strength, fading to zero at the radius. Trim flattens only the positive side of the selected signed axis through each center. For example, Trim +Z lowers points above the center and leaves lower points alone. Existing Inflate, Deflate, Smooth, Flatten and Pull controls remain available. It uses the existing scene/render/physics preview, Apply/Cancel and undo/redo path. Authored polygon loops remain intact; accepted viewport hits update the visible preview during the drag, and release retains a single Apply/Cancel preview. Dynamic topology and generalized remeshing remain open. Analytic and scene-connected regression sources are authored. Native sculpt runtime regressions pass in Windows Debug and Release; representative performance and graphical workflow acceptance remain outstanding.
+
+The native symmetry mask independently enables local-origin X, Y and Z reflection. Each
+dab evaluates the nearest reflected brush on the same source snapshot; exact ties blend
+displacements, and exact symmetry-plane vertices remain on their planes without
+tolerance snapping. Twist reflects its axial direction with the appropriate handedness.
+Selected mirror partners sharing an exact spatial orbit generate one dab in original
+selection order; viewport capture freezes the chosen axes for the stroke. Existing
+preview, Apply/Cancel, undo/redo and morph geometry persistence are authoritative.
+Symmetry is off by default; the panel's axis choices are session-local. The geometry
+and material/UV data, not the transient brush options, are persisted. Dynamic topology,
+general remeshing and broad visual/usability acceptance remain separate work.
 
 ### Native primitive face topology
 

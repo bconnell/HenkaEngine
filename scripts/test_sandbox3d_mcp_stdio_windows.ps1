@@ -219,6 +219,7 @@ try
         "henka.authoring_set_selection_mode",
         "henka.authoring_select_face",
         "henka.authoring_extrude_faces",
+        "henka.authoring_sculpt_dab",
         "henka.authoring_undo",
         "henka.authoring_redo",
         "henka.capture_frame",
@@ -461,6 +462,38 @@ try
     if (-not $invalid_select.Value.result.isError)
     {
         throw "Invalid persistent identity was accepted by the live MCP path."
+    }
+
+    # Standard editor fixture: actual native symmetric sculpt and transactional
+    # history, without changing the larger store/capacity testing cadence.
+    if ($null -eq $marketRoot) {
+        $vMode = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":40,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_set_selection_mode`",`"arguments`":{`"document_id`":$document_id,`"mode`":`"vertex`"},$meta}}"
+        Assert-McpSuccess $vMode 40 "sculpt vertex selection mode"
+        $sculptRevision = [UInt64]$vMode.Value.result.structuredContent.state.geometry_revision
+        $brush = @{document_id=$document_id; geometry_revision=$sculptRevision; mode='grab'; center_x=0; center_y=0; center_z=0;
+            radius=100; strength=0.5; direction_x=0; direction_y=0; direction_z=0.02; symmetry_axes=1; preserve_features=$false}
+        $staleBrush = $brush.Clone()
+        $staleBrush.geometry_revision = if ($sculptRevision -eq [UInt64]::MaxValue) { [UInt64]0 } else { $sculptRevision + [UInt64]1 }
+        $staleArgs = $staleBrush | ConvertTo-Json -Compress
+        $staleSculpt = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":41,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_sculpt_dab`",`"arguments`":$staleArgs,$meta}}"
+        if (-not $staleSculpt.Value.result.isError) { throw "Stale sculpt revision was accepted." }
+        $brushArgs = $brush | ConvertTo-Json -Compress
+        $sculpt = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":42,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_sculpt_dab`",`"arguments`":$brushArgs,$meta}}"
+        Assert-McpSuccess $sculpt 42 "native symmetric sculpt dab"
+        $sculptState = $sculpt.Value.result.structuredContent.state
+        if ([UInt64]$sculptState.geometry_revision_before -ne $sculptRevision -or
+            [UInt64]$sculptState.geometry_revision_after -le $sculptRevision -or
+            [int]$sculptState.changed_vertices -le 0 -or [int]$sculptState.applied_dabs -ne 1 -or
+            [bool]$sculptState.preview_remaining -or [int]$sculptState.symmetry_axes -ne 1) {
+            throw "Native symmetric sculpt did not commit the expected source edit."
+        }
+        $sculptUndo = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":43,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_undo`",`"arguments`":{`"document_id`":$document_id},$meta}}"
+        Assert-McpSuccess $sculptUndo 43 "undo symmetric sculpt"
+        if ([int]$sculptUndo.Value.result.structuredContent.state.topology_after.faces -ne $faces_after) {
+            throw "Undo symmetric sculpt changed prior topology."
+        }
+        $faceMode = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":44,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_set_selection_mode`",`"arguments`":{`"document_id`":$document_id,`"mode`":`"face`"},$meta}}"
+        Assert-McpSuccess $faceMode 44 "restore face selection mode"
     }
 
     # Run the focus regression in the standard native editor case. Market and

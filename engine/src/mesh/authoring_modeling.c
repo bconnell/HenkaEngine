@@ -1109,6 +1109,7 @@ static henka_result modeling_dissolve_one_vertex(
         uint32_t material_region = 0U;
         bool smooth = false;
         bool metadata_initialized = false;
+        henka_vec2 center_uv = {0};
 
         size_t neighbor_capacity;
         if (!henka_checked_size_multiply(incident_count,2U,&neighbor_capacity) ||
@@ -1146,7 +1147,8 @@ static henka_result modeling_dissolve_one_vertex(
                 mesh, face->edges[(corner + face->corner_count - 1U) % face->corner_count]);
             next_edge = henka_authoring_mesh_get_edge(mesh, face->edges[corner]);
             if (previous_edge == NULL || next_edge == NULL || previous_edge->face_count != 2U ||
-                next_edge->face_count != 2U || previous_edge->hard || next_edge->hard)
+                next_edge->face_count != 2U || previous_edge->hard || next_edge->hard ||
+                previous_edge->seam || next_edge->seam)
             {
                 result = HENKA_ERROR_INVALID_ARGUMENT;
                 goto dissolve_cleanup;
@@ -1155,6 +1157,7 @@ static henka_result modeling_dissolve_one_vertex(
             {
                 material_region = face->material_region;
                 smooth = face->smooth;
+                center_uv = face->uvs[corner];
                 metadata_initialized = true;
             }
             else if (material_region != face->material_region || smooth != face->smooth)
@@ -1162,7 +1165,10 @@ static henka_result modeling_dissolve_one_vertex(
                 result = HENKA_ERROR_INVALID_ARGUMENT;
                 goto dissolve_cleanup;
             }
-            if (!modeling_uv_near(face->uvs[corner], face->uvs[corner]))
+            /* The fan center can carry a distinct UV on each face even if
+             * all retained boundary corners agree. Removing that center
+             * would erase the chart split, just like an explicit radial seam. */
+            if (!modeling_uv_near(center_uv, face->uvs[corner]))
             {
                 result = HENKA_ERROR_INVALID_ARGUMENT;
                 goto dissolve_cleanup;

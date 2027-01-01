@@ -1468,10 +1468,16 @@ void main()
                 environmentSpecular = sampleEnvironment(blurredReflectionDirection);
             }
             vec2 brdf = useIBL ? texture(iblBrdfLut, vec2(nDotV, 1.0 - surfaceRoughness)).rg : vec2(1.0, 0.0);
+            /* The split-sum LUT already integrates the Schlick angular
+             * response into A and B. F0*A+B reproduces that integral;
+             * applying view Fresnel again double-weights grazing light.
+             * The non-integrated analytical/live fallback still uses its
+             * direct view-dependent approximation. */
+            vec3 environmentSpecularFresnel = useIBL ? f0 : environmentFresnel;
             color += min(
                 environmentDiffuse * ((1.0 - surfaceTransmission) * (1.0 - surfaceMetallic) * albedo * diffuseEnergyWeight / PI) *
                     baseLayerTransmission * occlusion * 0.55 +
-                environmentSpecular * (environmentFresnel * brdf.x + brdf.y) * baseLayerTransmission * occlusion *
+                environmentSpecular * (environmentSpecularFresnel * brdf.x + brdf.y) * baseLayerTransmission * occlusion *
                     (0.35 + 0.65 * (1.0 - surfaceRoughness)) +
                 environmentBackScatter * albedo * surfaceSubsurfaceColor * surfaceSubsurface *
                     (0.08 + 0.12 * surfaceThickness) * occlusion +

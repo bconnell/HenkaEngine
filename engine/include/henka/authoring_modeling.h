@@ -296,6 +296,9 @@ henka_result henka_authoring_mesh_smooth_vertices(
     float factor,
     henka_authoring_modeling_report* out_report);
 
+/* A manifold triangle fan may dissolve only when every center and retained
+ * corner UV agrees across its adjacent faces and no radial edge is marked
+ * hard or as a UV seam. Rejected selections leave the source unchanged. */
 henka_result henka_authoring_mesh_dissolve_vertices(
     henka_authoring_mesh* mesh,
     const henka_authoring_vertex_id* vertex_ids,

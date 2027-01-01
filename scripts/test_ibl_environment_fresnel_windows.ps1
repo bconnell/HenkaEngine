@@ -13,13 +13,21 @@ function Test-EnvironmentTransmissionFresnel {
         '(?s)\(useDynamicIBL\s*\?\s*textureLod\(iblPrefilterMap,\s*transmissionDirection,\s*0\.0\)\.rgb\s*\*\s*max\(environmentIntensity,\s*0\.0\)\s*:\s*sampleEnvironment\(transmissionDirection\)\)\s*\*\s*albedo\s*\*\s*surfaceTransmission\s*\*\s*volumeTransmittance\s*\*\s*\(1\.0\s*-\s*environmentFresnel\)')
 }
 
+function Test-EnvironmentSpecularFresnel {
+    param([string]$Source)
+
+    return [regex]::IsMatch($Source, 'vec3 environmentSpecularFresnel\s*=\s*useIBL\s*\?\s*f0\s*:\s*environmentFresnel\s*;') -and
+        [regex]::IsMatch($Source, 'environmentSpecular\s*\*\s*\(environmentSpecularFresnel\s*\*\s*brdf\.x\s*\+\s*brdf\.y\)')
+}
+
 $shaderPath = Join-Path $RepositoryRoot 'assets/shaders/basic_lit.frag'
 $shader = Get-Content -LiteralPath $shaderPath -Raw
 $missing = @()
 
 # Direct-light Fresnel is evaluated from the directional-light half vector.
-# Environment reflection must use its own view-dependent factor so the IBL
-# term cannot inherit a localized light-direction artifact.
+# The split-sum LUT already integrates the view-dependent Schlick term. Its
+# coefficient is material F0. Analytical/live fallback and transmission keep
+# view-dependent Fresnel; no term inherits the directional-light half vector.
 $environmentBlockMatch = [regex]::Match(
     $shader,
     '(?s)if \(useEnvironment\)\s*\{.*?\n\s*\}\s*\n\s*for \(int lightIndex')
@@ -31,8 +39,8 @@ $environmentBlock = $environmentBlockMatch.Value
 if ($environmentBlock -notmatch 'vec3 environmentFresnel\s*=\s*(?:fresnelSchlick\(nDotV,\s*f0\)|viewFresnel)') {
     $missing += 'view-dependent environment Fresnel factor'
 }
-if ($environmentBlock -notmatch 'environmentSpecular\s*\*\s*\(environmentFresnel\s*\*\s*brdf\.x\s*\+\s*brdf\.y\)') {
-    $missing += 'environment Fresnel used by IBL specular response'
+if (-not (Test-EnvironmentSpecularFresnel -Source $environmentBlock)) {
+    $missing += 'material F0 coefficient for integrated split-sum IBL; view Fresnel for fallback'
 }
 if (-not (Test-EnvironmentTransmissionFresnel -Source $environmentBlock)) {
     $missing += 'environment Fresnel used by IBL transmission response'
@@ -66,5 +74,15 @@ if (Test-EnvironmentTransmissionFresnel -Source $negativeEnvironmentBlock) {
     throw 'IBL transmission Fresnel negative control unexpectedly passed.'
 }
 
+$doubleWeightedSpecular = $environmentBlock.Replace('useIBL ? f0 : environmentFresnel', 'environmentFresnel')
+if ($doubleWeightedSpecular -ceq $environmentBlock -or (Test-EnvironmentSpecularFresnel -Source $doubleWeightedSpecular)) {
+    throw 'Double-weighted static Fresnel negative control unexpectedly passed.'
+}
+$missingFallback = $environmentBlock.Replace('useIBL ? f0 : environmentFresnel', 'f0')
+if ($missingFallback -ceq $environmentBlock -or (Test-EnvironmentSpecularFresnel -Source $missingFallback)) {
+    throw 'Lost analytical/live Fresnel negative control unexpectedly passed.'
+}
+
 Write-Output 'IBL environment Fresnel contract passed.'
+Write-Output 'IBL double-weighted Fresnel and missing-fallback negative controls passed.'
 Write-Output 'IBL transmission Fresnel negative control passed.'
