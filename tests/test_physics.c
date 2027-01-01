@@ -2505,6 +2505,17 @@ static void henka_test_physics_query_and_accumulator_hardening(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.normal.y, 0.0f, 0.0001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.normal.z, 0.0f, 0.0001f);
 
+    /* A ray direction describes orientation, not its travel distance. */
+    HENKA_TEST_ASSERT(henka_physics_world_raycast(
+        world,
+        (henka_ray){{0.0f, 0.0f, 0.0f}, {FLT_MIN, 0.0f, 0.0f}},
+        10.0f,
+        HENKA_PHYSICS_ALL_LAYERS,
+        &hit) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(hit.hit && hit.body == box);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.distance, 1.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(hit.normal.x, 1.0f, 0.0001f);
+
     HENKA_TEST_ASSERT(henka_physics_world_raycast(
         world,
         (henka_ray){{0.0f, 0.0f, 0.0f}, {FLT_MAX, FLT_MAX, 0.0f}},

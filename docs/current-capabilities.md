@@ -1064,6 +1064,11 @@ and kinematic bodies with:
 - trigger events;
 - raycasts.
 
+Pure vector normalization and physics/scene ray directions are scale invariant
+for finite nonzero inputs, including very small representable directions.
+Zero and nonfinite direction inputs remain invalid for ray queries. Explicit
+geometry and light-authoring tolerances are checked before normalization.
+
 Sandbox Physics QA and selected-body activation are available. The packaged
 `--physics-smoke-test` path exercises six real scene-linked bodies through
 static, dynamic, and kinematic modes, fixed-step motion, collision/trigger

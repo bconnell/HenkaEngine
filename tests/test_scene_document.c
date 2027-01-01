@@ -3499,6 +3499,23 @@ int main(void)
         fprintf(stderr, "scene document test failed during malformed resource retention\n");
         goto cleanup;
     }
+    {
+        const float tiny_direction = -5.0e-7f;
+        uint32_t tiny_bits;
+        memcpy(&tiny_bits, &tiny_direction, sizeof(tiny_bits));
+        /* The saved light must meet the same magnitude rule as authoring.
+         * A rejected load cannot replace the previously loaded document. */
+        if (henka_scene_document_save_file(document, ".", malformed_resources_path) != HENKA_SUCCESS ||
+            !test_scene_document_patch_render_resource_u32(malformed_resources_path, 22U, tiny_bits) ||
+            !test_scene_document_patch_render_resource_u32(malformed_resources_path, 23U, 0U) ||
+            henka_scene_document_load_file(loaded, ".", malformed_resources_path) == HENKA_SUCCESS ||
+            henka_scene_document_get_render_resources(loaded, &loaded_render_resources) != HENKA_SUCCESS ||
+            loaded_render_resources.local_lights[1].direction.y != -1.0f / sqrtf(2.0f))
+        {
+            fprintf(stderr, "scene document test failed during tiny light direction retention\n");
+            goto cleanup;
+        }
+    }
     if (!test_scene_document_write_v10_fixture(first_path, v10_path) ||
         henka_scene_document_load_file(loaded, ".", v10_path) != HENKA_SUCCESS ||
         henka_scene_document_get_render_settings(

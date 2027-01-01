@@ -3634,8 +3634,12 @@ static bool henka_scene_document_decode_render_settings(
     }
     settings->fog.enabled = enabled != 0U;
     settings->fog.mode = (henka_scene_fog_mode)mode;
+    if (henka_scene_render_settings_validate(settings) != HENKA_SUCCESS)
+    {
+        return false;
+    }
     settings->light_direction = henka_vec3_normalize(settings->light_direction);
-    return henka_scene_render_settings_validate(settings) == HENKA_SUCCESS;
+    return true;
 }
 
 static bool henka_scene_document_decode_light(henka_scene_document_reader* reader,
@@ -3671,9 +3675,9 @@ static bool henka_scene_document_decode_light(henka_scene_document_reader* reade
         {
             memset(light, 0, sizeof(*light));
         }
-        else
+        else if (henka_scene_validate_light(light) != HENKA_SUCCESS)
         {
-            light->direction = henka_vec3_normalize(light->direction);
+            return false;
         }
     return true;
 }

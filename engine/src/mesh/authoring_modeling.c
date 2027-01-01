@@ -4430,17 +4430,18 @@ henka_result henka_authoring_mesh_bridge_boundary_edges(
         }
     }
     first_normal = modeling_face_normal(mesh, first_face);
-    bridge_normal = henka_vec3_normalize(henka_vec3_cross(
+    bridge_normal = henka_vec3_cross(
         henka_vec3_subtract(
             bridge_vertices[1] == first_edge->vertices[0] ? first_vertex_zero->position : first_vertex_one->position,
             bridge_vertices[0] == first_edge->vertices[0] ? first_vertex_zero->position : first_vertex_one->position),
         henka_vec3_subtract(
             bridge_vertices[2] == second_edge->vertices[0] ? second_vertex_zero->position : second_vertex_one->position,
-            bridge_vertices[0] == first_edge->vertices[0] ? first_vertex_zero->position : first_vertex_one->position)));
-    if (henka_vec3_length(bridge_normal) <= 1.0e-7f)
+            bridge_vertices[0] == first_edge->vertices[0] ? first_vertex_zero->position : first_vertex_one->position));
+    if (!modeling_finite_vec3(bridge_normal) || henka_vec3_length(bridge_normal) <= 1.0e-7f)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    bridge_normal = henka_vec3_normalize(bridge_normal);
     if (henka_vec3_dot(bridge_normal, first_normal) < 0.0f)
     {
         henka_authoring_vertex_id vertex_swap = bridge_vertices[0];
@@ -4711,12 +4712,12 @@ henka_result henka_authoring_mesh_fill_boundary_loop(
             polygon_normal,
             henka_vec3_cross(first->position, second->position));
     }
-    polygon_normal = henka_vec3_normalize(polygon_normal);
-    if (henka_vec3_length(polygon_normal) <= 1.0e-7f)
+    if (!modeling_finite_vec3(polygon_normal) || henka_vec3_length(polygon_normal) <= 1.0e-7f)
     {
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto cleanup;
     }
+    polygon_normal = henka_vec3_normalize(polygon_normal);
     if (henka_vec3_dot(
             polygon_normal,
             henka_vec3_subtract(loop_center, mesh_center)) < -1.0e-7f)
