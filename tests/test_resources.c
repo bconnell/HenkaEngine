@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <henka/memory.h>
 #include <henka/resources.h>
 
 #define CHECK(condition) do { if (!(condition)) { \
@@ -47,6 +48,39 @@ int main(void)
     storage.available_to_caller_bytes = 45U;
     CHECK(henka_storage_resources_query("", &storage) == HENKA_ERROR_INVALID_ARGUMENT);
     CHECK(storage.volume_total_bytes == 123U && storage.available_to_caller_bytes == 45U);
+    {
+        henka_process_memory before = {0};
+        henka_process_memory after = {0};
+        const size_t amount = 16U * 1024U * 1024U;
+        volatile unsigned char* buffer;
+        const size_t live = henka_memory_get_allocation_count();
+        CHECK(henka_process_memory_query(NULL) == HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(henka_process_memory_query(&before) == HENKA_SUCCESS);
+#if defined(_WIN32) || defined(__linux__)
+        CHECK((before.known_fields & (HENKA_PROCESS_RESIDENT | HENKA_PROCESS_PEAK_RESIDENT)) ==
+            (HENKA_PROCESS_RESIDENT | HENKA_PROCESS_PEAK_RESIDENT));
+        CHECK(before.resident_bytes > 0U && before.peak_resident_bytes >= before.resident_bytes);
+#endif
+#if defined(_WIN32)
+        CHECK((before.known_fields & HENKA_PROCESS_PRIVATE_COMMIT) != 0U);
+#elif defined(__linux__)
+        CHECK((before.known_fields & HENKA_PROCESS_PRIVATE_COMMIT) == 0U);
+        CHECK((before.known_fields & HENKA_PROCESS_RESIDENT_ESTIMATED) != 0U);
+#endif
+        buffer = henka_malloc(amount);
+        CHECK(buffer != NULL);
+        for (size_t index = 0U; index < amount; index += 4096U) buffer[index] = 1U;
+        CHECK(henka_process_memory_query(&after) == HENKA_SUCCESS);
+#if defined(_WIN32) || defined(__linux__)
+        CHECK(after.peak_resident_bytes >= before.peak_resident_bytes);
+        CHECK(after.resident_bytes >= before.resident_bytes &&
+            after.resident_bytes - before.resident_bytes >= amount / 2U);
+#endif
+        henka_free((void*)buffer);
+        CHECK(henka_memory_get_allocation_count() == live);
+        CHECK(henka_process_memory_query(&after) == HENKA_SUCCESS);
+        CHECK(henka_memory_get_allocation_count() == live);
+    }
     puts("resource discovery and advisory working bytes passed");
     return 0;
 }

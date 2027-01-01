@@ -259,8 +259,11 @@ henka_result henka_authoring_mesh_poke_faces(
 /* Subdivides a bounded unique selection of simple planar faces transactionally.
  * Disconnected faces and faces sharing complete existing edges are supported;
  * vertex-only contact, duplicate, invalid, and capacity-invalid selections
- * fail without changing the source. Output center IDs correspond to input
- * order. */
+ * fail without changing the source. Incident unselected face loops acquire
+ * the same shared midpoint, keeping their IDs, per-corner interpolated UVs,
+ * material and smoothing intent. Split edges retain hard/seam flags; if a
+ * neighbor lacks corner capacity, the entire operation rejects unchanged.
+ * Output center IDs correspond to input order. */
 henka_result henka_authoring_mesh_subdivide_faces(
     henka_authoring_mesh* mesh,
     const henka_authoring_face_id* face_ids,

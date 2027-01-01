@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $sandbox = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/main.c') -Raw
+$captureOptions = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/capture_options.c') -Raw
 $capture = Get-Content (Join-Path $repoRoot 'scripts/capture_visual_evidence_windows.ps1') -Raw
 $docs = Get-Content (Join-Path $repoRoot 'docs/realism.md') -Raw
 $checkerPath = Join-Path $repoRoot 'scripts/check_scene_probe_reference_windows.ps1'
@@ -10,7 +11,7 @@ $missing = @()
 if ($sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_SCENE_PROBE') {
     $missing += 'scene-probe reference kind'
 }
-if ($sandbox -notmatch 'strcmp\(\s*value, "scene_probe"\)') {
+if ($captureOptions -notmatch 'strcmp\(\s*value, "scene_probe"\)') {
     $missing += 'scene-probe reference parser'
 }
 if ($sandbox -notmatch 'CAPTURE_READY_SCENE_PROBE_REFERENCE') {

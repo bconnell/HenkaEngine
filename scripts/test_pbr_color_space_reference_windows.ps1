@@ -2,16 +2,18 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $sandbox = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/main.c') -Raw
+$captureOptions = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/capture_options.c') -Raw
+$captureOptionTypes = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/capture_options.h') -Raw
 $scene = Get-Content (Join-Path $repoRoot 'engine/src/scene/scene.c') -Raw
 $texture = Get-Content (Join-Path $repoRoot 'engine/src/renderer/texture.c') -Raw
 $capture = Get-Content (Join-Path $repoRoot 'scripts/capture_visual_evidence_windows.ps1') -Raw
 $checkerPath = Join-Path $repoRoot 'scripts/check_pbr_color_space_reference_windows.ps1'
 $missing = @()
 
-if ($sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_COLOR_SPACE') {
+if ($captureOptionTypes -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_COLOR_SPACE') {
     $missing += 'color-space reference kind'
 }
-if ($sandbox -notmatch 'strcmp\(\s*value, "color_space"\)') {
+if ($captureOptions -notmatch 'strcmp\(\s*value, "color_space"\)') {
     $missing += 'color-space reference parser'
 }
 if ($sandbox -notmatch 'color_space_reference=1') {

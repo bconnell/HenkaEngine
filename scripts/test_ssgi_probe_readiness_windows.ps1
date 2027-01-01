@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $sandbox = Get-Content -Raw (Join-Path $repoRoot 'examples/sandbox3d/main.c')
+$captureOptions = Get-Content -Raw (Join-Path $repoRoot 'examples/sandbox3d/capture_options.c')
 $capture = Get-Content -Raw (Join-Path $repoRoot 'scripts/capture_visual_evidence_windows.ps1')
 $checker = Get-Content -Raw (Join-Path $repoRoot 'scripts/check_ssgi_reference_visual_evidence_windows.ps1')
 
@@ -40,8 +41,8 @@ Assert-Contract ($galleryGuardMutation -notmatch $probeSetupPattern) `
     'The probe-creation contract must reject removal of the bounded-gallery exclusion.'
 
 $iblKindMatch = [regex]::Match(
-    $sandbox,
-    '(?s)static bool sandbox3d_is_ibl_reference_kind\(.*?\)\s*\{(?<body>.*?)\n\}')
+    $captureOptions,
+    '(?s)bool sandbox3d_is_ibl_reference_kind\(.*?\)\s*\{(?<body>.*?)\n\}')
 Assert-Contract ($iblKindMatch.Success -and
     $iblKindMatch.Groups['body'].Value -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_SSGI') `
     'The SSGI reference path must remain in the probe-backed non-IBL fixture class.'

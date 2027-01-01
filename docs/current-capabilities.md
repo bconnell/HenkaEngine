@@ -709,7 +709,7 @@ Available operations also include:
 - bounded extrusion for contiguous same-face boundary-vertex chains;
 - bounded disconnected or full-edge-connected face inset;
 - bounded disconnected or full-edge-connected planar face bevel rings;
-- bounded disconnected or full-edge-connected face subdivision;
+- bounded disconnected or full-edge-connected face subdivision, including conforming shared midpoints on incident unselected face loops when their corner capacities permit; split hard/seam edges and per-corner UVs retain their intent;
 - deterministic planar face triangulation for one face or a bounded batch of
   unique planar faces, including faces that share an existing edge or meet at
   a vertex;

@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $sandbox = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/main.c') -Raw
+$captureOptions = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/capture_options.c') -Raw
+$captureOptionTypes = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/capture_options.h') -Raw
 $capture = Get-Content (Join-Path $repoRoot 'scripts/capture_visual_evidence_windows.ps1') -Raw
 $shader = Get-Content (Join-Path $repoRoot 'assets/shaders/basic_lit.frag') -Raw
 $renderer = Get-Content (Join-Path $repoRoot 'engine/src/renderer/renderer_opengl.c') -Raw
@@ -12,16 +14,16 @@ $mesh = Get-Content (Join-Path $repoRoot 'engine/src/renderer/mesh.c') -Raw
 $checkerPath = Join-Path $repoRoot 'scripts/check_pbr_ibl_reference_windows.ps1'
 $missing = @()
 
-if ($sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL') {
+if ($captureOptionTypes -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL') {
     $missing += 'IBL reference kind'
 }
-if ($sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_NORMAL_COLOR' -or
-    $sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_DIFFUSE_ONLY' -or
-    $sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SPECULAR_ONLY' -or
-    $sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SIMPLE_ENVIRONMENT') {
+if ($captureOptionTypes -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_NORMAL_COLOR' -or
+    $captureOptionTypes -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_DIFFUSE_ONLY' -or
+    $captureOptionTypes -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SPECULAR_ONLY' -or
+    $captureOptionTypes -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_SIMPLE_ENVIRONMENT') {
     $missing += 'IBL diagnostic reference kinds'
 }
-if ($sandbox -notmatch 'strcmp\(\s*value, "ibl"\)') {
+if ($captureOptions -notmatch 'strcmp\(\s*value, "ibl"\)') {
     $missing += 'IBL reference parser'
 }
 if ($sandbox -notmatch 'CAPTURE_READY_IBL_REFERENCE') {

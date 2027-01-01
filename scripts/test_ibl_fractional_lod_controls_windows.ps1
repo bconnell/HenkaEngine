@@ -5,16 +5,18 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $sandbox = Get-Content (Join-Path $RepositoryRoot 'examples/sandbox3d/main.c') -Raw
+$captureOptions = Get-Content (Join-Path $RepositoryRoot 'examples/sandbox3d/capture_options.c') -Raw
+$captureOptionTypes = Get-Content (Join-Path $RepositoryRoot 'examples/sandbox3d/capture_options.h') -Raw
 $shader = Get-Content (Join-Path $RepositoryRoot 'assets/shaders/basic_lit.frag') -Raw
 $capture = Get-Content (Join-Path $RepositoryRoot 'scripts/capture_visual_evidence_windows.ps1') -Raw
 $renderer = Get-Content (Join-Path $RepositoryRoot 'engine/src/renderer/renderer_opengl.c') -Raw
 $engineHeader = Get-Content (Join-Path $RepositoryRoot 'engine/include/henka/engine.h') -Raw
 $missing = @()
 
-if ($sandbox -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ORDINARY_MIP') {
+if ($captureOptionTypes -notmatch 'SANDBOX3D_REALISM_REFERENCE_KIND_IBL_ORDINARY_MIP') {
     $missing += 'ordinary-path fractional-LOD reference kind'
 }
-if ($sandbox -notmatch 'strcmp\(value, "ibl_ordinary_mip"\)') {
+if ($captureOptions -notmatch 'strcmp\(value, "ibl_ordinary_mip"\)') {
     $missing += 'ordinary-path fractional-LOD parser'
 }
 if ($sandbox -notmatch 'ibl_ordinary_mip') {
