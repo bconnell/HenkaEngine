@@ -20,6 +20,7 @@
 #include "../engine/src/core/checked.h"
 #include "../engine/src/core/memory_internal.h"
 #include "../engine/src/henka_internal.h"
+#include "../engine/src/scene/local_light_collection.h"
 #include "../examples/sandbox3d/asset_browser_tools.h"
 
 #if defined(HENKA_WITH_KTX2_TRANSCODER)
@@ -1605,7 +1606,7 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
         20.0f,
         0.9f,
         0.7f,
-        true};
+        true, {true,{0,0,1},-.03f,.01f}};
     HENKA_TEST_ASSERT(henka_scene_add_light(target, initial_light, NULL) == HENKA_ERROR_INVALID_ARGUMENT);
     {
         uint32_t light_index = UINT32_MAX;
@@ -1629,7 +1630,8 @@ static void henka_test_gltf_scene_instantiation_preserves_global_bindings(void)
     HENKA_TEST_ASSERT(henka_scene_get_camera(target, &after_camera) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(memcmp(&after_camera, &initial_camera, sizeof(after_camera)) == 0);
     HENKA_TEST_ASSERT(henka_scene_get_light(target, 0U, &after_light) == HENKA_SUCCESS);
-    HENKA_TEST_ASSERT(memcmp(&after_light, &initial_light, sizeof(after_light)) == 0);
+    /* Compare every canonical light value, not representation padding. */
+    HENKA_TEST_ASSERT(henka_local_light_desc_equal(&after_light, &initial_light));
     HENKA_TEST_ASSERT(henka_scene_get_light(target, 1U, &after_light) != HENKA_SUCCESS);
     henka_scene_destroy(target);
 }

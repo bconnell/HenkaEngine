@@ -42,7 +42,12 @@ static inline bool henka_local_light_desc_equal(const henka_scene_light_desc* a,
     return a->type==b->type&&a->position.x==b->position.x&&a->position.y==b->position.y&&a->position.z==b->position.z&&
         a->direction.x==b->direction.x&&a->direction.y==b->direction.y&&a->direction.z==b->direction.z&&
         a->color.x==b->color.x&&a->color.y==b->color.y&&a->color.z==b->color.z&&a->intensity==b->intensity&&
-        a->range==b->range&&a->inner_cone_cosine==b->inner_cone_cosine&&a->outer_cone_cosine==b->outer_cone_cosine&&a->enabled==b->enabled;
+        a->range==b->range&&a->inner_cone_cosine==b->inner_cone_cosine&&a->outer_cone_cosine==b->outer_cone_cosine&&a->enabled==b->enabled&&
+        a->upper_cutoff.enabled==b->upper_cutoff.enabled&&
+        a->upper_cutoff.up.x==b->upper_cutoff.up.x&&a->upper_cutoff.up.y==b->upper_cutoff.up.y&&
+        a->upper_cutoff.up.z==b->upper_cutoff.up.z&&
+        a->upper_cutoff.fade_start_radians==b->upper_cutoff.fade_start_radians&&
+        a->upper_cutoff.fade_end_radians==b->upper_cutoff.fade_end_radians;
 }
 static inline bool henka_local_light_extension_equal(const henka_local_light_extension* e,
     const henka_scene_light_entry* entries,size_t count)

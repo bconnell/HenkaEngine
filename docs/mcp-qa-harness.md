@@ -231,6 +231,8 @@ capture and persistence checks remain pending on the exact successor; the
 native Linux fixtures also verify capture collision recovery and dirty-reload
 confirmation.
 
+The native spotlight upper-cutoff profile is currently authored through the scene and Scene Document APIs. Existing scene save/reload retains its canonical data through the Game Authoring save/load boundary, but no profile-specific light editing tool or independent MCP profile acceptance is claimed.
+
 ## Visual evidence boundary
 
 The MCP adapter exposes launcher-authorized tracked capture through its

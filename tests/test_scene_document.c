@@ -2452,12 +2452,79 @@ cleanup:
     return ok;
 }
 
+static bool test_scene_document_spot_cutoff(void)
+{
+    const char* legacy="build/test_tmp/scene_document_cutoff_legacy.hscene";
+    const char* restored="build/test_tmp/scene_document_cutoff_restored.hscene";
+    const char* profile="build/test_tmp/scene_document_cutoff_profile.hscene";
+    henka_scene_document *doc=NULL,*loaded=NULL,*snapshot=NULL;
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_SPOT,{0,1,0},{0,0,-1},{1,1,1},10,50,.94f,.85f,true,{0}};
+    henka_scene_light_desc seen={0},before={0};
+    bool equal=false,pass=false;
+    uint32_t id=UINT32_MAX;
+    long length=0;
+    FILE* file=NULL;
+#define CUT_CHECK(e) do{if(!(e)){fprintf(stderr,"spot cutoff test line %d: %s\n",__LINE__,#e);goto done;}}while(0)
+    CUT_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    CUT_CHECK(henka_scene_document_create(&loaded)==HENKA_SUCCESS);
+    CUT_CHECK(henka_scene_document_create(&snapshot)==HENKA_SUCCESS);
+    for(uint32_t i=0;i<6;++i){light.position.x=(float)i;CUT_CHECK(henka_scene_document_add_light(doc,light,&id)==HENKA_SUCCESS&&id==i);}
+    CUT_CHECK(henka_scene_document_save_file(doc,".",legacy)==HENKA_SUCCESS);
+    CUT_CHECK(henka_scene_document_get_light(doc,0,&before)==HENKA_SUCCESS);
+    light=before;light.upper_cutoff=(henka_scene_spot_cutoff){true,{0,0,-1},-.01f,.005f};
+    CUT_CHECK(henka_scene_document_update_light(doc,0,light)==HENKA_ERROR_INVALID_ARGUMENT);
+    light.upper_cutoff.up=(henka_vec3){0,1,0};light.upper_cutoff.fade_end_radians=-.02f;
+    CUT_CHECK(henka_scene_document_update_light(doc,0,light)==HENKA_ERROR_INVALID_ARGUMENT);
+    light.upper_cutoff.fade_end_radians=NAN;
+    CUT_CHECK(henka_scene_document_update_light(doc,0,light)==HENKA_ERROR_INVALID_ARGUMENT);
+    light.upper_cutoff.fade_end_radians=.005f;light.type=HENKA_SCENE_LIGHT_POINT;
+    CUT_CHECK(henka_scene_document_update_light(doc,0,light)==HENKA_ERROR_INVALID_ARGUMENT);
+    CUT_CHECK(henka_scene_document_save_file(doc,".",restored)==HENKA_SUCCESS);
+    CUT_CHECK(test_scene_document_files_equal(legacy,restored));
+    light.type=HENKA_SCENE_LIGHT_SPOT;
+    CUT_CHECK(henka_scene_document_update_light(doc,0,light)==HENKA_SUCCESS);
+    CUT_CHECK(henka_scene_document_get_light(doc,5,&light)==HENKA_SUCCESS);
+    light.upper_cutoff=(henka_scene_spot_cutoff){true,{0,1,0},-.02f,.01f};
+    CUT_CHECK(henka_scene_document_update_light(doc,5,light)==HENKA_SUCCESS);
+    CUT_CHECK(henka_scene_document_save_file(doc,".",profile)==HENKA_SUCCESS);
+    {unsigned char header[8];file=test_scene_document_open_file(profile,"rb");CUT_CHECK(file&&fread(header,1,8,file)==8&&header[4]==36);CUT_CHECK(fseek(file,0,SEEK_END)==0);length=ftell(file);CUT_CHECK(length>52);fclose(file);file=NULL;}
+    CUT_CHECK(henka_scene_document_load_file(loaded,".",profile)==HENKA_SUCCESS);
+    CUT_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+    CUT_CHECK(henka_scene_document_get_light(loaded,0,&seen)==HENKA_SUCCESS&&seen.upper_cutoff.enabled&&seen.upper_cutoff.up.y==1&&seen.upper_cutoff.fade_start_radians==-.01f&&seen.upper_cutoff.fade_end_radians==.005f);
+    CUT_CHECK(henka_scene_document_get_light(loaded,5,&seen)==HENKA_SUCCESS&&seen.upper_cutoff.enabled&&seen.upper_cutoff.fade_start_radians==-.02f&&seen.upper_cutoff.fade_end_radians==.01f);
+    CUT_CHECK(henka_scene_document_save_file(loaded,".",restored)==HENKA_SUCCESS);
+    CUT_CHECK(test_scene_document_files_equal(profile,restored));
+    CUT_CHECK(henka_scene_document_copy(snapshot,doc)==HENKA_SUCCESS);
+    /* Duplicate second stable ID with a valid checksum must fail closed. */
+    CUT_CHECK(test_scene_document_patch_u32_and_checksum(profile,length-24L,0));
+    CUT_CHECK(henka_scene_document_load_file(loaded,".",profile)==HENKA_ERROR_INVALID_ARGUMENT);
+    CUT_CHECK(henka_scene_document_content_equal(loaded,snapshot,&equal)==HENKA_SUCCESS&&equal);
+    CUT_CHECK(henka_scene_document_save_file(doc,".",profile)==HENKA_SUCCESS);
+    CUT_CHECK(test_scene_document_patch_u32_and_checksum(profile,length-52L,UINT32_MAX));
+    CUT_CHECK(henka_scene_document_load_file(loaded,".",profile)==HENKA_ERROR_INVALID_ARGUMENT);
+    CUT_CHECK(henka_scene_document_content_equal(loaded,snapshot,&equal)==HENKA_SUCCESS&&equal);
+    CUT_CHECK(henka_scene_document_save_file(doc,".",profile)==HENKA_SUCCESS);
+    CUT_CHECK(test_scene_document_patch_u32_and_checksum(profile,length-24L,99));
+    CUT_CHECK(henka_scene_document_load_file(loaded,".",profile)==HENKA_ERROR_INVALID_ARGUMENT);
+    CUT_CHECK(henka_scene_document_content_equal(loaded,snapshot,&equal)==HENKA_SUCCESS&&equal);
+    for(uint32_t i=0;i<6;++i){CUT_CHECK(henka_scene_document_get_light(loaded,i,&seen)==HENKA_SUCCESS);seen.upper_cutoff=(henka_scene_spot_cutoff){0};CUT_CHECK(henka_scene_document_update_light(loaded,i,seen)==HENKA_SUCCESS);}
+    CUT_CHECK(henka_scene_document_save_file(loaded,".",restored)==HENKA_SUCCESS);
+    CUT_CHECK(test_scene_document_files_equal(legacy,restored));
+    pass=true;
+done:
+    if(file)fclose(file);
+    henka_scene_document_destroy(snapshot);henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
+    (void)remove(profile);(void)remove(restored);(void)remove(legacy);
+    return pass;
+#undef CUT_CHECK
+}
+
 static bool test_scene_document_extended_lights(void)
 {
     const char* path="build/test_tmp/scene_document_extended_lights.hscene";
     const char* legacy="build/test_tmp/scene_document_light_legacy28.hscene";
     henka_scene_document *doc=NULL,*loaded=NULL,*copy=NULL;
-    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true};
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true, {0}};
     henka_scene_light_desc seen={0};henka_scene_render_resources rr;
     const henka_scene_light_entry* entries=NULL;
     size_t count=0;uint32_t id=UINT32_MAX;bool equal=false,pass=false;
@@ -2557,7 +2624,7 @@ static bool test_scene_document_precipitation(void)
     const henka_scene_precipitation_desc weather={.rain=.8f,.snow=.2f,.wind={-4,6},.rain_offset={255.5f,2,3},
         .snow_offset={4,5,6},.storm_strength=.7f,.storm_phase=15.5f};
     henka_scene_precipitation_desc seen={0},invalid=weather;
-    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true};
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true, {0}};
     const henka_scene_light_entry extended={9U,light};const henka_scene_light_entry* entries=NULL;
     size_t count=0;bool equal=false,pass=false;
     FILE* file=NULL;long length=0;
@@ -2653,7 +2720,7 @@ static bool test_scene_document_interaction_proxy(void)
     henka_scene_document_object owner=henka_scene_document_object_default(),proxy=owner,foreign=owner,seen={0};
     const henka_scene_precipitation_desc rain={.rain=.7f,.wind={1,-.5f},.storm_phase=3.25f};
     henka_scene_precipitation_desc weather={0};
-    const henka_scene_light_entry extended={9U,{HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true}};
+    const henka_scene_light_entry extended={9U,{HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true,{0}}};
     bool passed=false,equal=false;FILE* file=NULL;uint8_t* bytes=NULL;long length=0,owner_offset=-1;
     const size_t baseline=henka_memory_get_allocation_count();
 #define PROXY_CHECK(e) do{if(!(e)){fprintf(stderr,"interaction proxy document %d: %s\n",__LINE__,#e);goto done;}}while(0)
@@ -3028,6 +3095,7 @@ int main(void)
     if(!test_scene_document_hinged_door())return 1;
     if(!test_native_static_mesh_document())return 1;
     if(!test_scene_document_extended_lights())return 1;
+    if(!test_scene_document_spot_cutoff())return 1;
     if(!test_scene_document_precipitation())return 1;
     if(!test_scene_document_interaction_proxy())return 1;
     const char* first_path = "build/test_tmp/scene_document_slice_b.hscene";
@@ -3236,7 +3304,7 @@ int main(void)
         10.0f,
         0.0f,
         0.0f,
-        true};
+        true, {0}};
     authored_render_resources.reflection_probe_active[3] = true;
     authored_render_resources.reflection_probes[3] = (henka_scene_reflection_probe_desc){
         {-2.0f, 1.0f, 4.0f},

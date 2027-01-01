@@ -214,7 +214,7 @@ static int check_shadows(henka_engine* engine,henka_shader* shader,const char* d
         cm[i].receive_shadows=false;OK(henka_scene_set_entity_visible(scene,caster[i],false));
     }
     uint32_t light_id=0U;
-    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{-2.f,1.2f,1.8f},{0,0,-1},{1,1,1},12.f,12.f,1.f,.5f,true};
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{-2.f,1.2f,1.8f},{0,0,-1},{1,1,1},12.f,12.f,1.f,.5f,true, {0}};
     OK(henka_scene_add_light(scene,light,&light_id));
     for(size_t kind=0;kind<3U;++kind)
     {
