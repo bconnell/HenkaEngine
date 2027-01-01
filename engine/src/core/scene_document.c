@@ -182,6 +182,10 @@ static size_t henka_scene_document_spot_cutoff_count(const henka_scene_document_
 }
 static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
 {
+    for (size_t i=0U;i<storage->object_count;++i)
+        if (storage->objects[i].physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
+            storage->objects[i].source.native_metadata_path[0])
+            return HENKA_SCENE_DOCUMENT_MATERIAL_TRIANGLE_FORMAT_VERSION;
     if(henka_scene_document_spot_cutoff_count(storage))
         return HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION;
     for (size_t i = 0U; i < storage->object_count; ++i)
@@ -810,7 +814,7 @@ bool henka_scene_document_native_triangle_collider_eligible(
 {
     return object && object->physics.body_type==HENKA_PHYSICS_BODY_STATIC &&
         !object->physics.is_trigger && object->source.kind==HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH &&
-        object->source.path[0] && !object->source.native_metadata_path[0] &&
+        object->source.path[0] &&
         object->parent_id==HENKA_INVALID_SCENE_DOCUMENT_ID;
 }
 
@@ -1064,9 +1068,9 @@ static henka_result henka_scene_document_validate_object(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    /* The collider belongs to the original native source. Metadata may
-     * introduce deformation, modifiers or a second evaluated authority;
-     * unsupported variants must not silently use different geometry. */
+    /* The collider belongs to the original native source. Scene Document
+     * validates structural references only; project admission must prove
+     * metadata is material-only before creating the body. */
     if (physics->shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
         !henka_scene_document_native_triangle_collider_eligible(object))
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -2693,7 +2697,8 @@ static bool henka_scene_document_payload_size(
     }
     if(weather && !henka_scene_document_size_add(&size,HENKA_SCENE_DOCUMENT_PRECIPITATION_WIRE_BYTES))return false;
     const size_t profiles=henka_scene_document_spot_cutoff_count(storage);
-    if(profiles && (profiles>UINT32_MAX || profiles>SIZE_MAX/HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES ||
+    if(henka_scene_document_writer_version(storage)>=HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION &&
+        (profiles>UINT32_MAX || profiles>SIZE_MAX/HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES ||
         !henka_scene_document_size_add(&size,sizeof(uint32_t)) ||
         !henka_scene_document_size_add(&size,profiles*HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES)))return false;
     *out_size = size;
@@ -4201,6 +4206,8 @@ static bool henka_scene_document_decode_object(
         if (!henka_scene_document_reader_string(reader,object->source.native_metadata_path,
                 sizeof(object->source.native_metadata_path)) || !object->source.native_metadata_path[0] ||
             strlen(object->source.native_metadata_path)!=reader->position-start-2U) return false;
+        if (object->physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
+            format_version<HENKA_SCENE_DOCUMENT_MATERIAL_TRIANGLE_FORMAT_VERSION) return false;
     }
     return henka_scene_document_validate_object(object) == HENKA_SUCCESS;
 }
@@ -4280,7 +4287,7 @@ static bool henka_scene_document_make_payload(
             henka_scene_document_writer_float(&writer,fields[i]);
     }
     const size_t profiles=henka_scene_document_spot_cutoff_count(storage);
-    if(profiles)
+    if(henka_scene_document_writer_version(storage)>=HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION)
     {
         henka_scene_document_writer_u32(&writer,(uint32_t)profiles);
         for(uint32_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)
@@ -4605,6 +4612,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -4802,7 +4810,8 @@ henka_result henka_scene_document_load_file(
     {
         uint32_t count=0,previous=0;
         const size_t stride=HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES;
-        if(!henka_scene_document_reader_u32(&reader,&count) || !count ||
+        if(!henka_scene_document_reader_u32(&reader,&count) ||
+            (!count && format_version==HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION) ||
             (size_t)count> (reader.size-reader.position)/stride ||
             (size_t)count*stride!=reader.size-reader.position ||
             henka_local_light_validate_extension(candidate->extended_lights.entries,

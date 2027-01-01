@@ -183,6 +183,10 @@ henka_result sandbox3d_authoring_object_scene_checkpoint_matches(
 void sandbox3d_authoring_object_mark_scene_source_saved(
     sandbox3d_authoring_object* object,const henka_scene_document_object* document_object,
     henka_settings** owned_metadata);
+/* UI hint only; exact current project metadata is revalidated at commit.
+ * Never reads files or evaluates geometry during the inspector frame. */
+bool sandbox3d_authoring_object_saved_material_triangle_candidate(
+    const sandbox3d_authoring_object* object,const henka_scene_document_object* document_object);
 void sandbox3d_authoring_object_mark_scene_geometry_saved(
     sandbox3d_authoring_object* object,
     const henka_scene_document_object* document_object);

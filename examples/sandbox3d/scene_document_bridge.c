@@ -1,4 +1,5 @@
 #include "scene_document_bridge.h"
+#include "native_scene_metadata.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -663,6 +664,18 @@ static henka_result sandbox3d_scene_document_bridge_build_object_update(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (object->physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
+        object->source.native_metadata_path[0])
+    {
+        sandbox3d_native_scene_metadata decoded={0};
+        henka_settings* metadata=NULL;
+        if (!bridge->project_root[0]) return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_result validation=sandbox3d_scene_metadata_load(
+            bridge->project_root,object,&metadata,&decoded);
+        sandbox3d_scene_metadata_destroy(&decoded);
+        henka_settings_destroy(metadata);
+        if (validation!=HENKA_SUCCESS) return validation;
+    }
     if (henka_scene_get_entity_material(
             bridge->scene,
             *out_entity,
@@ -1190,6 +1203,14 @@ henka_result sandbox3d_scene_document_bridge_create_native_mesh_body(
     henka_authoring_triangle_geometry geometry={0};
     henka_result result=henka_path_resolve_confined_file(bridge->project_root,object.source.path,false,&path);
     if(result==HENKA_SUCCESS) result=henka_authoring_mesh_load_file_new(path,&source);
+    if(result==HENKA_SUCCESS && object.source.native_metadata_path[0])
+    {
+        sandbox3d_native_scene_metadata decoded={0};
+        henka_settings* metadata=NULL;
+        result=sandbox3d_scene_metadata_load_mesh(source,bridge->project_root,&object,&metadata,&decoded);
+        sandbox3d_scene_metadata_destroy(&decoded);
+        henka_settings_destroy(metadata);
+    }
     if(result==HENKA_SUCCESS) result=henka_authoring_mesh_export_triangle_geometry(source,&geometry);
     if(result==HENKA_SUCCESS)
     {

@@ -15,7 +15,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(36)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(37)
+#define HENKA_SCENE_DOCUMENT_MATERIAL_TRIANGLE_FORMAT_VERSION UINT32_C(37)
 #define HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION UINT32_C(36)
 #define HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION UINT32_C(35)
 #define HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION UINT32_C(34)
@@ -383,8 +384,9 @@ typedef struct henka_scene_document_object
     uint32_t animation2d_flags;
     henka_scene_document_controller2d controller2d;
 } henka_scene_document_object;
-/* Eligibility for static source-triangle physics; actual mesh geometry,
- * regular-file confinement and collider limits are validated at Play. */
+/* Structural eligibility for static source-triangle physics. The native
+ * project owner must additionally validate any metadata as canonical
+ * material-only, plus geometry, regular-file confinement and collider limits. */
 bool henka_scene_document_native_triangle_collider_eligible(
     const henka_scene_document_object* object);
 
