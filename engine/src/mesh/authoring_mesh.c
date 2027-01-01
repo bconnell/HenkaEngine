@@ -3776,6 +3776,24 @@ static void authoring_mesh_swap(henka_authoring_mesh* left, henka_authoring_mesh
     right->lineage_id = right_lineage_id;
 }
 
+henka_result henka_authoring_mesh_reserve(henka_authoring_mesh* mesh,
+    const henka_authoring_mesh_desc* minimum)
+{
+    if(mesh==NULL||minimum==NULL)return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_authoring_mesh_desc target=mesh->desc;
+    if(minimum->max_vertices>target.max_vertices)target.max_vertices=minimum->max_vertices;
+    if(minimum->max_edges>target.max_edges)target.max_edges=minimum->max_edges;
+    if(minimum->max_faces>target.max_faces)target.max_faces=minimum->max_faces;
+    if(minimum->max_face_corners>target.max_face_corners)target.max_face_corners=minimum->max_face_corners;
+    if(authoring_desc_equal(&mesh->desc,&target))return HENKA_SUCCESS;
+    henka_authoring_mesh* candidate=NULL;
+    const henka_result result=authoring_clone_with_space(mesh,&target,&candidate);
+    if(result!=HENKA_SUCCESS)return result;
+    authoring_mesh_swap(mesh,candidate);
+    henka_authoring_mesh_destroy(candidate);
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_authoring_mesh_copy(henka_authoring_mesh* destination, const henka_authoring_mesh* source)
 {
     henka_authoring_mesh* replacement = NULL;
