@@ -152,6 +152,12 @@ function Assert-ModelPreview($Observed,[string]$Expected) {
     }
 }
 
+function Assert-ModelNoopPreview($Observed,[string]$Expected) {
+    if (!$Observed.Preview -or $Observed.Source -ne $Expected -or $Observed.View -ne $Expected) {
+        throw "Expected isolated no-op preview over $Expected. $($Observed.Line)"
+    }
+}
+
 $original = Read-ModelFrame
 $ownerId = $original.Owner
 Write-Host "Initial $($original.Line)"
@@ -297,8 +303,7 @@ $simplify = Invoke-ModelControl native_simplify_choose
 if ($simplify.Kind -ne 18) { throw 'Simplify was not reachable from the direct control.' }
 $null = Invoke-ModelControl native_modifier_add
 $simplifyNoop = Invoke-ModelControl native_modifier_preview
-Assert-ModelPreview $simplifyNoop $refined.Source
-if ($simplifyNoop.View -ne $refined.Source) { throw 'Default simplification silently changed the mesh.' }
+Assert-ModelNoopPreview $simplifyNoop $refined.Source
 Assert-ModelSource (Invoke-ModelControl native_modifier_cancel) $refined.Source
 $null = Invoke-ModelControl native_modifier_clear
 Write-Host '[pass] Native Simplify control and no-reduction default preserve source.'
