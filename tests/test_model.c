@@ -823,6 +823,67 @@ static void henka_test_model_load_failure_preserves_destination(void)
     HENKA_TEST_ASSERT(preserved);
 }
 
+static void henka_test_gltf_material_defaults(void)
+{
+    static const char* prefix =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,"
+        "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\",\"byteLength\":36}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\","
+        "\"min\":[0,0,0],\"max\":[1,1,0]}],\"materials\":[";
+    static const char* suffix =
+        "],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],"
+        "\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+    static const struct
+    {
+        const char* json;
+        float metallic, roughness, strength, red;
+    } cases[] = {
+        {"{}", 1.0f, 1.0f, 1.0f, 0.0f},
+        {"{\"pbrMetallicRoughness\":{}}", 1.0f, 1.0f, 1.0f, 0.0f},
+        {"{\"pbrMetallicRoughness\":{\"metallicFactor\":0.25}}", 0.25f, 1.0f, 1.0f, 0.0f},
+        {"{\"pbrMetallicRoughness\":{\"roughnessFactor\":0.75}}", 1.0f, 0.75f, 1.0f, 0.0f},
+        {"{\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0.5},"
+         "\"emissiveFactor\":[1,0,0]}", 0.0f, 0.5f, 1.0f, 1.0f},
+        {"{\"emissiveFactor\":[1,0,0],\"extensions\":{\"KHR_materials_emissive_strength\":"
+         "{\"emissiveStrength\":2}}}", 1.0f, 1.0f, 2.0f, 1.0f},
+        {"{\"emissiveFactor\":[1,0,0],\"extensions\":{\"KHR_materials_emissive_strength\":"
+         "{\"emissiveStrength\":0}}}", 1.0f, 1.0f, 0.0f, 1.0f}
+    };
+    const size_t allocations_before = henka_memory_get_allocation_count();
+    size_t index;
+    for (index = 0U; index < sizeof(cases) / sizeof(cases[0]); ++index)
+    {
+        char json[2048];
+        henka_model_data model = {0};
+        henka_model_scene_data scene = {0};
+        const int count = snprintf(json, sizeof(json), "%s%s%s",
+            prefix, cases[index].json, suffix);
+        HENKA_TEST_ASSERT(count > 0 && (size_t)count < sizeof(json));
+        HENKA_TEST_ASSERT(henka_model_data_load_gltf_from_memory(
+            json, (size_t)count, "defaults.gltf", &model) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(model.has_material);
+        HENKA_TEST_ASSERT(model.material_source.material.metallic == cases[index].metallic);
+        HENKA_TEST_ASSERT(model.material_source.material.roughness == cases[index].roughness);
+        HENKA_TEST_ASSERT(model.material_source.material.emissive_strength == cases[index].strength);
+        HENKA_TEST_ASSERT(model.material_source.material.emissive_color.x == cases[index].red);
+        henka_model_data_destroy(&model);
+        HENKA_TEST_ASSERT(henka_model_scene_data_load_gltf_from_memory(
+            json, (size_t)count, "defaults.gltf", &scene) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(scene.material_count == 1U && scene.material_present[0]);
+        HENKA_TEST_ASSERT(scene.materials[0].material.metallic == cases[index].metallic);
+        HENKA_TEST_ASSERT(scene.materials[0].material.roughness == cases[index].roughness);
+        HENKA_TEST_ASSERT(scene.materials[0].material.emissive_strength == cases[index].strength);
+        HENKA_TEST_ASSERT(scene.materials[0].material.emissive_color.x == cases[index].red);
+        henka_model_scene_data_destroy(&scene);
+        HENKA_TEST_ASSERT(henka_memory_get_allocation_count() == allocations_before);
+    }
+    HENKA_TEST_ASSERT(henka_material_default().metallic == 0.0f);
+    HENKA_TEST_ASSERT(henka_material_default().roughness == 0.5f);
+    HENKA_TEST_ASSERT(henka_material_default().emissive_strength == 0.0f);
+}
+
 static void henka_test_gltf_rejects_extra_material_vector_components(void)
 {
     static const char* extra_base_color_component =
@@ -3508,6 +3569,7 @@ void henka_test_model(void)
     henka_test_obj_utf8_bom_import();
     henka_test_obj_large_source_and_records();
     henka_test_obj_expandable_polygon();
+    henka_test_gltf_material_defaults();
     henka_test_gltf_rejects_extra_material_vector_components();
     henka_test_gltf_rejects_material_values_outside_engine_range();
     henka_test_gltf_rejects_invalid_accessor_boolean();

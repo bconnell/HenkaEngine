@@ -3746,6 +3746,8 @@ void henka_test_assets(void)
     owner_scene.data.primitive_count = 2U;
     owner_scene.data.primitives[0].mesh_index = 0U;
     owner_scene.data.primitives[1].mesh_index = 1U;
+    owner_scene.data.primitives[0].material_index = -1;
+    owner_scene.data.primitives[1].material_index = -1;
     owner_scene.primitive_meshes[0] = &owner_meshes[0];
     owner_scene.primitive_meshes[1] = &owner_meshes[1];
     owner_target = NULL;
@@ -3762,6 +3764,19 @@ void henka_test_assets(void)
     HENKA_TEST_ASSERT(henka_scene_get_entity_at_index(owner_target, 1U) != HENKA_INVALID_ENTITY);
     owner_entities[0] = henka_scene_get_entity_at_index(owner_target, 0U);
     owner_entities[1] = henka_scene_get_entity_at_index(owner_target, 1U);
+    {
+        henka_material fallback;
+        size_t index;
+        for (index = 0U; index < 2U; ++index)
+        {
+            HENKA_TEST_ASSERT(henka_scene_get_entity_material(
+                owner_target, owner_entities[index], &fallback) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(fallback.metallic == 1.0f && fallback.roughness == 1.0f);
+            HENKA_TEST_ASSERT(fallback.emissive_strength == 1.0f &&
+                fallback.emissive_color.x == 0.0f && fallback.emissive_color.y == 0.0f &&
+                fallback.emissive_color.z == 0.0f);
+        }
+    }
     HENKA_TEST_ASSERT(henka_scene_get_entity_selection_owner(
         owner_target, owner_entities[0], &owner_entities[0]) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(henka_scene_get_entity_selection_owner(

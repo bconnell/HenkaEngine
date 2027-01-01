@@ -1691,6 +1691,13 @@ endif()
 endif()
 
 if(HENKA_BUILD_CLIENT)
+add_executable(henka_gltf_vertex_color_tests test_gltf_vertex_color.c)
+target_link_libraries(henka_gltf_vertex_color_tests PRIVATE henka)
+target_include_directories(henka_gltf_vertex_color_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/src)
+henka_enable_project_warnings(henka_gltf_vertex_color_tests)
+add_test(NAME henka_gltf_vertex_color_tests COMMAND henka_gltf_vertex_color_tests)
+set_tests_properties(henka_gltf_vertex_color_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 add_executable(henka_mesh_stream_tests test_mesh_stream.c)
 target_link_libraries(henka_mesh_stream_tests PRIVATE henka)
 target_include_directories(henka_mesh_stream_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/src)

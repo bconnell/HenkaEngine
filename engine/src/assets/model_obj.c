@@ -1644,6 +1644,7 @@ void henka_model_data_destroy(henka_model_data* model)
     henka_free(model->material_source.thickness_embedded_data);
     memset(&model->material_source, 0, sizeof(model->material_source));
     model->has_material = false;
+    model->has_vertex_colors = false;
     model->vertices = NULL;
     model->indices = NULL;
     model->vertex_count = 0U;
@@ -1696,6 +1697,10 @@ henka_result henka_mesh_create_from_model_data(henka_engine* engine, const henka
             index_count,
             HENKA_MESH_PRIMITIVE_TRIANGLES,
             out_mesh);
+        if (result == HENKA_SUCCESS)
+        {
+            (*out_mesh)->source_vertex_colors = model->has_vertex_colors;
+        }
         henka_free(vertices);
         return result;
     }
@@ -1876,7 +1881,7 @@ static henka_result henka_mesh_create_from_authoring_surface_source(
     henka_model_vertex* model_vertices = NULL;
     uint32_t* model_indices = NULL;
     henka_authoring_render_data render;
-    henka_model_data model;
+    henka_model_data model = {0};
     size_t vertex_count = 0U;
     size_t index_count = 0U;
     size_t face_slot;

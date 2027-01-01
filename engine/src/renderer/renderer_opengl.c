@@ -4428,7 +4428,7 @@ static henka_result henka_opengl_create_render_programs(
          "starsRotation", "skyForward", "skyRight", "skyUp", "skyRayScale",
          "cloudShape", "cloudMotion", "cloudOrigin"};
     static const char* shadow_uniforms[] =
-        {"model", "lightMatrix", "baseColor", "baseColorTexture", "baseColorUvSet", "useTexture", "alphaMode", "alphaCutoff", "pointLightPosition", "pointLightFarPlane", "pointShadowPass"};
+        {"model", "lightMatrix", "baseColor", "baseColorTexture", "baseColorUvSet", "useTexture", "useVertexColor", "alphaMode", "alphaCutoff", "pointLightPosition", "pointLightFarPlane", "pointShadowPass"};
     static const char* tone_vertex =
         "#version 330 core\n"
         "out vec2 uv;\n"
@@ -4803,12 +4803,12 @@ static henka_result henka_opengl_create_render_programs(
         "void main(){ vec2 ndc=uv*2.0-1.0; vec3 direction=normalize(skyForward+skyRight*(ndc.x*skyRayScale.x)+skyUp*(ndc.y*skyRayScale.y)); float height=clamp(direction.y*0.5+0.5,0.0,1.0); float horizon=smoothstep(0.04,0.48,height); vec3 lower=mix(groundColor,horizonColor,horizon); vec3 gradient=mix(lower,zenithColor,smoothstep(0.48,1.0,height)); vec3 color=gradient; if(environmentMode==2){ color=proceduralSky(direction,gradient); } else if(environmentMode==1){ if(useIBLCube){ color=texture(environmentCube,direction).rgb; } else if(useEnvironmentTexture){ float longitude=atan(direction.z,direction.x)/(2.0*PI)+0.5+environmentRotation/(2.0*PI); float latitude=acos(clamp(direction.y,-1.0,1.0))/PI; color=texture(environmentTexture,vec2(fract(longitude),latitude)).rgb; } } outColor=vec4(clamp(color*max(intensity,0.0),vec3(0.0),vec3(65504.0)),1.0); }\n"};
     static const char* shadow_vertex =
         "#version 330 core\n"
-        "layout(location=0) in vec3 inPosition; layout(location=2) in vec2 inUv; layout(location=5) in vec2 inUv1; out vec2 fragUv; out vec2 fragUv1; out vec3 fragWorldPosition; uniform mat4 model; uniform mat4 lightMatrix;\n"
-        "void main(){ vec4 worldPosition = model * vec4(inPosition,1.0); fragUv = inUv; fragUv1 = inUv1; fragWorldPosition = worldPosition.xyz; gl_Position = lightMatrix * worldPosition; }\n";
+        "layout(location=0) in vec3 inPosition; layout(location=2) in vec2 inUv; layout(location=4) in vec4 inColor; layout(location=5) in vec2 inUv1; out vec2 fragUv; out vec2 fragUv1; out vec3 fragWorldPosition; out float fragVertexAlpha; uniform mat4 model; uniform mat4 lightMatrix;\n"
+        "void main(){ vec4 worldPosition = model * vec4(inPosition,1.0); fragUv = inUv; fragUv1 = inUv1; fragWorldPosition = worldPosition.xyz; fragVertexAlpha = inColor.a; gl_Position = lightMatrix * worldPosition; }\n";
     static const char* shadow_fragment =
         "#version 330 core\n"
-        "in vec2 fragUv; in vec2 fragUv1; in vec3 fragWorldPosition; uniform vec4 baseColor; uniform sampler2D baseColorTexture; uniform int baseColorUvSet; uniform bool useTexture; uniform int alphaMode; uniform float alphaCutoff; uniform vec3 pointLightPosition; uniform float pointLightFarPlane; uniform bool pointShadowPass;\n"
-        "void main(){ vec2 uv = baseColorUvSet == 1 ? fragUv1 : fragUv; if(alphaMode == 1 && baseColor.a * (useTexture ? texture(baseColorTexture, uv).a : 1.0) < alphaCutoff) discard; if(pointShadowPass) gl_FragDepth = clamp(length(fragWorldPosition - pointLightPosition) / max(pointLightFarPlane, 0.0001), 0.0, 1.0); else gl_FragDepth = gl_FragCoord.z; }\n";
+        "in vec2 fragUv; in vec2 fragUv1; in vec3 fragWorldPosition; in float fragVertexAlpha; uniform vec4 baseColor; uniform sampler2D baseColorTexture; uniform int baseColorUvSet; uniform bool useTexture; uniform bool useVertexColor; uniform int alphaMode; uniform float alphaCutoff; uniform vec3 pointLightPosition; uniform float pointLightFarPlane; uniform bool pointShadowPass;\n"
+        "void main(){ vec2 uv = baseColorUvSet == 1 ? fragUv1 : fragUv; if(alphaMode == 1 && baseColor.a * (useTexture ? texture(baseColorTexture, uv).a : 1.0) * (useVertexColor ? fragVertexAlpha : 1.0) < alphaCutoff) discard; if(pointShadowPass) gl_FragDepth = clamp(length(fragWorldPosition - pointLightPosition) / max(pointLightFarPlane, 0.0001), 0.0, 1.0); else gl_FragDepth = gl_FragCoord.z; }\n";
 
     if (state == NULL ||
         !henka_compile_program_from_source_parts(tone_vertex, tone_fragment, (GLsizei)(sizeof(tone_fragment)/sizeof(tone_fragment[0])), "tone-map vertex", "tone-map fragment", &state->tone_program) ||
@@ -5083,6 +5083,16 @@ static henka_mat4 henka_opengl_get_light_matrix(
         henka_mat4_look_at(eye, target, up));
 }
 
+/* Source attributes belong to the mesh, not the material asset. A shared
+ * glTF material can be bound by both colored and plain primitives. */
+static bool henka_opengl_uses_vertex_color(const henka_mesh* mesh,
+    const henka_material* material)
+{
+    return mesh->source_vertex_colors ||
+        material->type == HENKA_MATERIAL_TYPE_VERTEX_COLOR ||
+        material->type == HENKA_MATERIAL_TYPE_PARTICLE_SCATTER;
+}
+
 static henka_mat4 henka_opengl_get_spot_light_matrix(const henka_scene_light_desc* light)
 {
     henka_vec3 direction;
@@ -5239,6 +5249,10 @@ static void henka_opengl_draw_shadow_pass(
                     state->shadow_program, &state->shadow_shader_data, "useTexture",
                     material->use_texture && material->base_color_texture != NULL &&
                         material->base_color_texture->backend_data != NULL);
+                henka_set_uniform_bool_owned(
+                    state->shadow_program, &state->shadow_shader_data, "useVertexColor",
+                    (entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) == 0U &&
+                    henka_opengl_uses_vertex_color(mesh, material));
                 henka_set_uniform_int_owned(
                     state->shadow_program, &state->shadow_shader_data, "alphaMode", (int)material->alpha_mode);
                 henka_set_uniform_float_owned(
@@ -5393,6 +5407,9 @@ static void henka_opengl_draw_point_shadow_pass(
                     henka_set_uniform_bool_owned(state->shadow_program, &state->shadow_shader_data,
                         "useTexture", material->use_texture && material->base_color_texture != NULL &&
                         material->base_color_texture->backend_data != NULL);
+                    henka_set_uniform_bool_owned(state->shadow_program, &state->shadow_shader_data,
+                        "useVertexColor", (entity->flags & HENKA_SCENE_ENTITY_FLAG_HELPER) == 0U &&
+                        henka_opengl_uses_vertex_color(entity->mesh, material));
                     henka_set_uniform_int_owned(state->shadow_program, &state->shadow_shader_data,
                         "alphaMode", (int)material->alpha_mode);
                     henka_set_uniform_float_owned(state->shadow_program, &state->shadow_shader_data,
@@ -8850,8 +8867,7 @@ henka_result henka_opengl_renderer_draw_scene(
             program,
             "useVertexColor",
             !helper_entity &&
-                (entity->material.type == HENKA_MATERIAL_TYPE_VERTEX_COLOR ||
-                 entity->material.type == HENKA_MATERIAL_TYPE_PARTICLE_SCATTER) &&
+                henka_opengl_uses_vertex_color(selected_mesh, &entity->material) &&
                 policy.use_material_base_color);
         henka_set_uniform_bool(program,"useParticleScattering",
             !helper_entity && !editor_surface && policy.use_material_base_color &&

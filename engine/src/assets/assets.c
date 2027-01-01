@@ -1,5 +1,6 @@
 #include "henka_internal.h"
 #include "../sprite2d_texture_contract.h"
+#include "model_gltf_internal.h"
 
 #include <henka/model.h>
 #include <henka/prefab.h>
@@ -4450,7 +4451,7 @@ static henka_result henka_assets_build_gltf_material_instance(
         manager, source_path, shader, &model.material_source, &candidate);
     else
     {
-        candidate = henka_material_default();
+        candidate = henka_gltf_material_default();
         candidate.shader = shader;
         result = henka_material_validate(&candidate);
     }
@@ -6015,6 +6016,7 @@ static henka_result henka_assets_build_gltf_scene_payload(
         primitive_model.vertex_count = out_asset->data.primitives[index].vertex_count;
         primitive_model.indices = out_asset->data.primitives[index].indices;
         primitive_model.index_count = out_asset->data.primitives[index].index_count;
+        primitive_model.has_vertex_colors = out_asset->data.primitives[index].has_vertex_colors;
         result = henka_mesh_create_from_model_data(manager->engine, &primitive_model, &out_asset->primitive_meshes[index]);
         if (result != HENKA_SUCCESS)
         {
@@ -6478,7 +6480,7 @@ static henka_result henka_assets_instantiate_gltf_scene_node(
         }
         result = henka_scene_set_entity_mesh(target_scene, entity, asset->primitive_meshes[primitive_index]);
         if (result != HENKA_SUCCESS) return result;
-        material = henka_material_default();
+        material = henka_gltf_material_default();
         material.shader = asset->shader;
         if (asset->data.primitives[primitive_index].material_index >= 0 &&
             (size_t)asset->data.primitives[primitive_index].material_index < asset->data.material_count &&

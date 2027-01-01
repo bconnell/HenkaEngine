@@ -5,6 +5,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <henka/scene.h>
+
+/* glTF 2.0 material defaults differ from native authoring defaults.
+ * Both an omitted PBR field and an omitted material use these values.
+ * Non-emissive materials retain zero emissive color, independent of the
+ * extension's default unit multiplier. */
+static inline henka_material henka_gltf_material_default(void)
+{
+    henka_material material = henka_material_default();
+    material.metallic = 1.0f;
+    material.roughness = 1.0f;
+    material.emissive_strength = 1.0f;
+    return material;
+}
+
 /* glTF index accessor components are unsigned little-endian integers.
  * Never round them through a floating-point attribute representation. */
 static inline bool henka_gltf_decode_index(
