@@ -573,7 +573,11 @@ try
         if (@(Get-ChildItem -LiteralPath $captureRoot -Filter '*.bmp' -File).Count -ne 1) {
             throw "Tracked capture unexpectedly produced additional files."
         }
-        Write-Host "Native MCP tracked frame SHA256 $((Get-FileHash -LiteralPath $captureFile).Hash)"
+        $readbackSha256 = (Get-FileHash -LiteralPath $captureFile -Algorithm SHA256).Hash
+        if ($receipt.sha256 -cnotmatch '^[0-9A-F]{64}$' -or $receipt.sha256 -cne $readbackSha256) {
+            throw "Native capture receipt does not match exact framebuffer artifact bytes."
+        }
+        Write-Host "Native MCP tracked frame SHA256 $readbackSha256"
     }
 
     # Only the existing native market fixture is persisted; the standard

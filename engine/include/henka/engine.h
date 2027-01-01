@@ -428,6 +428,8 @@ typedef struct henka_frame_capture_receipt
     henka_result result;
     uint32_t width;
     uint32_t height;
+    /* Uppercase SHA-256 of the exact published BMP; empty until publication. */
+    char sha256[65U];
 } henka_frame_capture_receipt;
 
 henka_result henka_engine_request_frame_capture_new(

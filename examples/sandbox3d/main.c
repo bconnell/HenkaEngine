@@ -19027,8 +19027,8 @@ static henka_result sandbox3d_mcp_capture_status(
     const char* capture_state=receipt.state==HENKA_FRAME_CAPTURE_PENDING?"pending":
         receipt.state==HENKA_FRAME_CAPTURE_PUBLISHED?"published":"failed";
     const int written=snprintf(out_json,out_json_capacity,
-        "{\"success\":true,\"ticket\":%llu,\"state\":\"%s\",\"capture_result\":%d,\"width\":%u,\"height\":%u}",
-        (unsigned long long)receipt.ticket,capture_state,(int)receipt.result,receipt.width,receipt.height);
+        "{\"success\":true,\"ticket\":%llu,\"state\":\"%s\",\"capture_result\":%d,\"width\":%u,\"height\":%u,\"sha256\":\"%s\"}",
+        (unsigned long long)receipt.ticket,capture_state,(int)receipt.result,receipt.width,receipt.height,receipt.sha256);
     return written<0 || (size_t)written>=out_json_capacity?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
 }
 

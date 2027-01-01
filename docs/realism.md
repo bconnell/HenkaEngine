@@ -219,6 +219,27 @@ The Sandbox3D package contains deterministic Henka-owned realism fixtures. These
 --capture-realism-reference hdr close -2|0|2 rendered
 ```
 
+### Native artifact provenance and showcase acceptance
+
+Public showcase acceptance requires an original engine-produced artifact and
+its native export or capture receipt, exact build/source identity, authored
+scene or asset identity, and independently verified artifact hash. Keep the
+original bytes and retain explicit lineage for any converted derivative; do
+not describe an externally generated image or composite as an engine render.
+A native framebuffer receipt attests exact serialized BMP bytes, not the
+origin of imported assets or a signed identity. Native exports need their own
+format-specific receipts and independent verification before equivalent claims.
+
+If a social platform identifies a showcase artifact as AI-generated, the
+public native-artifact acceptance gate fails pending provenance review. Such a
+classification is not conclusive evidence of how a file was made, and an
+untested platform remains unknown. Do not alter pixels or metadata to evade a
+classifier, remove provenance disclosures, or publish material to test a
+platform without explicit authorization. Investigate using the original
+artifact and transparent native evidence instead. This policy does not imply
+that all platform classifications can be controlled or that a file has been
+accepted by a platform merely because a local digest matches.
+
 Ordinary reference captures emit `CAPTURE_READY_REFERENCE`. Specialized profiles emit their own readiness metadata described below.
 
 The reference system is calibration and regression infrastructure. Human visual review remains authoritative for appearance, composition, anatomy, material quality, and other subjective visual properties.
