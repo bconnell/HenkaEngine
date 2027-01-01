@@ -3243,7 +3243,13 @@ static bool test_scene_render_resources_save_load_is_complete(void)
         16.0f,
         0.0f,
         0.0f,
-        true};
+        true, {0}};
+    expected.local_light_active[2]=true;
+    expected.local_lights[2]=expected.local_lights[1];
+    expected.local_lights[2].type=HENKA_SCENE_LIGHT_SPOT;
+    expected.local_lights[2].inner_cone_cosine=.94f;
+    expected.local_lights[2].outer_cone_cosine=.85f;
+    expected.local_lights[2].upper_cutoff=(henka_scene_spot_cutoff){true,{0,0,1},-.03f,.01f};
     expected.reflection_probe_active[3] = true;
     expected.reflection_probes[3] = (henka_scene_reflection_probe_desc){
         {-1.0f, 2.0f, -3.0f},
@@ -3268,7 +3274,7 @@ static bool test_scene_render_resources_save_load_is_complete(void)
     {
         goto cleanup;
     }
-    henka_scene_light_entry extended[2]={{4,expected.local_lights[1]},{9,expected.local_lights[1]}};
+    henka_scene_light_entry extended[2]={{4,expected.local_lights[2]},{9,expected.local_lights[2]}};
     extended[1].light.intensity=73.0f;extended[1].light.enabled=false;
     if(henka_scene_set_extended_lights(scene,extended,2)!=HENKA_SUCCESS)goto cleanup;
     if (henka_scene_set_camera(scene, &camera) != HENKA_SUCCESS)
@@ -3311,11 +3317,18 @@ static bool test_scene_render_resources_save_load_is_complete(void)
     const henka_scene_light_entry* restored=NULL;size_t restored_count=0;
     if(henka_scene_get_extended_lights(scene,&restored,&restored_count)!=HENKA_SUCCESS ||
         restored_count!=2 || restored[0].index!=4 || restored[1].index!=9 ||
-        restored[1].light.intensity!=73.0f||restored[1].light.enabled)goto cleanup;
+        restored[1].light.intensity!=73.0f||restored[1].light.enabled||
+        !restored[0].light.upper_cutoff.enabled||!restored[1].light.upper_cutoff.enabled||
+        restored[0].light.upper_cutoff.fade_start_radians!=-.03f||
+        restored[1].light.upper_cutoff.fade_end_radians!=.01f)goto cleanup;
     success = actual.local_light_active[1] &&
         actual.local_lights[1].type == HENKA_SCENE_LIGHT_POINT &&
         actual.local_lights[1].position.x == expected.local_lights[1].position.x &&
         actual.local_lights[1].intensity == expected.local_lights[1].intensity &&
+        actual.local_light_active[2]&&actual.local_lights[2].upper_cutoff.enabled&&
+        actual.local_lights[2].upper_cutoff.up.z==1.0f&&
+        actual.local_lights[2].upper_cutoff.fade_start_radians==-.03f&&
+        actual.local_lights[2].upper_cutoff.fade_end_radians==.01f&&
         !actual.local_light_active[0] &&
         actual.reflection_probe_active[3] &&
         actual.reflection_probes[3].position.z == expected.reflection_probes[3].position.z &&
@@ -4625,7 +4638,7 @@ static bool test_unsaved_scene_save_as_preserves_independent_files(void)
             16.0f,
             0.0f,
             0.0f,
-            true};
+            true, {0}};
 
     (void)remove(first_scene_file);
     (void)remove(second_scene_file);

@@ -1660,7 +1660,7 @@ static void henka_test_authoring_mesh_material_regions_reach_runtime_sections(vo
         12.0f,
         1.0f,
         0.5f,
-        true};
+        true, {0}};
     const bool shadow_state_casts[3][2] = {
         {false, false},
         {true, false},
@@ -2479,7 +2479,7 @@ static void henka_test_gltf_triangle_strip_and_fan_import(void)
 
 /* Preserve the production material contract but compile without the explicit
  * native extension opt-in. This simulates a four-light legacy material. */
-static bool henka_test_write_legacy_local_light_shader(const char* path)
+static bool henka_test_write_legacy_light_shader(const char* path,const char* capability_marker)
 {
     FILE* file=NULL;
     char* source=NULL;
@@ -2495,7 +2495,7 @@ static bool henka_test_write_legacy_local_light_shader(const char* path)
     source=henka_malloc((size_t)length+1U);
     if(!source||fread(source,1U,(size_t)length,file)!=(size_t)length)goto done;
     source[length]='\0';
-    char* marker=strstr(source,"#ifndef HENKA_EXTENDED_LIGHT_CAPACITY");
+    char* marker=strstr(source,capability_marker);
     if(!marker)goto done;
     /* A tab is equivalent GLSL whitespace but not the explicit opt-in. */
     marker[7]='\t';
@@ -2504,6 +2504,133 @@ done:
     henka_free(source);
     fclose(file);
     return ok;
+}
+
+/* Actual native wall samples exercise opt-in angular profile without changing
+ * ordinary point/circular illumination or the extended light slot ABI. */
+static void henka_test_spot_cutoff_pixels(void)
+{
+    henka_engine_config config={0};
+    henka_engine* engine=NULL;
+    henka_scene* scene=NULL;
+    henka_mesh* mesh=NULL;
+    henka_shader* shader=NULL;
+    henka_shader* legacy=NULL;
+    henka_entity entity=HENKA_INVALID_ENTITY;
+    henka_material material=henka_material_default();
+    henka_scene_render_settings settings={0};
+    henka_scene_environment_desc environment={0};
+    henka_camera camera=henka_camera_create_orthographic(4.8f,4.0f/3.0f,0.1f,100.0f);
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_SPOT,{0,0,0},{0,0,-1},{1,1,1},100,10,.85f,.65f,true,{0}};
+    henka_scene_light_desc dummy={HENKA_SCENE_LIGHT_POINT,{0,0,0},{0,0,-1},{1,1,1},0,10,1,.5f,true,{0}};
+    const unsigned coords[4][2]={{160,70},{160,170},{110,120},{210,120}};
+    unsigned char rgb[5][4][3]={{{0}}};
+    float values[5][4]={{0}};
+    uint32_t id=UINT32_MAX,dummy_id=UINT32_MAX;
+    const char* capture="build/test_tmp/spot-cutoff-wall.bmp";
+    const char* legacy_path="build/test_tmp/spot-cutoff-legacy.frag";
+    const char* stage="create";
+    bool frame=false,passed=false;
+    const size_t before=henka_memory_get_allocation_count();
+    config.application_name="Henka native angular spot cutoff";
+    config.window_width=320;config.window_height=240;config.asset_base_path=".";
+    config.window_start_hidden=true;
+    if(henka_engine_create(&config,&engine)!=HENKA_SUCCESS ||
+       henka_assets_load_shader(henka_engine_get_asset_manager(engine),"assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&shader)!=HENKA_SUCCESS ||
+       henka_scene_create(&scene)!=HENKA_SUCCESS ||
+       henka_mesh_create_cube(engine,&mesh)!=HENKA_SUCCESS)goto done;
+    material.shader=shader;material.base_color=(henka_vec4){1,1,1,1};
+    material.use_lighting=true;material.cast_shadows=false;material.receive_shadows=false;
+    material.metallic=0.0f;material.roughness=.7f;
+    entity=henka_scene_create_entity_named(scene,"Optical wall");
+    henka_transform wall=henka_transform_identity();
+    wall.position.z=-3.0f;wall.scale=(henka_vec3){4.0f,4.0f,.1f};
+    camera.position=(henka_vec3){0,0,5};
+    stage="scene configuration";
+    if(entity==HENKA_INVALID_ENTITY||!henka_camera_look_at(&camera,(henka_vec3){0,0,-3})||
+       henka_scene_set_camera(scene,&camera)!=HENKA_SUCCESS||
+       henka_scene_set_entity_transform(scene,entity,wall)!=HENKA_SUCCESS||
+       henka_scene_set_entity_mesh(scene,entity,mesh)!=HENKA_SUCCESS||
+       henka_scene_set_entity_material(scene,entity,material)!=HENKA_SUCCESS||
+       henka_scene_get_render_settings(scene,&settings)!=HENKA_SUCCESS||
+       henka_scene_get_environment(scene,&environment)!=HENKA_SUCCESS)goto done;
+    settings.light_intensity=0;settings.ambient_color=(henka_vec3){0,0,0};
+    environment.intensity=0;environment.sun.intensity=0;environment.moon.intensity=0;
+    if(henka_scene_set_render_settings(scene,settings)!=HENKA_SUCCESS||
+       henka_scene_set_environment(scene,environment)!=HENKA_SUCCESS||
+       henka_engine_set_viewport_shading_mode(engine,HENKA_VIEWPORT_SHADING_RENDERED)!=HENKA_SUCCESS||
+       henka_scene_add_light(scene,light,&id)!=HENKA_SUCCESS||id!=0)goto done;
+    for(size_t pass=0;pass<5;++pass)
+    {
+        stage="profile mutation";
+        if(pass==1U)light.upper_cutoff=(henka_scene_spot_cutoff){true,{0,1,0},-.05f,.05f};
+        if(pass==2U)light.upper_cutoff.up=(henka_vec3){1,0,0};
+        if(pass==3U)
+        {
+            if(henka_scene_remove_light(scene,id)!=HENKA_SUCCESS)goto done;
+            for(uint32_t i=0;i<4;++i)if(henka_scene_add_light(scene,dummy,&dummy_id)!=HENKA_SUCCESS||dummy_id!=i)goto done;
+            light.upper_cutoff.up=(henka_vec3){0,1,0};
+            if(henka_scene_add_light(scene,light,&id)!=HENKA_SUCCESS||id!=4)goto done;
+        }
+        if(pass==4U)light.upper_cutoff=(henka_scene_spot_cutoff){0};
+        if(pass!=0U && pass!=3U && henka_scene_update_light(scene,id,light)!=HENKA_SUCCESS)goto done;
+        for(size_t sample=0;sample<3;++sample)
+        {
+            stage="draw optical wall";
+            if(sample==2U&&henka_engine_request_frame_capture(engine,capture)!=HENKA_SUCCESS)goto done;
+            if(henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+            frame=true;henka_renderer_clear_frame(engine->renderer);
+            if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_SUCCESS)goto done;
+            if(henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+            frame=false;
+        }
+        stage="actual wall pixels";
+        for(size_t i=0;i<4;++i)
+        {
+            if(!henka_test_read_bmp_pixel_rgb(capture,coords[i][0],coords[i][1],rgb[pass][i]))goto done;
+            values[pass][i]=((float)rgb[pass][i][0]+(float)rgb[pass][i][1]+(float)rgb[pass][i][2])/3.0f;
+        }
+        fprintf(stderr,"spot cutoff pass %zu top %.1f bottom %.1f left %.1f right %.1f\n",
+            pass,values[pass][0],values[pass][1],values[pass][2],values[pass][3]);
+    }
+    stage="independent optical angular holdouts";
+    if(values[0][0]<40||values[0][1]<40||values[0][2]<40||values[0][3]<40||
+       values[1][0]>values[0][0]*.25f||fabsf(values[1][1]-values[0][1])>3.0f||
+       values[2][3]>values[0][3]*.25f||fabsf(values[2][2]-values[0][2])>3.0f||
+       fabsf(values[3][0]-values[1][0])>3.0f||fabsf(values[3][1]-values[1][1])>3.0f||
+       fabsf(values[4][0]-values[0][0])>3.0f||fabsf(values[4][1]-values[0][1])>3.0f)goto done;
+    stage="custom material without profile contract must reject";
+    if(!henka_test_write_legacy_light_shader(legacy_path,"#ifndef HENKA_SPOT_CUTOFF_CAPACITY")||
+       henka_assets_load_shader(henka_engine_get_asset_manager(engine),"assets/shaders/basic_lit.vert",legacy_path,&legacy)!=HENKA_SUCCESS)goto done;
+    light.upper_cutoff=(henka_scene_spot_cutoff){true,{0,1,0},-.05f,.05f};
+    material.shader=legacy;
+    if(henka_scene_update_light(scene,id,light)!=HENKA_SUCCESS||
+       henka_scene_set_entity_material(scene,entity,material)!=HENKA_SUCCESS||
+       henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=true;henka_renderer_clear_frame(engine->renderer);
+    if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_ERROR_LIMIT)goto done;
+    if(henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=false;
+    stage="native profile retained and rendering recovers";
+    henka_scene_light_desc retained={0};
+    material.shader=shader;
+    if(henka_scene_get_light(scene,id,&retained)!=HENKA_SUCCESS||
+       !retained.upper_cutoff.enabled||retained.upper_cutoff.fade_end_radians!=.05f||
+       henka_scene_set_entity_material(scene,entity,material)!=HENKA_SUCCESS||
+       henka_renderer_begin_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=true;henka_renderer_clear_frame(engine->renderer);
+    if(henka_renderer_draw_scene(engine->renderer,scene)!=HENKA_SUCCESS)goto done;
+    if(henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
+    frame=false;passed=true;
+done:
+    if(!passed)fprintf(stderr,"spot cutoff native wall failed: %s\n",stage);
+    if(frame)(void)henka_renderer_end_frame(engine->renderer);
+    if(scene)henka_scene_destroy(scene);
+    if(mesh)henka_mesh_destroy(mesh);
+    if(engine)henka_engine_destroy(engine);
+    (void)remove(capture);(void)remove(legacy_path);
+    HENKA_TEST_ASSERT(passed);
+    HENKA_TEST_ASSERT(henka_memory_get_allocation_count()==before);
 }
 
 static void henka_test_extended_local_light_pixels(void)
@@ -2519,7 +2646,7 @@ static void henka_test_extended_local_light_pixels(void)
     henka_scene_render_settings settings={0};
     henka_scene_environment_desc environment={0};
     henka_camera camera=henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,4.0f/3.0f,0.1f,100.0f);
-    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0.0f,0.0f,2.5f},{0.0f,0.0f,-1.0f},{1.0f,0.0f,0.0f},0.0f,10.0f,1.0f,0.5f,true};
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0.0f,0.0f,2.5f},{0.0f,0.0f,-1.0f},{1.0f,0.0f,0.0f},0.0f,10.0f,1.0f,0.5f,true, {0}};
     uint32_t ids[6]={0U};
     unsigned char pixels[4][3]={{0U}};
     henka_scene_light_entry* excess=NULL;
@@ -2618,7 +2745,7 @@ static void henka_test_extended_local_light_pixels(void)
        henka_renderer_end_frame(engine->renderer)!=HENKA_SUCCESS)goto done;
     frame=false;
     stage="legacy shader rejects overflow rather than silently omitting authored light";
-    if(!henka_test_write_legacy_local_light_shader(legacy_path)||
+    if(!henka_test_write_legacy_light_shader(legacy_path,"#ifndef HENKA_EXTENDED_LIGHT_CAPACITY")||
        henka_assets_load_shader(henka_engine_get_asset_manager(engine),"assets/shaders/basic_lit.vert",legacy_path,&legacy)!=HENKA_SUCCESS)goto done;
     material.shader=legacy;
     if(henka_scene_set_entity_material(scene,entity,material)!=HENKA_SUCCESS||
@@ -2673,7 +2800,7 @@ static void henka_test_point_shadow_receiver_plane(void)
     const unsigned char normal_pixel[4] = {195U, 96U, 224U, 255U};
     henka_scene_light_desc light = {
         HENKA_SCENE_LIGHT_POINT, {-2.0f, 1.2f, 1.8f}, {0,0,-1},
-        {1,1,1}, 8.0f, 12.0f, 1.0f, 0.5f, true};
+        {1,1,1}, 8.0f, 12.0f, 1.0f, 0.5f, true, {0}};
     uint32_t light_id = 0U;
     henka_entity receiver = HENKA_INVALID_ENTITY;
     henka_entity caster = HENKA_INVALID_ENTITY;
@@ -2841,7 +2968,7 @@ static void henka_test_point_shadow_edge_filter(void)
     henka_material caster_material;
     henka_transform transform = henka_transform_identity();
     henka_scene_light_desc light = {HENKA_SCENE_LIGHT_POINT, {-2.4f, 1.0f, 2.6f},
-        {0,0,-1}, {1,1,1}, 24.0f, 12.0f, 1.0f, 0.5f, true};
+        {0,0,-1}, {1,1,1}, 24.0f, 12.0f, 1.0f, 0.5f, true, {0}};
     uint32_t light_id = 0U;
     unsigned lit_count = 0U, dark_count = 0U, intermediate_count = 0U, steps = 0U;
     double maximum_step = 0.0, squared_steps = 0.0;
@@ -3593,6 +3720,7 @@ void henka_test_model(void)
     henka_test_gltf_triangle_strip_and_fan_import();
     henka_test_gltf_scene_import();
     henka_test_extended_local_light_pixels();
+    henka_test_spot_cutoff_pixels();
     henka_test_point_shadow_receiver_plane();
     henka_test_point_shadow_edge_filter();
 }

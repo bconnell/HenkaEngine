@@ -50801,7 +50801,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
                     16.0f,
                     0.92f,
                     0.72f,
-                    true},
+                    true, {0}},
                 &light_index);
             if (result != HENKA_SUCCESS)
             {
@@ -50824,7 +50824,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
                     12.0f,
                     1.0f,
                     0.5f,
-                    true},
+                    true, {0}},
                 &light_index);
             if (result != HENKA_SUCCESS)
             {
@@ -50855,7 +50855,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
                     16.0f,
                     1.0f,
                     0.5f,
-                    true},
+                    true, {0}},
                 &light_index);
             if (result != HENKA_SUCCESS)
             {
@@ -50882,7 +50882,7 @@ static henka_result sandbox3d_initialize(henka_engine* engine, void* user_data)
                     14.0f,
                     1.0f,
                     0.5f,
-                    true},
+                    true, {0}},
                 &light_index);
             if (result != HENKA_SUCCESS)
             {

@@ -302,6 +302,17 @@ typedef enum henka_scene_light_type
     HENKA_SCENE_LIGHT_SPOT
 } henka_scene_light_type;
 
+/* Optional optical upper-cutoff relative to the spot axis. When enabled,
+ * up is a unit vector perpendicular to direction. Angles are signed
+ * radians, with fade_start strictly below fade_end. Disabled is circular. */
+typedef struct henka_scene_spot_cutoff
+{
+    bool enabled;
+    henka_vec3 up;
+    float fade_start_radians;
+    float fade_end_radians;
+} henka_scene_spot_cutoff;
+
 typedef struct henka_scene_light_desc
 {
     henka_scene_light_type type;
@@ -313,6 +324,7 @@ typedef struct henka_scene_light_desc
     float inner_cone_cosine;
     float outer_cone_cosine;
     bool enabled;
+    henka_scene_spot_cutoff upper_cutoff;
 } henka_scene_light_desc;
 
 /* Sparse active entries beyond the four historical inline slots. The
@@ -822,6 +834,7 @@ typedef struct henka_scene_light_pose_update
     uint32_t index;
     henka_scene_light_desc expected;
     henka_vec3 position,direction;
+    henka_vec3 upper_cutoff_up; /* Canonical opt-in frame; zero if disabled. */
 } henka_scene_light_pose_update;
 henka_result henka_scene_validate_light_pose_updates(const henka_scene* scene,
     const henka_scene_light_pose_update* updates,size_t count);

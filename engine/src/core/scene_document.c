@@ -169,8 +169,21 @@ static bool henka_scene_document_has_precipitation(const henka_scene_document_st
         p->storm_strength!=0.0f || p->storm_phase!=0.0f;
 }
 
+#define HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES (6U*sizeof(uint32_t))
+static size_t henka_scene_document_spot_cutoff_count(const henka_scene_document_storage* storage)
+{
+    size_t count=0;
+    for(size_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)
+        if(storage->render_resources.local_light_active[i] &&
+           storage->render_resources.local_lights[i].upper_cutoff.enabled)++count;
+    for(size_t i=0;i<storage->extended_lights.count;++i)
+        if(storage->extended_lights.entries[i].light.upper_cutoff.enabled)++count;
+    return count;
+}
 static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
 {
+    if(henka_scene_document_spot_cutoff_count(storage))
+        return HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION;
     for (size_t i = 0U; i < storage->object_count; ++i)
         if (storage->objects[i].physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH)
             return HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION;
@@ -2360,8 +2373,8 @@ henka_result henka_scene_document_set_render_resources(
         {
             normalized.local_light_active[index] = true;
             normalized.local_lights[index] = resources.local_lights[index];
-            normalized.local_lights[index].direction = henka_vec3_normalize(
-                normalized.local_lights[index].direction);
+            if(henka_scene_validate_light(&normalized.local_lights[index])!=HENKA_SUCCESS)
+                return HENKA_ERROR_INVALID_ARGUMENT;
         }
     }
     for (index = 0U; index < HENKA_SCENE_MAX_REFLECTION_PROBES; ++index)
@@ -2679,6 +2692,10 @@ static bool henka_scene_document_payload_size(
             !henka_scene_document_size_add(&size,storage->extended_lights.count*record_bytes))return false;
     }
     if(weather && !henka_scene_document_size_add(&size,HENKA_SCENE_DOCUMENT_PRECIPITATION_WIRE_BYTES))return false;
+    const size_t profiles=henka_scene_document_spot_cutoff_count(storage);
+    if(profiles && (profiles>UINT32_MAX || profiles>SIZE_MAX/HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES ||
+        !henka_scene_document_size_add(&size,sizeof(uint32_t)) ||
+        !henka_scene_document_size_add(&size,profiles*HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES)))return false;
     *out_size = size;
     return size <= HENKA_SCENE_DOCUMENT_MAX_FILE_BYTES - HENKA_SCENE_DOCUMENT_HEADER_BYTES;
 }
@@ -3273,6 +3290,17 @@ static void henka_scene_document_encode_light(henka_scene_document_writer* write
         henka_scene_document_writer_float(writer, light->inner_cone_cosine);
         henka_scene_document_writer_float(writer, light->outer_cone_cosine);
         henka_scene_document_writer_u32(writer, light->enabled ? 1U : 0U);
+}
+
+static void henka_scene_document_encode_spot_cutoff(
+    henka_scene_document_writer* writer,uint32_t id,const henka_scene_spot_cutoff* c)
+{
+    henka_scene_document_writer_u32(writer,id);
+    henka_scene_document_writer_float(writer,c->up.x);
+    henka_scene_document_writer_float(writer,c->up.y);
+    henka_scene_document_writer_float(writer,c->up.z);
+    henka_scene_document_writer_float(writer,c->fade_start_radians);
+    henka_scene_document_writer_float(writer,c->fade_end_radians);
 }
 
 static void henka_scene_document_encode_render_resources(
@@ -4251,6 +4279,23 @@ static bool henka_scene_document_make_payload(
         for(size_t i=0;i<sizeof(fields)/sizeof(fields[0]);++i)
             henka_scene_document_writer_float(&writer,fields[i]);
     }
+    const size_t profiles=henka_scene_document_spot_cutoff_count(storage);
+    if(profiles)
+    {
+        henka_scene_document_writer_u32(&writer,(uint32_t)profiles);
+        for(uint32_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)
+        {
+            const henka_scene_spot_cutoff* c=&storage->render_resources.local_lights[i].upper_cutoff;
+            if(storage->render_resources.local_light_active[i]&&c->enabled)
+                henka_scene_document_encode_spot_cutoff(&writer,i,c);
+        }
+        for(size_t i=0;i<storage->extended_lights.count;++i)
+        {
+            const henka_scene_light_entry* e=&storage->extended_lights.entries[i];
+            if(e->light.upper_cutoff.enabled)
+                henka_scene_document_encode_spot_cutoff(&writer,e->index,&e->light.upper_cutoff);
+        }
+    }
     if (writer.failed || writer.position != payload_size)
     {
         henka_free(payload);
@@ -4559,6 +4604,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_ORIENTED_BOX_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_HINGED_DOOR_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -4717,10 +4763,12 @@ henka_result henka_scene_document_load_file(
         const bool weather=format_version>=HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION;
         const size_t record_bytes=(1U+HENKA_SCENE_DOCUMENT_LIGHT_VALUE_COUNT)*sizeof(uint32_t);
         const size_t weather_bytes=weather?HENKA_SCENE_DOCUMENT_PRECIPITATION_WIRE_BYTES:0U;
+        const bool cutoff=format_version>=HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION;
+        const size_t trailing_minimum=weather_bytes+(cutoff?sizeof(uint32_t):0U);
         if(!henka_scene_document_reader_u32(&reader,&count) || (!weather && !count) ||
-            reader.size-reader.position<weather_bytes ||
-            count>(reader.size-reader.position-weather_bytes)/record_bytes ||
-            (size_t)count*record_bytes!=reader.size-reader.position-weather_bytes){
+            reader.size-reader.position<trailing_minimum ||
+            count>(reader.size-reader.position-trailing_minimum)/record_bytes ||
+            (!cutoff && (size_t)count*record_bytes!=reader.size-reader.position-weather_bytes)){
             result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
         }
         if(count)
@@ -4748,6 +4796,53 @@ henka_result henka_scene_document_load_file(
                 if(!henka_scene_document_reader_float(&reader,fields[i])){
                     result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
                 }
+        }
+    }
+    if(format_version>=HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION)
+    {
+        uint32_t count=0,previous=0;
+        const size_t stride=HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES;
+        if(!henka_scene_document_reader_u32(&reader,&count) || !count ||
+            (size_t)count> (reader.size-reader.position)/stride ||
+            (size_t)count*stride!=reader.size-reader.position ||
+            henka_local_light_validate_extension(candidate->extended_lights.entries,
+                candidate->extended_lights.count)!=HENKA_SUCCESS)
+        {
+            result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
+        }
+        for(uint32_t i=0;i<count;++i)
+        {
+            uint32_t id=0;
+            henka_scene_spot_cutoff c={0};c.enabled=true;
+            if(!henka_scene_document_reader_u32(&reader,&id) || (i&&id<=previous) ||
+                !henka_scene_document_reader_float(&reader,&c.up.x) ||
+                !henka_scene_document_reader_float(&reader,&c.up.y) ||
+                !henka_scene_document_reader_float(&reader,&c.up.z) ||
+                !henka_scene_document_reader_float(&reader,&c.fade_start_radians) ||
+                !henka_scene_document_reader_float(&reader,&c.fade_end_radians))
+            {
+                result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
+            }
+            henka_scene_light_desc* light=NULL;
+            if(id<HENKA_SCENE_MAX_LOCAL_LIGHTS)
+            {
+                if(candidate->render_resources.local_light_active[id])
+                    light=&candidate->render_resources.local_lights[id];
+            }
+            else
+            {
+                const size_t pos=henka_local_light_find(&candidate->extended_lights,id);
+                if(pos<candidate->extended_lights.count&&candidate->extended_lights.entries[pos].index==id)
+                    light=&candidate->extended_lights.entries[pos].light;
+            }
+            if(!light){result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;}
+            light->upper_cutoff=c;
+            henka_scene_light_desc validated=*light;
+            if(henka_scene_validate_light(&validated)!=HENKA_SUCCESS)
+            {
+                result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
+            }
+            previous=id;
         }
     }
     if (reader.failed || reader.position != reader.size ||

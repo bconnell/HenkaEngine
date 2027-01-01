@@ -883,7 +883,11 @@ static bool same_light(henka_scene_light_desc a,henka_scene_light_desc b)
         a.direction.x==b.direction.x && a.direction.y==b.direction.y && a.direction.z==b.direction.z &&
         a.color.x==b.color.x && a.color.y==b.color.y && a.color.z==b.color.z && a.intensity==b.intensity &&
         a.range==b.range && a.inner_cone_cosine==b.inner_cone_cosine && a.outer_cone_cosine==b.outer_cone_cosine &&
-        a.enabled==b.enabled;
+        a.enabled==b.enabled&&a.upper_cutoff.enabled==b.upper_cutoff.enabled&&
+        a.upper_cutoff.up.x==b.upper_cutoff.up.x&&a.upper_cutoff.up.y==b.upper_cutoff.up.y&&
+        a.upper_cutoff.up.z==b.upper_cutoff.up.z&&
+        a.upper_cutoff.fade_start_radians==b.upper_cutoff.fade_start_radians&&
+        a.upper_cutoff.fade_end_radians==b.upper_cutoff.fade_end_radians;
 }
 static henka_vec3 rig_light_position(const sandbox3d_route_rig_light* light,henka_transform pose)
 {
@@ -929,7 +933,7 @@ static henka_result rig_light_prepare(sandbox3d_route_visual_rig* rig,const sand
             !close_position(original.direction,rig_light_direction(light,rig->original)))
             return HENKA_ERROR_INVALID_STATE;
         rig->light_originals[i]=original;
-        rig->light_updates[i]=(henka_scene_light_pose_update){light->index,original,original.position,original.direction};
+        rig->light_updates[i]=(henka_scene_light_pose_update){light->index,original,original.position,original.direction,original.upper_cutoff.up};
     }
     return HENKA_SUCCESS;
 }
@@ -941,6 +945,22 @@ static henka_result rig_lights_prepare_pose(sandbox3d_route_visual_rig* rig,henk
         henka_scene_light_pose_update* update=&rig->light_updates[i];
         update->position=restore?rig->light_originals[i].position:rig_light_position(&rig->light_defs[i],pose);
         update->direction=restore?rig->light_originals[i].direction:rig_light_direction(&rig->light_defs[i],pose);
+        const henka_scene_spot_cutoff* c=&rig->light_originals[i].upper_cutoff;
+        if(c->enabled)
+        {
+            if(restore)update->upper_cutoff_up=c->up;
+            else
+            {
+                const henka_quat orig=rig->original.rotation;
+                const henka_quat inverse={-orig.x,-orig.y,-orig.z,orig.w};
+                const henka_quat relative=henka_quat_multiply(pose.rotation,inverse);
+                const henka_vec3 rotated=henka_quat_rotate_vec3(relative,c->up);
+                const henka_vec3 projected=henka_vec3_subtract(rotated,
+                    henka_vec3_scale(update->direction,henka_vec3_dot(rotated,update->direction)));
+                update->upper_cutoff_up=henka_vec3_normalize(projected);
+            }
+        }
+        else update->upper_cutoff_up=(henka_vec3){0,0,0};
     }
     return henka_scene_validate_light_pose_updates(rig->scene,rig->light_updates,rig->light_count);
 }
@@ -952,6 +972,8 @@ static henka_result rig_lights_publish(sandbox3d_route_visual_rig* rig)
         {
             henka_scene_light_pose_update* update=&rig->light_updates[i];
             update->expected.position=update->position;update->expected.direction=update->direction;
+            if(update->expected.upper_cutoff.enabled)
+                update->expected.upper_cutoff.up=update->upper_cutoff_up;
         }
     return result;
 }

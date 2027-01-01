@@ -1127,7 +1127,7 @@ static void write_visual_rig_fixture(const char* root,bool lights,bool articulat
             const float local_x=i==0U?-0.3f:0.3f;
             henka_scene_light_desc light={attached?HENKA_SCENE_LIGHT_SPOT:HENKA_SCENE_LIGHT_POINT,
                 {-0.2f+local_x,0.99817486f+0.3f,-0.1f-0.6f},{0,-0.2f,-1},
-                {1,0.9f,0.8f},10,8,0.96f,0.85f,attached};
+                {1,0.9f,0.8f},10,8,0.96f,0.85f,attached, {0}};
             uint32_t slot=UINT32_MAX;
             assert(henka_scene_document_add_light(document,light,&slot)==HENKA_SUCCESS && slot==i);
         }
@@ -1154,7 +1154,12 @@ static bool travel_fixture_light_equal(henka_scene_light_desc a,henka_scene_ligh
         a.position.y==b.position.y && a.position.z==b.position.z && a.direction.x==b.direction.x &&
         a.direction.y==b.direction.y && a.direction.z==b.direction.z && a.color.x==b.color.x &&
         a.color.y==b.color.y && a.color.z==b.color.z && a.intensity==b.intensity && a.range==b.range &&
-        a.inner_cone_cosine==b.inner_cone_cosine && a.outer_cone_cosine==b.outer_cone_cosine;
+        a.inner_cone_cosine==b.inner_cone_cosine && a.outer_cone_cosine==b.outer_cone_cosine &&
+        a.upper_cutoff.enabled==b.upper_cutoff.enabled&&
+        a.upper_cutoff.up.x==b.upper_cutoff.up.x&&a.upper_cutoff.up.y==b.upper_cutoff.up.y&&
+        a.upper_cutoff.up.z==b.upper_cutoff.up.z&&
+        a.upper_cutoff.fade_start_radians==b.upper_cutoff.fade_start_radians&&
+        a.upper_cutoff.fade_end_radians==b.upper_cutoff.fade_end_radians;
 }
 typedef struct travel_test_run
 {

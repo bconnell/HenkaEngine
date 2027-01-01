@@ -171,6 +171,7 @@ typedef struct henka_opengl_shader_data
     uint64_t source_hash;
     uint64_t generation;
     size_t extended_light_capacity;
+    size_t spot_cutoff_capacity;
     size_t location_count;
     struct henka_opengl_uniform_location_entry
     {
@@ -201,6 +202,10 @@ typedef struct henka_opengl_renderer_state
     GLuint extended_light_buffer;
     GLuint extended_light_binding;
     float* extended_light_staging;
+    size_t spot_cutoff_capacity;
+    GLuint spot_cutoff_buffer;
+    GLuint spot_cutoff_binding;
+    float* spot_cutoff_staging;
     henka_opengl_shader_data viewport_shader_data;
     GLuint tone_program;
     henka_opengl_shader_data tone_shader_data;
@@ -1660,6 +1665,7 @@ static bool henka_populate_shader_location_table(
 /* GL3.3 std140 vec4 array stride is 16 bytes; four lanes contain
  * one canonical packed light. Measured capacity is renderer-specific. */
 #define HENKA_EXTENDED_LIGHT_FLOATS 16U
+#define HENKA_SPOT_CUTOFF_FLOATS 8U
 static void henka_opengl_measure_local_light_capacity(henka_opengl_renderer_state* state)
 {
     GLint bytes=0,blocks=0,bindings=0;
@@ -1673,12 +1679,24 @@ static void henka_opengl_measure_local_light_capacity(henka_opengl_renderer_stat
     state->extended_light_capacity=(size_t)bytes/(HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float));
     if(state->extended_light_capacity>(size_t)(INT_MAX-4))state->extended_light_capacity=(size_t)(INT_MAX-4);
     state->extended_light_binding=(GLuint)(bindings-1);
+    if(blocks>=2 && bindings>=2)
+    {
+        const size_t supported=(size_t)bytes/(HENKA_SPOT_CUTOFF_FLOATS*sizeof(float));
+        const size_t max_lights=state->extended_light_capacity+HENKA_SCENE_MAX_LOCAL_LIGHTS;
+        /* Profile indices travel in the otherwise unused float lane of
+         * the existing light record; keep them exactly representable. */
+        state->spot_cutoff_capacity=supported<max_lights?supported:max_lights;
+        if(state->spot_cutoff_capacity>UINT32_C(16777216))
+            state->spot_cutoff_capacity=UINT32_C(16777216);
+        state->spot_cutoff_binding=(GLuint)(bindings-2);
+    }
     HENKA_LOG_INFO("HENKA_LOCAL_LIGHT_CAPACITY max_block_bytes=%d extended=%zu binding=%u",bytes,state->extended_light_capacity,(unsigned int)state->extended_light_binding);
 }
-static bool henka_opengl_prepare_extended_light_buffer(henka_opengl_renderer_state* state)
+static bool henka_opengl_prepare_light_buffer(henka_opengl_renderer_state* state,
+    size_t capacity,size_t floats,GLuint* target,float** target_staging)
 {
-    if(state->extended_light_buffer)return true;
-    const size_t bytes=state->extended_light_capacity*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float);
+    if(*target)return true;
+    const size_t bytes=capacity*floats*sizeof(float);
     if(!bytes)return false;
     float* staging=henka_malloc(bytes);
     if(!staging)return false;
@@ -1697,46 +1715,65 @@ static bool henka_opengl_prepare_extended_light_buffer(henka_opengl_renderer_sta
         if(buffer)g_gl.DeleteBuffers(1,&buffer);
         henka_free(staging);return false;
     }
-    state->extended_light_buffer=buffer;state->extended_light_staging=staging;
+    *target=buffer;*target_staging=staging;
     henka_opengl_memory_add_category(state,&state->tracked_render_target_bytes,(uint64_t)bytes);
     return true;
 }
-static bool henka_opengl_validate_extended_light_block(henka_opengl_renderer_state* state,
-    GLuint program,henka_opengl_shader_data* data)
+static bool henka_opengl_validate_light_block(henka_opengl_renderer_state* state,
+    GLuint program,const char* block_name,const GLchar* name,size_t capacity,size_t floats,
+    GLuint binding,GLuint* target,float** staging,size_t* shader_capacity)
 {
-    GLuint block=g_gl.GetUniformBlockIndex(program,"HenkaExtendedLights");
+    GLuint block=g_gl.GetUniformBlockIndex(program,block_name);
     if(block==GL_INVALID_INDEX)return false;
     GLint bytes=0,offset=-1,stride=0,block_index=-1;
-    const GLchar* name="henkaExtendedLightData[0]";GLuint index=GL_INVALID_INDEX;
+    GLuint index=GL_INVALID_INDEX;
     g_gl.GetActiveUniformBlockiv(program,block,GL_UNIFORM_BLOCK_DATA_SIZE,&bytes);
     g_gl.GetUniformIndices(program,1,&name,&index);
     if(index==GL_INVALID_INDEX)return false;
     g_gl.GetActiveUniformsiv(program,1,&index,GL_UNIFORM_OFFSET,&offset);
     g_gl.GetActiveUniformsiv(program,1,&index,GL_UNIFORM_ARRAY_STRIDE,&stride);
     g_gl.GetActiveUniformsiv(program,1,&index,GL_UNIFORM_BLOCK_INDEX,&block_index);
-    if(bytes<=0||(size_t)bytes!=state->extended_light_capacity*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float)||
+    if(bytes<=0||(size_t)bytes!=capacity*floats*sizeof(float)||
         offset!=0||stride!=16||block_index!=(GLint)block)return false;
-    if(!henka_opengl_prepare_extended_light_buffer(state))return false;
-    g_gl.UniformBlockBinding(program,block,state->extended_light_binding);
+    if(!henka_opengl_prepare_light_buffer(state,capacity,floats,target,staging))return false;
+    g_gl.UniformBlockBinding(program,block,binding);
     if(glGetError()!=GL_NO_ERROR)return false;
-    data->extended_light_capacity=state->extended_light_capacity;
+    *shader_capacity=capacity;
     return true;
 }
+static bool henka_opengl_validate_extended_light_block(henka_opengl_renderer_state* state,
+    GLuint program,henka_opengl_shader_data* data)
+{
+    return henka_opengl_validate_light_block(state,program,"HenkaExtendedLights",
+        "henkaExtendedLightData[0]",state->extended_light_capacity,HENKA_EXTENDED_LIGHT_FLOATS,
+        state->extended_light_binding,&state->extended_light_buffer,&state->extended_light_staging,
+        &data->extended_light_capacity);
+}
+static bool henka_opengl_validate_spot_cutoff_block(henka_opengl_renderer_state* state,
+    GLuint program,henka_opengl_shader_data* data)
+{
+    return henka_opengl_validate_light_block(state,program,"HenkaSpotCutoffProfiles",
+        "henkaSpotCutoffData[0]",state->spot_cutoff_capacity,HENKA_SPOT_CUTOFF_FLOATS,
+        state->spot_cutoff_binding,&state->spot_cutoff_buffer,&state->spot_cutoff_staging,
+        &data->spot_cutoff_capacity);
+}
 static bool henka_opengl_compile_material_fragment(GLuint shader,const char* source,
-    const char* label,henka_opengl_renderer_state* state,bool scatter,bool* out_extended)
+    const char* label,henka_opengl_renderer_state* state,bool scatter,bool* out_extended,bool* out_cutoff)
 {
     const char* marker="#ifndef HENKA_EXTENDED_LIGHT_CAPACITY";
-    *out_extended=false;
+    *out_extended=false;*out_cutoff=false;
     const bool extended=state&&state->extended_light_capacity&&strstr(source,marker)!=NULL;
+    const bool cutoff=state&&state->spot_cutoff_capacity&&
+        strstr(source,"#ifndef HENKA_SPOT_CUTOFF_CAPACITY")!=NULL;
     if(scatter&&!strstr(source,"#ifdef HENKA_PARTICLE_SCATTER_VARIANT"))return false;
-    if(!extended&&!scatter)return henka_compile_shader(shader,source,label);
+    if(!extended&&!scatter&&!cutoff)return henka_compile_shader(shader,source,label);
     const char* line=strchr(source,'\n');
     if(!line||strncmp(source,"#version",8)!=0)return false;
     const size_t prefix_len=(size_t)(line-source)+1U;
     if(prefix_len>=128U)return false;
-    char prefix[128],define[96];
+    char prefix[128],define[96],cutoff_define[96];
     memcpy(prefix,source,prefix_len);prefix[prefix_len]='\0';
-    const char* parts[4]={prefix,NULL,NULL,NULL};
+    const char* parts[5]={prefix,NULL,NULL,NULL,NULL};
     GLsizei count=1;
     if(extended)
     {
@@ -1744,10 +1781,17 @@ static bool henka_opengl_compile_material_fragment(GLuint shader,const char* sou
         if(written<=0||(size_t)written>=sizeof(define))return false;
         parts[count++]=define;
     }
+    if(cutoff)
+    {
+        int written=snprintf(cutoff_define,sizeof(cutoff_define),
+            "#define HENKA_SPOT_CUTOFF_CAPACITY %zu\n",state->spot_cutoff_capacity);
+        if(written<=0||(size_t)written>=sizeof(cutoff_define))return false;
+        parts[count++]=cutoff_define;
+    }
     if(scatter)parts[count++]="#define HENKA_PARTICLE_SCATTER_VARIANT 1\n";
     parts[count++]=line+1;
     if(!henka_compile_shader_parts(shader,parts,count,label))return false;
-    *out_extended=extended;return true;
+    *out_extended=extended;*out_cutoff=cutoff;return true;
 }
 
 static bool henka_validate_shader_contract(
@@ -5627,6 +5671,18 @@ static henka_vec3 henka_opengl_rain_radiance(const henka_scene* scene)
             const float span=fmaxf(light->inner_cone_cosine-light->outer_cone_cosine,0.00001f);
             const float x=fminf(fmaxf((cone-light->outer_cone_cosine)/span,0.0f),1.0f);
             attenuation*=x*x*(3.0f-2.0f*x);
+            if(light->upper_cutoff.enabled)
+            {
+                const henka_scene_spot_cutoff* c=&light->upper_cutoff;
+                if(cone<=0.0f)attenuation=0.0f;
+                else
+                {
+                    const float slope=henka_vec3_dot(henka_vec3_scale(from_light,1.0f/distance),c->up)/cone;
+                    const float lo=tanf(c->fade_start_radians),hi=tanf(c->fade_end_radians);
+                    const float t=fminf(fmaxf((slope-lo)/(hi-lo),0.0f),1.0f);
+                    attenuation*=1.0f-t*t*(3.0f-2.0f*t);
+                }
+            }
         }
         scattered=henka_vec3_add(scattered,henka_vec3_scale(light->color,
             0.08f*fminf(light->intensity,100000.0f)*attenuation));
@@ -6371,6 +6427,11 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
                 (uint64_t)(state->extended_light_capacity*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float)));
             g_gl.DeleteBuffers(1,&state->extended_light_buffer);
         }
+        if(state->spot_cutoff_buffer){
+            henka_opengl_memory_remove_category(state,&state->tracked_render_target_bytes,
+                (uint64_t)(state->spot_cutoff_capacity*HENKA_SPOT_CUTOFF_FLOATS*sizeof(float)));
+            g_gl.DeleteBuffers(1,&state->spot_cutoff_buffer);
+        }
         if (state->instance_buffer != 0U)
         {
             henka_opengl_memory_remove_category(
@@ -6394,6 +6455,7 @@ void henka_opengl_renderer_destroy(struct henka_renderer* renderer)
 
     henka_free(state->sprite2d_vertices);
     henka_free(state->extended_light_staging);
+    henka_free(state->spot_cutoff_staging);
     henka_free(state);
     renderer->backend_state = NULL;
 }
@@ -7703,65 +7765,66 @@ static void henka_opengl_reset_instance_attributes(
     }
 }
 
-static bool henka_opengl_material_extended_light_compatible(const henka_material* material,size_t required)
+static bool henka_opengl_material_extended_light_compatible(const henka_material* material,size_t required,size_t profiles)
 {
     if(!material||!material->shader||!material->use_lighting||material->type==HENKA_MATERIAL_TYPE_UNLIT)return true;
     const henka_opengl_shader_data* data=(const henka_opengl_shader_data*)material->shader->backend_data;
     if(!data)return true; /* no renderer draw for missing backend */
     if(data->contract_type!=HENKA_SHADER_CONTRACT_MATERIAL &&
         henka_opengl_shader_uniform_location(data->program,data,"localLightCount")<0)return true;
-    return data->extended_light_capacity>=required;
+    return data->extended_light_capacity>=required&&data->spot_cutoff_capacity>=profiles;
 }
 static bool henka_opengl_mesh_extended_light_compatible(const henka_scene_entity_record* entity,
-    const henka_mesh* mesh,size_t required)
+    const henka_mesh* mesh,size_t required,size_t profiles)
 {
     if(!mesh)return true;
     if(entity->material_asset_overridden||!henka_opengl_mesh_requires_material_sections(mesh))
-        return henka_opengl_material_extended_light_compatible(&entity->material,required);
+        return henka_opengl_material_extended_light_compatible(&entity->material,required,profiles);
     for(size_t p=0;p<mesh->part_count;++p){
         const henka_mesh_part* part=&mesh->parts[p];
         if(!part->draw_sections||!part->draw_section_count){
-            if(!henka_opengl_material_extended_light_compatible(&entity->material,required))return false;
+            if(!henka_opengl_material_extended_light_compatible(&entity->material,required,profiles))return false;
         }else for(size_t i=0;i<part->draw_section_count;++i){
             const henka_material_asset* asset=part->draw_sections[i].material_asset;
-            if(!henka_opengl_material_extended_light_compatible(asset?&asset->material:&entity->material,required))return false;
+            if(!henka_opengl_material_extended_light_compatible(asset?&asset->material:&entity->material,required,profiles))return false;
         }
     }
     return true;
 }
-static bool henka_opengl_scene_extended_light_compatible(const henka_scene* scene,size_t required)
+static bool henka_opengl_scene_extended_light_compatible(const henka_scene* scene,size_t required,size_t profiles)
 {
     for(size_t i=0;i<scene->entity_capacity;++i){
         const henka_scene_entity_record* e=&scene->entities[i];
         if(!e->active||!e->visible||!e->renderer_enabled||!e->mesh||
             ((e->flags&HENKA_SCENE_ENTITY_FLAG_HELPER)&&!e->material.terrain_layers_enabled))continue;
-        if(!henka_opengl_mesh_extended_light_compatible(e,e->mesh,required))return false;
+        if(!henka_opengl_mesh_extended_light_compatible(e,e->mesh,required,profiles))return false;
         for(size_t l=0;l<e->lod.level_count;++l)
-            if(!henka_opengl_mesh_extended_light_compatible(e,e->lod.meshes[l],required))return false;
+            if(!henka_opengl_mesh_extended_light_compatible(e,e->lod.meshes[l],required,profiles))return false;
     }
     return true;
 }
-static void henka_opengl_pack_local_light(const henka_scene_light_desc* light,float* out,float shadow_kind)
+static void henka_opengl_pack_local_light(const henka_scene_light_desc* light,float* out,float shadow_kind,float profile_index)
 {
     const float values[HENKA_EXTENDED_LIGHT_FLOATS]={
         light->position.x,light->position.y,light->position.z,light->range,
         light->color.x,light->color.y,light->color.z,light->intensity,
         light->direction.x,light->direction.y,light->direction.z,light->inner_cone_cosine,
-        light->outer_cone_cosine,light->type==HENKA_SCENE_LIGHT_SPOT?1.0f:0.0f,shadow_kind,0.0f};
+        light->outer_cone_cosine,light->type==HENKA_SCENE_LIGHT_SPOT?1.0f:0.0f,shadow_kind,profile_index};
     memcpy(out,values,sizeof(values));
 }
-static henka_result henka_opengl_upload_extended_lights(henka_opengl_renderer_state* state,size_t count)
+static henka_result henka_opengl_upload_light_block(GLuint buffer,GLuint binding,
+    const float* staging,size_t floats,size_t count)
 {
-    if(!state->extended_light_buffer)return count?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
+    if(!buffer)return count?HENKA_ERROR_LIMIT:HENKA_SUCCESS;
     GLenum prior=glGetError();
     if(prior!=GL_NO_ERROR){
         HENKA_LOG_ERROR("Extended light upload stopped on prior GL error 0x%x",(unsigned int)prior);
         return HENKA_ERROR_RENDERER;
     }
     GLint previous=0;glGetIntegerv(GL_UNIFORM_BUFFER_BINDING,&previous);
-    g_gl.BindBuffer(GL_UNIFORM_BUFFER,state->extended_light_buffer);
-    if(count)g_gl.BufferSubData(GL_UNIFORM_BUFFER,0,(GLsizeiptr)(count*HENKA_EXTENDED_LIGHT_FLOATS*sizeof(float)),state->extended_light_staging);
-    g_gl.BindBufferBase(GL_UNIFORM_BUFFER,state->extended_light_binding,state->extended_light_buffer);
+    g_gl.BindBuffer(GL_UNIFORM_BUFFER,buffer);
+    if(count)g_gl.BufferSubData(GL_UNIFORM_BUFFER,0,(GLsizeiptr)(count*floats*sizeof(float)),staging);
+    g_gl.BindBufferBase(GL_UNIFORM_BUFFER,binding,buffer);
     g_gl.BindBuffer(GL_UNIFORM_BUFFER,(GLuint)previous);
     return glGetError()==GL_NO_ERROR?HENKA_SUCCESS:HENKA_ERROR_RENDERER;
 }
@@ -7842,17 +7905,23 @@ henka_result henka_opengl_renderer_draw_scene(
     {
         return HENKA_ERROR_RENDERER;
     }
-    size_t enabled_lights=0,extended_count=0;
+    size_t enabled_lights=0,extended_count=0,profile_count=0;
     if(policy.use_scene_lighting){
         for(size_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS;++i)
-            if(scene->local_light_active[i]&&scene->local_lights[i].enabled)++enabled_lights;
+            if(scene->local_light_active[i]&&scene->local_lights[i].enabled){
+                ++enabled_lights;if(scene->local_lights[i].upper_cutoff.enabled)++profile_count;
+            }
         for(size_t i=0;i<scene->extended_lights.count;++i)
-            if(scene->extended_lights.entries[i].light.enabled)++enabled_lights;
+            if(scene->extended_lights.entries[i].light.enabled){
+                ++enabled_lights;if(scene->extended_lights.entries[i].light.upper_cutoff.enabled)++profile_count;
+            }
         extended_count=enabled_lights>HENKA_SCENE_MAX_LOCAL_LIGHTS?enabled_lights-HENKA_SCENE_MAX_LOCAL_LIGHTS:0;
-        if(extended_count>state->extended_light_capacity || (extended_count&&
-            (!state->extended_light_buffer||!henka_opengl_scene_extended_light_compatible(scene,extended_count)))){
-            HENKA_LOG_ERROR("Local light render admission refused: %zu enabled lights, %zu extended capacity, or incompatible material. Authored lights retained.",
-                enabled_lights,state->extended_light_capacity);
+        if(extended_count>state->extended_light_capacity || profile_count>state->spot_cutoff_capacity ||
+            (extended_count&&!state->extended_light_buffer) || (profile_count&&!state->spot_cutoff_buffer) ||
+            ((extended_count||profile_count)&&
+             !henka_opengl_scene_extended_light_compatible(scene,extended_count,profile_count))){
+            HENKA_LOG_ERROR("Local light render admission refused: %zu enabled lights, %zu extended capacity, %zu cutoff profiles, %zu profile capacity, or incompatible material. Authored lights retained.",
+                enabled_lights,state->extended_light_capacity,profile_count,state->spot_cutoff_capacity);
             return HENKA_ERROR_LIMIT;
         }
     }
@@ -7932,6 +8001,7 @@ henka_result henka_opengl_renderer_draw_scene(
         state->scene_occlusion_tested_entities = 0U;
         state->scene_occlusion_culled_entities = 0U;
     }
+    size_t profile_index=0;
     if(policy.use_scene_lighting){
         for(size_t i=0;i<HENKA_SCENE_MAX_LOCAL_LIGHTS+scene->extended_lights.count;++i){
             const henka_scene_light_desc* light=NULL;
@@ -7946,20 +8016,33 @@ henka_result henka_opengl_renderer_draw_scene(
             if(!point_shadow_light&&light->type==HENKA_SCENE_LIGHT_POINT){
                 point_shadow_light=light;point_shadow_light_index=local_light_count;shadow_kind=2.0f;
             }
+            float packed_profile_index=0.0f;
+            if(light->upper_cutoff.enabled)
+            {
+                const henka_scene_spot_cutoff* c=&light->upper_cutoff;
+                const float values[HENKA_SPOT_CUTOFF_FLOATS]={c->up.x,c->up.y,c->up.z,
+                    tanf(c->fade_start_radians),tanf(c->fade_end_radians),0,0,0};
+                memcpy(state->spot_cutoff_staging+profile_index*HENKA_SPOT_CUTOFF_FLOATS,values,sizeof(values));
+                packed_profile_index=(float)(++profile_index);
+            }
             if((size_t)local_light_count<HENKA_SCENE_MAX_LOCAL_LIGHTS){
                 float packed[HENKA_EXTENDED_LIGHT_FLOATS];
-                henka_opengl_pack_local_light(light,packed,shadow_kind);
+                henka_opengl_pack_local_light(light,packed,shadow_kind,packed_profile_index);
                 memcpy(local_light_position_range+local_light_count*4,packed,4*sizeof(float));
                 memcpy(local_light_color_intensity+local_light_count*4,packed+4,4*sizeof(float));
                 memcpy(local_light_direction_inner+local_light_count*4,packed+8,4*sizeof(float));
                 memcpy(local_light_outer_type+local_light_count*4,packed+12,4*sizeof(float));
             }else henka_opengl_pack_local_light(light,state->extended_light_staging+
-                ((size_t)local_light_count-HENKA_SCENE_MAX_LOCAL_LIGHTS)*HENKA_EXTENDED_LIGHT_FLOATS,shadow_kind);
+                ((size_t)local_light_count-HENKA_SCENE_MAX_LOCAL_LIGHTS)*HENKA_EXTENDED_LIGHT_FLOATS,shadow_kind,packed_profile_index);
             ++local_light_count;
         }
     }
     {
-        henka_result upload_result=henka_opengl_upload_extended_lights(state,extended_count);
+        henka_result upload_result=henka_opengl_upload_light_block(state->extended_light_buffer,
+            state->extended_light_binding,state->extended_light_staging,HENKA_EXTENDED_LIGHT_FLOATS,extended_count);
+        if(upload_result!=HENKA_SUCCESS)return upload_result;
+        upload_result=henka_opengl_upload_light_block(state->spot_cutoff_buffer,state->spot_cutoff_binding,
+            state->spot_cutoff_staging,HENKA_SPOT_CUTOFF_FLOATS,profile_count);
         if(upload_result!=HENKA_SUCCESS)return upload_result;
     }
 
@@ -12043,7 +12126,7 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     henka_opengl_shader_data location_data;
     uint64_t source_hash;
     GLuint vertex_shader;
-    bool extended=false;
+    bool extended=false,cutoff=false;
     henka_opengl_renderer_state* state=NULL;
 
     if (renderer == NULL || vertex_path == NULL || fragment_path == NULL ||
@@ -12070,7 +12153,7 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     fragment_shader = g_gl.CreateShader(GL_FRAGMENT_SHADER);
     if (!henka_compile_shader(vertex_shader, vertex_source, vertex_path) ||
         !henka_opengl_compile_material_fragment(fragment_shader,fragment_source,fragment_path,state,
-            contract->type==HENKA_SHADER_CONTRACT_MATERIAL && contract->version==2U,&extended))
+            contract->type==HENKA_SHADER_CONTRACT_MATERIAL && contract->version==2U,&extended,&cutoff))
     {
         g_gl.DeleteShader(vertex_shader);
         g_gl.DeleteShader(fragment_shader);
@@ -12108,6 +12191,11 @@ henka_result henka_opengl_renderer_create_shader_from_files_with_contract(
     }
     if(extended&&!henka_opengl_validate_extended_light_block(state,program,&location_data)){
         HENKA_LOG_ERROR("Measured extended-light shader block validation failed for '%s'",fragment_path);
+        g_gl.DeleteProgram(program);g_gl.DeleteShader(vertex_shader);g_gl.DeleteShader(fragment_shader);
+        henka_free(vertex_source);henka_free(fragment_source);return HENKA_ERROR_RENDERER;
+    }
+    if(cutoff&&!henka_opengl_validate_spot_cutoff_block(state,program,&location_data)){
+        HENKA_LOG_ERROR("Measured spotlight cutoff shader block validation failed for '%s'",fragment_path);
         g_gl.DeleteProgram(program);g_gl.DeleteShader(vertex_shader);g_gl.DeleteShader(fragment_shader);
         henka_free(vertex_source);henka_free(fragment_source);return HENKA_ERROR_RENDERER;
     }

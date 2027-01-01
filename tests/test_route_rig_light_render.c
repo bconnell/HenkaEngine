@@ -106,7 +106,7 @@ int main(int argc,char** argv)
     {
         uint32_t slot=UINT32_MAX;
         henka_scene_light_desc light={HENKA_SCENE_LIGHT_SPOT,{-4.0f+(i?0.35f:-0.35f),1.6f,-0.5f},
-            {0,-1,-0.5f},{1,0.92f,0.8f},18.0f,6.0f,0.96f,0.85f,true};
+            {0,-1,-0.5f},{1,0.92f,0.8f},18.0f,6.0f,0.96f,0.85f,true, {0}};
         CHECK(henka_scene_add_light(scene,light,&slot)==HENKA_SUCCESS && slot==i);
         CHECK(henka_scene_get_light(scene,slot,&original[i])==HENKA_SUCCESS);
     }

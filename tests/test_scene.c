@@ -257,7 +257,7 @@ static void henka_test_scene_revision_exhaustion(void)
 static void henka_test_scene_extended_lights(void)
 {
     henka_scene* scene=NULL;henka_scene* clone=NULL;
-    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true},out={0};
+    henka_scene_light_desc light={HENKA_SCENE_LIGHT_POINT,{0,1,0},{0,-1,0},{1,.8f,.6f},1,10,1,.5f,true, {0}},out={0};
     henka_scene_render_resources legacy;
     const henka_scene_light_entry* entries=NULL;
     size_t count=0;uint32_t id=UINT32_MAX;
@@ -2907,7 +2907,7 @@ static void henka_test_scene_render_resources(void)
         12.0f,
         0.9f,
         0.65f,
-        true};
+        true, {0}};
     resources.reflection_probe_active[2] = true;
     resources.reflection_probes[2] = (henka_scene_reflection_probe_desc){
         {0.0f, 1.0f, -2.0f},
@@ -3230,7 +3230,7 @@ void henka_test_scene(void)
         12.0f,
         1.0f,
         0.5f,
-        true};
+        true, {0}};
     HENKA_TEST_ASSERT(henka_scene_add_light(scene, light, &light_index) == HENKA_SUCCESS);
     HENKA_TEST_ASSERT(light_index < HENKA_SCENE_MAX_LOCAL_LIGHTS);
     HENKA_TEST_ASSERT(henka_scene_get_light(scene, light_index, &read_light) == HENKA_SUCCESS);

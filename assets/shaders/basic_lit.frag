@@ -104,6 +104,16 @@ uniform vec4 localLightPositionRange[4];
 uniform vec4 localLightColorIntensity[4];
 uniform vec4 localLightDirectionInner[4];
 uniform vec4 localLightOuterType[4];
+/* Positive, exactly representable indices in OuterType.w select a separate
+ * optional measured optical profile. Zero preserves the circular ABI. */
+#ifndef HENKA_SPOT_CUTOFF_CAPACITY
+#define HENKA_SPOT_CUTOFF_CAPACITY 0
+#endif
+#if HENKA_SPOT_CUTOFF_CAPACITY > 0
+layout(std140) uniform HenkaSpotCutoffProfiles {
+    vec4 henkaSpotCutoffData[HENKA_SPOT_CUTOFF_CAPACITY * 2];
+};
+#endif
 /* Native runtime injects the measured context capacity after #version.
  * External standalone compilation retains the original four-light ABI. */
 #ifndef HENKA_EXTENDED_LIGHT_CAPACITY
@@ -1524,6 +1534,20 @@ void main()
                     outerType.x,
                     directionInner.w,
                     cone);
+#if HENKA_SPOT_CUTOFF_CAPACITY > 0
+                if (outerType.w > 0.5)
+                {
+                    int profile = (int(outerType.w) - 1) * 2;
+                    if (cone <= 0.0 || profile < 0 || profile >= HENKA_SPOT_CUTOFF_CAPACITY * 2)
+                        attenuation = 0.0;
+                    else
+                    {
+                        vec4 upper = henkaSpotCutoffData[profile];
+                        float slope = dot(-localLightDirection, upper.xyz) / cone;
+                        attenuation *= 1.0 - smoothstep(upper.w, henkaSpotCutoffData[profile + 1].x, slope);
+                    }
+                }
+#endif
             }
             float localNDotL = saturate(dot(normal, localLightDirection));
             vec3 localHalf = safeNormalize(viewDirection + localLightDirection, normal);

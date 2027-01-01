@@ -1,3 +1,4 @@
+#include <henka/core.h>
 #if defined(HENKA_RUNTIME_HEADLESS)
 #include "../runtime_internal.h"
 #else
@@ -5717,6 +5718,26 @@ henka_result henka_scene_validate_light(henka_scene_light_desc* light)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (light->upper_cutoff.enabled)
+    {
+        const henka_scene_spot_cutoff* c=&light->upper_cutoff;
+        const float up_length=henka_vec3_length(c->up);
+        const float orthogonal=henka_vec3_dot(c->up,light->direction);
+        /* A canonical optical frame is part of the descriptor. Do not
+         * normalize it again on load or pose replay, preserving exact bits. */
+        if(light->type!=HENKA_SCENE_LIGHT_SPOT ||
+            !isfinite(up_length) || fabsf(up_length-1.0f)>16.0f*FLT_EPSILON ||
+            !isfinite(orthogonal) || fabsf(orthogonal)>16.0f*FLT_EPSILON ||
+            !isfinite(c->fade_start_radians) || !isfinite(c->fade_end_radians) ||
+            c->fade_start_radians<=-HENKA_PI*0.5f || c->fade_end_radians>=HENKA_PI*0.5f ||
+            c->fade_start_radians>=c->fade_end_radians ||
+            !(tanf(c->fade_start_radians)<tanf(c->fade_end_radians)))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    else
+    {
+        light->upper_cutoff=(henka_scene_spot_cutoff){0};
+    }
     return HENKA_SUCCESS;
 }
 
@@ -5786,6 +5807,10 @@ static henka_result henka_scene_prepare_light_pose_updates(const henka_scene* sc
             !henka_local_light_desc_equal(&current,&update->expected))return HENKA_ERROR_INVALID_STATE;
         henka_scene_light_desc candidate=current;
         candidate.position=update->position;candidate.direction=update->direction;
+        if(candidate.upper_cutoff.enabled)
+            candidate.upper_cutoff.up=update->upper_cutoff_up;
+        else if(update->upper_cutoff_up.x!=0.0f||update->upper_cutoff_up.y!=0.0f||
+            update->upper_cutoff_up.z!=0.0f)return HENKA_ERROR_INVALID_ARGUMENT;
         const float length=henka_vec3_length(candidate.direction);
         if(!isfinite(length) || fabsf(length-1.0f)>4.0f*FLT_EPSILON)
             return HENKA_ERROR_INVALID_ARGUMENT;
@@ -5818,6 +5843,7 @@ henka_result henka_scene_update_light_poses(henka_scene* scene,
             &scene->local_lights[update->index]:
             &scene->extended_lights.entries[henka_local_light_find(&scene->extended_lights,update->index)].light;
         target->position=update->position;target->direction=update->direction;
+        if(target->upper_cutoff.enabled)target->upper_cutoff.up=update->upper_cutoff_up;
     }
     (void)henka_scene_bump_render_revision(scene);
     return HENKA_SUCCESS;

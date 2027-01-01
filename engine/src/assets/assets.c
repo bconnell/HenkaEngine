@@ -6719,7 +6719,7 @@ static henka_result henka_assets_apply_gltf_scene_bindings(
                 source->range > 0.0f ? source->range : 10000.0f,
                 source->inner_cone_cosine,
                 source->outer_cone_cosine,
-                true};
+                true, {0}};
             if (source->type == HENKA_MODEL_SCENE_LIGHT_DIRECTIONAL)
             {
                 uint64_t render_revision_before = target_scene->render_revision;
