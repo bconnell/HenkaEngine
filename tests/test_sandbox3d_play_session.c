@@ -71,6 +71,11 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
     size_t tick_index = 0U;
     bool success = false;
     const char* failure_phase = "scene setup";
+    henka_skeleton rig={0};
+    henka_skeletal_clip* stride=NULL;
+    henka_skeleton_pose sample={0};
+    henka_skeletal_player cursor={0};
+    sandbox3d_stride_clock clock={0};
 
     ground.source.kind = HENKA_SCENE_DOCUMENT_SOURCE_PRIMITIVE;
     ground.source.primitive = HENKA_SCENE_DOCUMENT_PRIMITIVE_BOX;
@@ -154,6 +159,9 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
             eye_id != HENKA_INVALID_SCENE_DOCUMENT_ID ||
             eye.x != 11.0f || eye.y != 22.0f || eye.z != 33.0f) goto cleanup;
     }
+    sandbox3d_character_motion motion={0};
+    if (sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_ERROR_INVALID_STATE)
+        goto cleanup;
     failure_phase = "Play start and collision mode";
     if (henka_scene_get_entity_transform(scene, player_entity, &initial_transform) != HENKA_SUCCESS ||
         sandbox3d_play_session_start(session) != HENKA_SUCCESS ||
@@ -162,6 +170,25 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
         goto cleanup;
     }
 
+    failure_phase = "stride activation";
+    henka_skeleton_bone bone={0};
+    (void)snprintf(bone.name,sizeof(bone.name),"pelvis");
+    bone.rest=henka_transform_identity();
+    bone.parent=HENKA_SKELETON_NO_PARENT;
+    bone.length=1.0f;
+    uint32_t joint;
+    henka_skeletal_key origin={0U,0U,bone.rest,HENKA_SKELETAL_LINEAR};
+    henka_skeletal_key endpoint=origin;
+    endpoint.tick=1000U;
+    endpoint.local.position.x=1.25f;
+    if (henka_skeleton_append(&rig,&bone,&joint)!=HENKA_SUCCESS ||
+        henka_skeletal_clip_create(&rig,1000U,&stride)!=HENKA_SUCCESS ||
+        henka_skeletal_clip_set_key(stride,&origin)!=HENKA_SUCCESS ||
+        henka_skeletal_clip_set_key(stride,&endpoint)!=HENKA_SUCCESS ||
+        henka_skeletal_player_start(&cursor,stride,HENKA_SKELETAL_LOOP,0U,true,&sample)!=HENKA_SUCCESS ||
+        sandbox3d_play_session_bind_stride(session,player_id,&clock)!=HENKA_SUCCESS) goto cleanup;
+    double traveled=0.0;
+    henka_vec3 previous=initial_transform.position;
     failure_phase = "movement ticks";
     input.forward = true;
     for (tick_index = 0U; tick_index < 180U; ++tick_index)
@@ -170,7 +197,30 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
         {
             goto cleanup;
         }
+        henka_transform current;
+        if (henka_scene_get_entity_transform(scene,player_entity,&current)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS) goto cleanup;
+        if (motion.grounded) traveled+=hypot((double)current.position.x-previous.x,
+            (double)current.position.z-previous.z);
+        previous=current.position;
+        if (!tick_index)
+        {
+            henka_skeleton_pose empty={0};
+            henka_memory_test_fail_after(0U);
+            const henka_result failed=sandbox3d_play_session_advance_stride(session,&clock,&cursor,1.25,0.0,&empty);
+            henka_memory_test_disable_failures();
+            henka_skeleton_pose_destroy(&empty);
+            if (failed!=HENKA_ERROR_OUT_OF_MEMORY || clock.fixed_tick || cursor.active_phase) goto cleanup;
+        }
+        if (sandbox3d_play_session_advance_stride(session,&clock,&cursor,1.25,0.0,&sample)!=HENKA_SUCCESS ||
+            sandbox3d_play_session_advance_stride(session,&clock,&cursor,1.25,0.0,&sample)!=HENKA_ERROR_INVALID_STATE ||
+            fabs((double)sample.local[0].position.x-
+                ((double)cursor.active_phase+clock.active_fraction)*.00125)>1e-6 ||
+            fabs(remainder((double)cursor.active_phase+clock.active_fraction-traveled*800.0,1000.0))>1e-5)
+            goto cleanup;
     }
+    fprintf(stderr,"Grounded path %.9f stride phase %llu + %.9f\n",traveled,
+        (unsigned long long)cursor.active_phase,clock.active_fraction);
     input.forward = false;
     failure_phase = "movement result";
     if (henka_scene_get_entity_transform(scene, player_entity, &moved_transform) != HENKA_SUCCESS ||
@@ -197,6 +247,15 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
             fabsf(other_transform.position.z-8.0f)>0.01f || other_transform.position.y>=1.9f)
             goto cleanup;
     }
+    failure_phase = "resolved grounded movement";
+    /* Query after input release but before the next tick. The body is
+     * still moving and animation must not substitute the new intent. */
+    if (sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS ||
+        !motion.grounded || motion.ground_normal.y<0.99f || motion.forward_speed<=0.0 ||
+        fabs(motion.right_speed)>0.001 || fabs(motion.forward_speed-motion.planar_speed)>0.001)
+        goto cleanup;
+    if (sandbox3d_play_session_get_character_motion(session,ground_id,&motion)!=HENKA_ERROR_INVALID_ARGUMENT ||
+        motion.planar_speed!=0.0 || motion.grounded) goto cleanup;
     failure_phase = "jump action";
     input.jump = true;
     if (sandbox3d_play_session_tick(session) != HENKA_SUCCESS ||
@@ -205,6 +264,11 @@ static bool test_character_controller_play_integration(bool advanced, bool owned
     {
         goto cleanup;
     }
+    if (sandbox3d_play_session_get_character_motion(session,player_id,&motion)!=HENKA_SUCCESS ||
+        motion.grounded || motion.velocity.y<=0.0f) goto cleanup;
+    const uint64_t held=cursor.active_phase;
+    if (sandbox3d_play_session_advance_stride(session,&clock,&cursor,1.25,0.0,&sample)!=HENKA_SUCCESS ||
+        held!=cursor.active_phase) goto cleanup;
     input.jump = false;
     failure_phase = "Play stop and state restoration";
     if (sandbox3d_play_session_stop(session) != HENKA_SUCCESS ||
@@ -235,6 +299,9 @@ cleanup:
             moved_transform.position.y,
             moved_transform.position.z);
     }
+    henka_skeleton_pose_destroy(&sample);
+    henka_skeletal_clip_destroy(stride);
+    henka_skeleton_destroy(&rig);
     sandbox3d_play_session_destroy(session);
     sandbox3d_scene_document_bridge_destroy(bridge);
     henka_physics_world_destroy(physics_world);
@@ -883,6 +950,16 @@ static bool test_persisted_oriented_box_play(void)
     PLAY_OBB_CHECK(henka_physics_body_get_state(world,actor,&body)==HENKA_SUCCESS);
     fprintf(stderr,"persisted OBB real Play actor x=%.5f sweep=%.5f\n",(double)body.transform.position.x,sweep.fraction);
     PLAY_OBB_CHECK(body.transform.position.x>-0.3f&&body.transform.position.x<=-0.15f);
+    sandbox3d_character_motion blocked;
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_character_motion(session,ids[1],&blocked)==HENKA_SUCCESS);
+    fprintf(stderr,"Held movement at wall: forward %.8g right %.8g speed %.8g\n",
+        blocked.forward_speed,blocked.right_speed,blocked.planar_speed);
+    PLAY_OBB_CHECK(input.forward && blocked.planar_speed<0.00001 &&
+        fabs(blocked.forward_speed-body.linear_velocity.x)<0.00001);
+    PLAY_OBB_CHECK(sandbox3d_play_session_pause(session)==HENKA_SUCCESS);
+    sandbox3d_character_motion paused;
+    PLAY_OBB_CHECK(sandbox3d_play_session_get_character_motion(session,ids[1],&paused)==HENKA_SUCCESS &&
+        paused.planar_speed==blocked.planar_speed && paused.grounded==blocked.grounded);
     PLAY_OBB_CHECK(sandbox3d_play_session_stop(session)==HENKA_SUCCESS&&henka_physics_world_get_body_count(world)==0U&&!sandbox3d_scene_document_bridge_is_play_locked(bridge));
     PLAY_OBB_CHECK(henka_scene_document_content_equal(prior,loaded,&equal)==HENKA_SUCCESS&&equal);
     henka_transform restored;

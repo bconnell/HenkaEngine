@@ -3522,6 +3522,62 @@ try {
                 $packagedCheckSucceeded = $true
                 return
             }
+            Write-Step "Checking native hierarchy search through the packaged editor input path"
+            $hierarchySearchControlsPattern = '^HENKA_AUTOMATION_DIAGNOSTIC hierarchy_search_controls field_rect=(?<fx>[-0-9.]+),(?<fy>[-0-9.]+),(?<fw>[-0-9.]+),(?<fh>[-0-9.]+) clear_rect=(?<cx>[-0-9.]+),(?<cy>[-0-9.]+),(?<cw>[-0-9.]+),(?<ch>[-0-9.]+)\.$'
+            $hierarchySearchControls = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $hierarchySearchControlsPattern
+            if ($null -eq $hierarchySearchControls) {
+                throw "The native hierarchy search controls did not report their actual rectangles."
+            }
+            $searchFieldPoint = @{
+                Handle = $mainWindowHandle
+                FramebufferWidth = $framebufferWidth
+                FramebufferHeight = $framebufferHeight
+                FramebufferX = [double]$hierarchySearchControls.Groups['fx'].Value + [double]$hierarchySearchControls.Groups['fw'].Value * 0.5
+                FramebufferY = [double]$hierarchySearchControls.Groups['fy'].Value + [double]$hierarchySearchControls.Groups['fh'].Value * 0.5
+            }
+            $searchClearPoint = @{
+                Handle = $mainWindowHandle
+                FramebufferWidth = $framebufferWidth
+                FramebufferHeight = $framebufferHeight
+                FramebufferX = [double]$hierarchySearchControls.Groups['cx'].Value + [double]$hierarchySearchControls.Groups['cw'].Value * 0.5
+                FramebufferY = [double]$hierarchySearchControls.Groups['cy'].Value + [double]$hierarchySearchControls.Groups['ch'].Value * 0.5
+            }
+            $hierarchySearchOffset = Get-FileLengthSafe -Path $stdoutPath
+            Click-FramebufferPoint @searchFieldPoint
+            Send-HenkaAutomationText -EventPath $automationInputPath -Text 'nEw CuBe'
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath `
+                    -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC hierarchy_search active=1 visible_rows=[1-9][0-9]*\.$' `
+                    -StartingOffset $hierarchySearchOffset -TimeoutMilliseconds 5000)) {
+                throw "Typing the mixed-case product-native cube name did not produce a hierarchy match."
+            }
+            $searchedCubeRowPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_row_authority entity=' + $addCubeReadyMatch.Groups['entity'].Value + ' name=New Cube .*selected=1 .*\.$'
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath `
+                    -Pattern $searchedCubeRowPattern -StartingOffset $hierarchySearchOffset -TimeoutMilliseconds 5000)) {
+                throw "The filtered hierarchy did not retain the actual selected cube identity."
+            }
+            $hierarchySearchOffset = Get-FileLengthSafe -Path $stdoutPath
+            Click-FramebufferPoint @searchClearPoint
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath `
+                    -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC hierarchy_search active=0 visible_rows=(?:[2-9]|[1-9][0-9]+)\.$' `
+                    -StartingOffset $hierarchySearchOffset -TimeoutMilliseconds 5000)) {
+                throw "Clearing the native hierarchy query did not restore the product scene rows."
+            }
+            $hierarchySearchOffset = Get-FileLengthSafe -Path $stdoutPath
+            Click-FramebufferPoint @searchFieldPoint
+            Send-HenkaAutomationText -EventPath $automationInputPath -Text 'HenkaHarnessNoMatch'
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath `
+                    -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC hierarchy_search active=1 visible_rows=0\.$' `
+                    -StartingOffset $hierarchySearchOffset -TimeoutMilliseconds 5000)) {
+                throw "The native hierarchy failed to report an empty result for a nonmatching query."
+            }
+            $hierarchySearchOffset = Get-FileLengthSafe -Path $stdoutPath
+            Click-FramebufferPoint @searchClearPoint
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath `
+                    -Pattern '^HENKA_AUTOMATION_DIAGNOSTIC hierarchy_search active=0 visible_rows=(?:[2-9]|[1-9][0-9]+)\.$' `
+                    -StartingOffset $hierarchySearchOffset -TimeoutMilliseconds 5000)) {
+                throw "The packaged editor failed to restore the hierarchy after empty search."
+            }
+            Write-Output "[pass] Packaged hierarchy search preserves selected identity and clears matching and empty results"
             Invoke-PackagedProductGameAuthoringWorkflow `
                 -Handle $mainWindowHandle `
                 -FramebufferWidth $framebufferWidth `

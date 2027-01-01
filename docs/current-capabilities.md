@@ -301,6 +301,12 @@ The Game Authoring path:
 
 Play uses a bounded clone of the Edit baseline, so runtime state cannot leak back into authoring on Stop. Save Play State and Load Play State are explicit operations.
 
+### Saved skeletal slots in Play
+
+For a saved native mesh with a current skin binding, start Play and use the object's **Play saved clip** control or its authored startup clip. To blend, select the destination saved slot (one based), choose the runtime mode, enter a positive duration in **Runtime fade ms** and press **Fade to saved slot**. The destination starts at zero. Step advances the fade while paused. A completed Once clip can fade out from its final pose. An immediate start replaces the runtime player.
+
+The MCP scene summary reports the zero based destination slot, destination phase, elapsed time and duration under `native_play_clip.fade` during a transition. Each activated actor keeps the validated clip set from activation until replacement or Stop. The displayed slot changes when the destination pose commits. Empty slots and overlapping fades are rejected. This operation does not edit keys or create an undo entry. Saving the animation cursor, automatic locomotion and foot locking remain open.
+
 ### Routed project guards and in-world media
 
 - Project-state route guards may require additional explicit same-requester Boolean grants via `runtime_route.<route>.condition_all.<local-key>=true`. All must be present and true in addition to the primary typed condition; undeclared, duplicate/aliased, wrong-type or automatic-once keys are rejected. Both live and staged destination admission recheck the whole gate without changing project state, enabling required packing items without treating optional items as blockers.
@@ -1338,3 +1344,7 @@ The native editor includes positive length-threshold triangle refinement, an exp
 already provide topology-based falloff; wider live soft-transform ergonomics remain
 separate completion work. Symmetric brush options are session-local and saved geometry
 uses the existing native persistence/history contract. Individual graphical acceptance and integrated-candidate validation remain open.
+
+### Controller stride sampling
+
+Native Play carries fractional loop ticks through joint interpolation for both sides of a fade. The stride clock owns those offsets. Integer clip queries remain whole ticks. Use the committed joint palette for spatial observations. This improves straight travel timing but does not constrain feet to surfaces during turns.

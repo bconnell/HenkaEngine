@@ -1396,8 +1396,8 @@ void henka_test_sandbox3d_workspace(void)
         SANDBOX3D_WORKSPACE_PANEL_UTILITY);
     HENKA_TEST_ASSERT(sandbox3d_workspace_panel_allows_dock(&model, SANDBOX3D_WORKSPACE_PANEL_CONTROLS, SANDBOX3D_WORKSPACE_DOCK_RIGHT));
     HENKA_TEST_ASSERT(!sandbox3d_workspace_panel_allows_dock(&model, SANDBOX3D_WORKSPACE_PANEL_CONTROLS, SANDBOX3D_WORKSPACE_DOCK_FLOATING));
-    HENKA_TEST_ASSERT_FLOAT_CLOSE(model.left_dock_width, 320.0f, 0.0001f);
-    HENKA_TEST_ASSERT_FLOAT_CLOSE(model.right_dock_width, 540.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(model.left_dock_width, 280.0f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(model.right_dock_width, 344.0f, 0.0001f);
 
     rect = (henka_ui_rect){16.0f, 16.0f, 312.0f, 470.0f};
     HENKA_TEST_ASSERT(henka_ui_rect_contains(

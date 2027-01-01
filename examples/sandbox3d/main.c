@@ -639,6 +639,7 @@ typedef struct sandbox3d_state
     char native_clip_tick[24];
     char native_clip_move[24];
     char native_play_clip_slot[24];
+    char native_play_clip_fade[24];
     henka_skeletal_playback native_play_clip_mode;
     sandbox3d_uv_drag uv_drag;
     sandbox3d_projection_stroke projection;
@@ -985,6 +986,7 @@ typedef struct sandbox3d_state
     sandbox3d_game_authoring* game_authoring;
     henka_scene_document_id play_prompt_target;
     sandbox3d_scene_name_editor scene_name_editor;
+    char scene_objects_search[HENKA_SCENE_DOCUMENT_MAX_NAME_BYTES];
     sandbox3d_scene_path_editor scene_path_editor;
     const sandbox3d_game_authoring* dialogue_binding_form_owner;
     henka_entity dialogue_binding_form_entity;
@@ -6513,6 +6515,7 @@ static henka_result sandbox3d_replace_scene_document(
     memset(state->scene_transition_target_path, 0,
         sizeof(state->scene_transition_target_path));
     sandbox3d_scene_name_editor_reset(&state->scene_name_editor);
+    memset(state->scene_objects_search, 0, sizeof(state->scene_objects_search));
     sandbox3d_reset_ui_geometry_reports(state);
 
     sandbox3d_game_authoring_destroy(previous_authoring);
@@ -18770,11 +18773,19 @@ static henka_result sandbox3d_mcp_observe_into(
                 if (henka_scene_get_entity_local_bounds(state->scene,entity,&bounds)!=HENKA_SUCCESS ||
                     !sandbox3d_mcp_json_append(writer,
                         ",\"native_play_clip\":{\"slot\":%zu,\"phase_ms\":%llu,\"playing\":%s,"
-                        "\"bounds_center\":[%.9g,%.9g,%.9g],\"bounds_extents\":[%.9g,%.9g,%.9g]}",
+                        "\"bounds_center\":[%.9g,%.9g,%.9g],\"bounds_extents\":[%.9g,%.9g,%.9g]",
                         clip_slot,(unsigned long long)clip_phase,clip_playing?"true":"false",
                         (double)bounds.center.x,(double)bounds.center.y,(double)bounds.center.z,
                         (double)bounds.extents.x,(double)bounds.extents.y,(double)bounds.extents.z))
                     return HENKA_ERROR_LIMIT;
+                sandbox3d_native_fade fade;
+                if (sandbox3d_game_authoring_get_native_fade(state->game_authoring,document_id,&fade) &&
+                    !sandbox3d_mcp_json_append(writer,
+                        ",\"fade\":{\"target_slot\":%zu,\"target_phase_ms\":%llu,\"elapsed_ms\":%llu,\"duration_ms\":%llu}",
+                        fade.target_slot,(unsigned long long)fade.target_phase_ms,
+                        (unsigned long long)fade.elapsed_ms,(unsigned long long)fade.duration_ms))
+                    return HENKA_ERROR_LIMIT;
+                if (!sandbox3d_mcp_json_append(writer,"}")) return HENKA_ERROR_LIMIT;
             }
         }
         authoring_object = sandbox3d_find_authoring_object(state, entity);
@@ -31307,6 +31318,7 @@ static void sandbox3d_draw_scene_objects_panel(
     int text_height_one;
     int scene_name_label_width;
     int scene_name_label_height;
+    int find_label_width = 0, find_label_height = 0;
     int rename_label_width = 0, rename_label_height = 0;
     int page_index_int;
     int page_count_int;
@@ -31320,7 +31332,7 @@ static void sandbox3d_draw_scene_objects_panel(
     henka_ui_rect actions_viewport;
     henka_ui_rect hierarchy_viewport;
     float action_scroll_offset;
-    size_t* row_line_counts;
+    size_t* row_line_counts = NULL;
     sandbox3d_scene_hierarchy_row* hierarchy_rows;
     uint64_t scene_objects_state_signature;
     bool has_selection;
@@ -31366,18 +31378,6 @@ static void sandbox3d_draw_scene_objects_panel(
             "Scene hierarchy could not be projected; the canonical scene remains unchanged.");
         return;
     }
-    row_line_counts = hierarchy_row_count > 0U
-        ? (size_t*)calloc(hierarchy_row_count, sizeof(*row_line_counts))
-        : NULL;
-    if (hierarchy_row_count > 0U && row_line_counts == NULL)
-    {
-        free(hierarchy_rows);
-        sandbox3d_set_status(
-            state,
-            true,
-            "Scene object names could not be laid out; the canonical scene remains unchanged.");
-        return;
-    }
     henka_ui_panel_with_border_mask(
         state->ui,
         panel_bounds,
@@ -31388,7 +31388,6 @@ static void sandbox3d_draw_scene_objects_panel(
             layout,
             SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS));
     sandbox3d_draw_panel_workspace_controls(engine, state, layout, SANDBOX3D_WORKSPACE_PANEL_SCENE_OBJECTS);
-    henka_ui_label(state->ui, panel_bounds.x + 14.0f, panel_bounds.y + 38.0f, 1.0f, "Scene objects");
 
     {
         const size_t scene_count = henka_scene_get_entity_count(state->scene);
@@ -31405,6 +31404,9 @@ static void sandbox3d_draw_scene_objects_panel(
             &scene_name_label_width,
             &scene_name_label_height) != HENKA_SUCCESS ||
         scene_name_label_width <= 0 || scene_name_label_height <= 0 ||
+        henka_ui_measure_text_for_context(state->ui, "Find", 1.0f,
+            &find_label_width, &find_label_height) != HENKA_SUCCESS ||
+        find_label_width <= 0 || find_label_height <= 0 ||
         henka_ui_measure_text_for_context(state->ui, "Rename", 1.0f,
             &rename_label_width, &rename_label_height) != HENKA_SUCCESS ||
         rename_label_width <= 0 || rename_label_height <= 0 ||
@@ -31414,7 +31416,7 @@ static void sandbox3d_draw_scene_objects_panel(
         sandbox3d_editor_layout_scene_objects_regions(
             panel_bounds,
             (float)text_height_one,
-            (float)scene_name_label_width,
+            fmaxf((float)scene_name_label_width, (float)find_label_width),
             (float)rename_label_width,
             state->editor_ui.scene_objects_actions_content_height,
             pager_layout.required_height,
@@ -31429,6 +31431,62 @@ static void sandbox3d_draw_scene_objects_panel(
         return;
     }
     line_height = (float)text_height_one;
+    {
+        bool search_changed = false;
+        const henka_ui_rect search_label = scene_objects_layout.search_label;
+        if (search_label.width > 0.0f)
+        {
+            (void)henka_ui_label(state->ui, search_label.x,
+                search_label.y + (search_label.height - (float)find_label_height) * 0.5f,
+                1.0f, "Find");
+        }
+        layout_result = henka_ui_text_field(
+            state->ui, "scene_objects_search", scene_objects_layout.search_field,
+            state->scene_objects_search, sizeof(state->scene_objects_search),
+            &search_changed);
+        if (henka_ui_button(state->ui, "scene_objects_search_clear",
+                scene_objects_layout.search_clear, "X"))
+        {
+            search_changed = search_changed || state->scene_objects_search[0] != '\0';
+            memset(state->scene_objects_search, 0, sizeof(state->scene_objects_search));
+        }
+        if (search_changed)
+        {
+            state->paging.scene_objects_page = 0;
+        }
+        if (layout_result != HENKA_SUCCESS)
+        {
+            sandbox3d_set_status(state, true, "Scene object search text was not changed.");
+        }
+        layout_result = sandbox3d_scene_hierarchy_projection_filter(
+            state->scene, state->scene_objects_search, hierarchy_rows,
+            &hierarchy_row_count);
+        if (layout_result != HENKA_SUCCESS)
+        {
+            free(hierarchy_rows);
+            sandbox3d_set_status(state, true,
+                "Scene object search could not be applied; the canonical scene remains unchanged.");
+            return;
+        }
+        if (search_changed && scene_objects_geometry_reports_enabled)
+        {
+            printf("HENKA_AUTOMATION_DIAGNOSTIC hierarchy_search active=%u visible_rows=%zu.\n",
+                state->scene_objects_search[0] != '\0' ? 1U : 0U,
+                hierarchy_row_count);
+            fflush(stdout);
+        }
+    }
+    row_line_counts = hierarchy_row_count > 0U
+        ? (size_t*)calloc(hierarchy_row_count, sizeof(*row_line_counts))
+        : NULL;
+    if (hierarchy_row_count > 0U && row_line_counts == NULL)
+    {
+        free(hierarchy_rows);
+        sandbox3d_set_status(
+            state, true,
+            "Scene object names could not be laid out; the canonical scene remains unchanged.");
+        return;
+    }
     if (scene_objects_geometry_reports_enabled &&
         sandbox3d_ui_geometry_report_changed(
             &state->scene_name_editor_report,
@@ -31451,6 +31509,11 @@ static void sandbox3d_draw_scene_objects_panel(
             scene_objects_layout.scene_name_apply.y,
             scene_objects_layout.scene_name_apply.width,
             scene_objects_layout.scene_name_apply.height);
+        printf("HENKA_AUTOMATION_DIAGNOSTIC hierarchy_search_controls field_rect=%.1f,%.1f,%.1f,%.1f clear_rect=%.1f,%.1f,%.1f,%.1f.\n",
+            scene_objects_layout.search_field.x, scene_objects_layout.search_field.y,
+            scene_objects_layout.search_field.width, scene_objects_layout.search_field.height,
+            scene_objects_layout.search_clear.x, scene_objects_layout.search_clear.y,
+            scene_objects_layout.search_clear.width, scene_objects_layout.search_clear.height);
         fflush(stdout);
     }
     if (state->game_authoring != NULL)
@@ -32182,6 +32245,20 @@ static void sandbox3d_draw_scene_objects_panel(
         free(hierarchy_rows);
         sandbox3d_set_status(state, true, "Scene object text has no available row width.");
         return;
+    }
+    if (hierarchy_row_count == 0U && state->scene_objects_search[0] != '\0')
+    {
+        int message_width = 0;
+        int message_height = 0;
+        const char* message = "No matches";
+        if (henka_ui_measure_text_for_context(state->ui, message, 1.0f,
+                &message_width, &message_height) == HENKA_SUCCESS &&
+            (float)message_width <= content_width &&
+            (float)message_height <= hierarchy_viewport.height)
+        {
+            (void)henka_ui_label(state->ui, hierarchy_viewport.x + 4.0f,
+                hierarchy_viewport.y + 4.0f, 1.0f, message);
+        }
     }
     ground_row_index = (size_t)-1;
     for (row_index = 0U; row_index < hierarchy_row_count; ++row_index)
@@ -33861,6 +33938,7 @@ static henka_result sandbox3d_execute_scene_transition(
                 state->audio_authoring_form_initialized = false;
                 state->audio_authoring_form_entity = HENKA_INVALID_ENTITY;
                 sandbox3d_scene_name_editor_reset(&state->scene_name_editor);
+                memset(state->scene_objects_search, 0, sizeof(state->scene_objects_search));
             }
             break;
         case SANDBOX3D_SCENE_TRANSITION_CONFIRMATION_CLOSE:
@@ -43991,8 +44069,6 @@ details_group_physics:
                 (sandbox3d_game_authoring_get_play_state(state->game_authoring)==SANDBOX3D_PLAY_SESSION_RUNNING ||
                  sandbox3d_game_authoring_get_play_state(state->game_authoring)==SANDBOX3D_PLAY_SESSION_PAUSED))
             {
-                if (!state->native_play_clip_slot[0])
-                    (void)snprintf(state->native_play_clip_slot,sizeof(state->native_play_clip_slot),"1");
                 sandbox3d_rig_field(state,flow_desc.bounds,"native_play_clip_slot","Saved clip slot",
                     state->native_play_clip_slot,sizeof(state->native_play_clip_slot));
                 if (sandbox3d_details_flow_next_row(state,flow_desc.bounds,26.0f,1U,&row))
@@ -44021,14 +44097,32 @@ details_group_physics:
                             "Runtime saved clip: %s.",henka_result_to_string(r));
                     }
                 }
+                sandbox3d_rig_field(state,flow_desc.bounds,"native_play_clip_fade","Runtime fade ms",
+                    state->native_play_clip_fade,sizeof(state->native_play_clip_fade));
+                if (sandbox3d_rig_button(state,flow_desc.bounds,"native_play_clip_transition","Fade to saved slot"))
+                {
+                    size_t target;
+                    uint32_t duration;
+                    const henka_result r=sandbox3d_clip_parse_slot(state->native_play_clip_slot,&target) &&
+                        sandbox3d_rig_uint(state->native_play_clip_fade,&duration)?
+                        sandbox3d_game_authoring_transition_native_clip(state->game_authoring,authored_document_id,
+                            target,state->native_play_clip_mode,duration):HENKA_ERROR_INVALID_ARGUMENT;
+                    sandbox3d_set_statusf(state,r!=HENKA_SUCCESS,true,
+                        "Runtime clip fade: %s.",henka_result_to_string(r));
+                }
                 size_t slot;uint64_t phase;bool playing;
                 if (sandbox3d_game_authoring_get_native_clip_state(state->game_authoring,authored_document_id,
                         &slot,&phase,&playing)==HENKA_SUCCESS &&
                     sandbox3d_details_flow_next_row(state,flow_desc.bounds,22.0f,1U,&row))
                 {
                     char text[96];
-                    (void)snprintf(text,sizeof(text),"Slot %zu | %llu ms | %s",slot+1U,
-                        (unsigned long long)phase,playing?"active":"complete");
+                    sandbox3d_native_fade fade;
+                    if (sandbox3d_game_authoring_get_native_fade(state->game_authoring,authored_document_id,&fade))
+                        (void)snprintf(text,sizeof(text),"Slot %zu to %zu | %llu/%llu ms",slot+1U,
+                            fade.target_slot+1U,(unsigned long long)fade.elapsed_ms,(unsigned long long)fade.duration_ms);
+                    else
+                        (void)snprintf(text,sizeof(text),"Slot %zu | %llu ms | %s",slot+1U,
+                            (unsigned long long)phase,playing?"active":"complete");
                     (void)henka_ui_label(state->ui,row.x,row.y+4.0f,0.8f,text);
                 }
             }
@@ -55555,6 +55649,9 @@ int main(int argc, char** argv)
         }
     }
     memset(&state, 0, sizeof(state));
+    /* Empty text is a valid intermediate edit. Never reseed a focused field. */
+    memcpy(state.native_play_clip_slot,"1",sizeof("1"));
+    memcpy(state.native_play_clip_fade,"250",sizeof("250"));
     {
         char diagnostics_value[8];
         state.game_authoring_layout_diagnostics_enabled =

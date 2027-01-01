@@ -158,17 +158,31 @@ disconnected selections, including faces that share an existing edge or meet
 at a vertex. Duplicate, non-planar, invalid, and capacity-invalid selections
 fail without changing the committed source.
 
+Native single-face, connected-region, loose-edge, compatible interior-edge
+and boundary-edge/chain extrusions preserve source/cap UVs and derive new
+wall charts from the authoritative source edge and measured extrusion
+displacement. Skewed edges retain longitudinal and perpendicular distances.
+A collapsed source edge instead produces an independent local metre-space
+wall chart. Unrepresentable charts fail transactionally. This avoids zero-area
+wall UVs without changing existing cap texture placement or explicit source
+edge metadata. Triangle-fan mapping remains a separate authoring contract.
+
 Face inset supports one or a bounded selection of simple planar faces. The
 selection may be disconnected or may contain faces sharing exactly one
 complete existing edge. Each selected face produces a deterministic inner
-face and surrounding ring on one candidate mesh. Vertex-only contact,
+face and surrounding ring on one candidate mesh. Inner per-corner UVs
+contract about the source chart center using the same factor as the geometry,
+while ring outer corners preserve their original UVs. Affine chart density
+and independent neighboring face seams remain intact instead of collapsing
+the ring or stretching the inner chart. Vertex-only contact,
 ambiguous multi-edge sharing, duplicate, invalid, and capacity-invalid
 selections fail without changing the committed topology or selection state.
 
 Face bevel supports one or a bounded selection of simple planar faces. The
 selection may be disconnected or may contain faces sharing exactly one
 complete existing edge. Each selected face produces a deterministic planar
-bevel ring on one candidate mesh, and Apply selects the resulting bevel faces
+bevel ring on one candidate mesh using the same corrected inset chart mapping,
+and Apply selects the resulting bevel faces
 in Face mode. Vertex-only contact, ambiguous multi-edge sharing, duplicate,
 invalid, and capacity-invalid selections fail without changing the committed
 topology or selection state.
@@ -1012,7 +1026,7 @@ general remeshing and broad visual/usability acceptance remain separate work.
 
 ### Native primitive face topology
 
-The editor creates cones with longitudinal quad bands and a true shared apex, which uses triangles rather than degenerate collapsed quads. The public ring-count constructor lets callers select the axial density; the legacy minimal cone constructor remains available. Flat vessel, cone, tree and grass caps use shared quad-dominant planar closures. Box, plane, grid, tube, torus and cubed sphere retain their authored quads; cylinder caps remain logical polygons, and UV sphere and capsule retain real pole triangles. Rendering may triangulate these polygons internally, but selection continues to use the original face IDs. Existing baked sources are not silently retopologized.
+The editor creates cones with longitudinal quad bands and a true shared apex, which uses triangles rather than degenerate collapsed quads. The public ring-count constructor lets callers select the axial density; the legacy minimal cone constructor remains available. Flat vessel, cone, tree and grass caps use shared quad-dominant planar closures. Box, plane, grid, tube, torus and cubed sphere retain their authored quads; cylinder caps remain logical polygons, and UV sphere and capsule retain real pole triangles. Rendering may triangulate these polygons internally, but selection continues to use the original face IDs. Existing baked sources are not silently retopologized. Newly created native XZ planes use a +Y front face, matching the runtime plane and native grid. Existing stored sheets retain their original winding, and intentional underside-facing sheets can be authored by explicitly flipping the face. Vertex and undirected edge identities and UV correspondence are preserved during new plane construction. Signed extrusion follows the authored normal in either orientation.
 
 ### Staged native procedural vegetation
 

@@ -543,47 +543,7 @@ henka_result sandbox3d_scene_document_bridge_overlay_material(
     const henka_scene_document_renderer* renderer,
     henka_material* in_out_material)
 {
-    if (renderer == NULL || in_out_material == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
-    in_out_material->type = renderer->material_type;
-    in_out_material->base_color_uv_set = renderer->base_color_uv_set;
-    in_out_material->normal_uv_set = renderer->normal_uv_set;
-    in_out_material->metallic_roughness_uv_set = renderer->metallic_roughness_uv_set;
-    in_out_material->occlusion_uv_set = renderer->occlusion_uv_set;
-    in_out_material->emissive_uv_set = renderer->emissive_uv_set;
-    in_out_material->transmission_uv_set = renderer->transmission_uv_set;
-    in_out_material->thickness_uv_set = renderer->thickness_uv_set;
-    in_out_material->base_color = renderer->base_color;
-    in_out_material->metallic = renderer->metallic;
-    in_out_material->roughness = renderer->roughness;
-    in_out_material->emissive_color = renderer->emissive;
-    in_out_material->emissive_strength = renderer->emissive_strength;
-    in_out_material->specular_factor = renderer->specular_factor;
-    in_out_material->specular_color = renderer->specular_color;
-    in_out_material->ior = renderer->ior;
-    in_out_material->transmission = renderer->transmission;
-    in_out_material->thickness = renderer->thickness;
-    in_out_material->attenuation_distance = renderer->attenuation_distance;
-    in_out_material->attenuation_color = renderer->attenuation_color;
-    in_out_material->subsurface = renderer->subsurface;
-    in_out_material->subsurface_color = renderer->subsurface_color;
-    in_out_material->normal_scale = renderer->normal_scale;
-    in_out_material->occlusion_strength = renderer->occlusion_strength;
-    in_out_material->clearcoat = renderer->clearcoat;
-    in_out_material->clearcoat_roughness = renderer->clearcoat_roughness;
-    in_out_material->alpha_cutoff = renderer->alpha_cutoff;
-    in_out_material->alpha_mode = renderer->alpha_mode;
-    in_out_material->use_texture = renderer->use_texture;
-    in_out_material->use_lighting = renderer->use_lighting;
-    in_out_material->depth_test = renderer->depth_test;
-    in_out_material->double_sided = renderer->double_sided;
-    in_out_material->cast_shadows = renderer->cast_shadows;
-    in_out_material->receive_shadows = renderer->receive_shadows;
-    in_out_material->sheen_color = renderer->sheen_color;
-    in_out_material->sheen_roughness = renderer->sheen_roughness;
-    return HENKA_SUCCESS;
+    return henka_scene_document_overlay_material_values(renderer,in_out_material);
 }
 
 henka_result sandbox3d_scene_document_bridge_apply_project_texture_overrides(

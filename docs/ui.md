@@ -257,6 +257,12 @@ With the workspace visible:
 
 `Reset Layout` restores the default topology, redocks detached panels, restores default presentation state, and preserves valid named layout slots.
 
+Fresh and reset workspaces request 280 logical pixels for the left dock and
+344 for the right. The responsive layout can reduce these widths to preserve
+Scene View space on smaller windows. Saved custom widths and layout slots
+remain authoritative on ordinary reopen. Text, hit targets, and UI scale
+options are unchanged.
+
 ## Panels
 
 ### Tools
@@ -291,6 +297,14 @@ The Scene Objects panel can:
 - show hidden state;
 - select one logical object at a time;
 - page through the list in short docks;
+- type a name fragment in **Find** to filter the hierarchy while keeping
+  matching owners and their visible ancestor chains in canonical order;
+  **X** clears the transient filter. Matching folds ASCII case and preserves
+  exact non-ASCII UTF-8 bytes. Search is not a scene edit and does not change
+  existing selection or persisted identities. The hierarchy projection visits each live entity once in canonical
+  sibling order and retains only active ancestor inclusion flags, without
+  recursive call-stack growth. A failed projection does not publish partial
+  rows.
 - stay aligned with scene tags and bounds.
 
 ### Asset Browser

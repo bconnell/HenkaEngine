@@ -12,6 +12,7 @@
 #include "scene_document_bridge.h"
 
 #include <henka/dialogue.h>
+#include <henka/skeletal_player.h>
 #include <henka/scene_behavior_runtime.h>
 #include <henka/math.h>
 #include <henka/assets.h>
@@ -159,6 +160,46 @@ henka_result sandbox3d_play_session_set_input_context(
  * ID zero retains historical free-fly/world-relative behavior. */
 henka_result sandbox3d_play_session_set_player_controller(
     sandbox3d_play_session* session, henka_scene_document_id id, float eye_height);
+/* Resolved physics motion, never requested input. Forward and right use
+ * the same yaw basis as movement for the player and world axes otherwise.
+ * Speed is uncapped, in world units per second. */
+typedef struct sandbox3d_character_motion
+{
+    henka_vec3 velocity;
+    henka_vec3 ground_normal;
+    double forward_speed;
+    double right_speed;
+    double planar_speed;
+    double grounded_distance;
+    double travel_heading;
+    uint64_t fixed_tick;
+    bool grounded;
+} sandbox3d_character_motion;
+
+henka_result sandbox3d_play_session_get_character_motion(
+    const sandbox3d_play_session* session,henka_scene_document_id id,
+    sandbox3d_character_motion* out);
+
+/* One clock per activated controller. Bind after activation or a hard cut.
+ * Supply the distance in world units per loop for stride clips and zero
+ * for ordinary timed clips. Advance exactly once per completed fixed tick.
+ * The caller owns the player, clips and output pose. */
+typedef struct sandbox3d_stride_clock
+{
+    const sandbox3d_play_session* owner;
+    uint64_t activation;
+    henka_scene_document_id actor;
+    uint64_t fixed_tick;
+    double active_fraction;
+    double incoming_fraction;
+} sandbox3d_stride_clock;
+
+henka_result sandbox3d_play_session_bind_stride(const sandbox3d_play_session* session,
+    henka_scene_document_id actor,sandbox3d_stride_clock* clock);
+henka_result sandbox3d_play_session_advance_stride(const sandbox3d_play_session* session,
+    sandbox3d_stride_clock* clock,henka_skeletal_player* player,
+    double active_distance,double incoming_distance,henka_skeleton_pose* out);
+
 /* Unbound returns ID zero and preserves the caller eye (legacy camera).
  * Failure also preserves the eye and clears the returned ID. */
 henka_result sandbox3d_play_session_get_player_eye(

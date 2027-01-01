@@ -40,7 +40,20 @@ henka_result henka_skeletal_player_seek(henka_skeletal_player* player,uint64_t t
 henka_result henka_skeletal_player_transition(henka_skeletal_player* player,
     const henka_skeletal_clip* incoming,henka_skeletal_playback mode,uint64_t tick,
     uint64_t fade_duration,henka_skeleton_pose* out);
+/* Advance clip phases independently from the blend clock. For example,
+ * a planted stride can hold at zero elapsed while idle and its fade advance.
+ * Incoming and fade ticks are ignored outside a transition. Pausing freezes
+ * all clocks. The ordinary advance operation supplies equal ticks to all. */
+henka_result henka_skeletal_player_advance_clocks(henka_skeletal_player* player,
+    uint64_t active_ticks,uint64_t incoming_ticks,uint64_t fade_ticks,henka_skeleton_pose* out);
 henka_result henka_skeletal_player_advance(henka_skeletal_player* player,uint64_t elapsed,
     henka_skeleton_pose* out);
+
+/* Fractions are caller-owned offsets in [0,1) for the resulting loop phases
+ * before fade promotion. Pass zero for absent and non-looping clips. Retain
+ * the offsets when paused. Integer sample/seek APIs use whole ticks only. */
+henka_result henka_skeletal_player_advance_subticks(henka_skeletal_player* player,
+    uint64_t active_ticks,uint64_t incoming_ticks,uint64_t fade_ticks,
+    double active_fraction,double incoming_fraction,henka_skeleton_pose* out);
 
 #endif

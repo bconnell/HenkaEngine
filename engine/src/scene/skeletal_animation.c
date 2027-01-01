@@ -268,13 +268,15 @@ static bool skeletal_local_tick(const henka_skeletal_clip* clip,uint64_t tick,
 /* The two sorted-track cursors skip whole keyed intervals by binary search.
  * Unkeyed joints never search the key table. */
 static henka_transform skeletal_sample_joint(const henka_skeletal_clip* clip,
-    uint32_t bone,uint32_t tick,size_t* cursor)
+    uint32_t bone,uint32_t tick,double fraction,size_t* cursor)
 {
     const size_t start=*cursor;
     if (start==clip->count || clip->keys[start].bone!=bone)
         return clip->skeleton.bones[bone].rest;
     const size_t end=skeletal_lower_bound(clip,bone+1U,0U);
-    const size_t right=skeletal_lower_bound(clip,bone,tick);
+    size_t right=skeletal_lower_bound(clip,bone,tick);
+    /* Keep the fractional part separate even near UINT32_MAX. */
+    if (fraction>0.0 && right<end && clip->keys[right].tick==tick) ++right;
     *cursor=end;
     if (right==start) return clip->keys[start].local;
     if (right==end) return clip->keys[end-1U].local;
@@ -282,11 +284,12 @@ static henka_transform skeletal_sample_joint(const henka_skeletal_clip* clip,
     const henka_skeletal_key* a=&clip->keys[right-1U];
     const henka_skeletal_key* b=&clip->keys[right];
     return a->interpolation==HENKA_SKELETAL_STEP?a->local:
-        skeletal_mix(a->local,b->local,(double)(tick-a->tick)/(double)(b->tick-a->tick));
+        skeletal_mix(a->local,b->local,((double)(tick-a->tick)+fraction)/(double)(b->tick-a->tick));
 }
 
 static henka_result skeletal_sample_owned(const henka_skeletal_clip* a,uint32_t tick_a,
-    const henka_skeletal_clip* b,uint32_t tick_b,double remaining,double weight,henka_skeleton_pose* out)
+    const henka_skeletal_clip* b,uint32_t tick_b,double fraction_a,double fraction_b,
+    double remaining,double weight,henka_skeleton_pose* out)
 {
     /* All inputs have been checked and the clips own validated immutable
      * rigs and keys. There is no fallible operation after the output
@@ -304,10 +307,10 @@ static henka_result skeletal_sample_owned(const henka_skeletal_clip* a,uint32_t 
     size_t cursor_a=0U,cursor_b=0U;
     for (size_t i=0U;i<count;++i)
     {
-        const henka_transform first=skeletal_sample_joint(a,(uint32_t)i,tick_a,&cursor_a);
+        const henka_transform first=skeletal_sample_joint(a,(uint32_t)i,tick_a,fraction_a,&cursor_a);
         if (b)
         {
-            const henka_transform second=skeletal_sample_joint(b,(uint32_t)i,tick_b,&cursor_b);
+            const henka_transform second=skeletal_sample_joint(b,(uint32_t)i,tick_b,fraction_b,&cursor_b);
             local[i]=skeletal_mix_weights(first,second,remaining,weight);
         }
         else local[i]=first;
@@ -327,20 +330,25 @@ henka_result henka_skeletal_clip_sample(const henka_skeletal_clip* clip,uint64_t
     uint32_t local;
     if (!out || !skeletal_local_tick(clip,tick,playback,&local))
         return HENKA_ERROR_INVALID_ARGUMENT;
-    return skeletal_sample_owned(clip,local,NULL,0U,1.0,0.0,out);
+    return skeletal_sample_owned(clip,local,NULL,0U,0.0,0.0,1.0,0.0,out);
 }
 
 henka_result henka_skeletal_sample_pair_owned(const henka_skeletal_clip* a,uint64_t tick_a,
     henka_skeletal_playback mode_a,const henka_skeletal_clip* b,uint64_t tick_b,
-    henka_skeletal_playback mode_b,uint64_t elapsed,uint64_t duration,henka_skeleton_pose* out)
+    henka_skeletal_playback mode_b,double fraction_a,double fraction_b,
+    uint64_t elapsed,uint64_t duration,henka_skeleton_pose* out)
 {
     uint32_t local_a,local_b;
-    if (!out || !duration || elapsed>duration ||
-        !skeletal_local_tick(a,tick_a,mode_a,&local_a) ||
-        !skeletal_local_tick(b,tick_b,mode_b,&local_b) ||
+    if (!out || !isfinite(fraction_a) || fraction_a<0.0 || fraction_a>=1.0 ||
+        !isfinite(fraction_b) || fraction_b<0.0 || fraction_b>=1.0 ||
+        (fraction_a!=0.0 && mode_a!=HENKA_SKELETAL_LOOP) ||
+        (fraction_b!=0.0 && (!b || mode_b!=HENKA_SKELETAL_LOOP)) ||
+        !skeletal_local_tick(a,tick_a,mode_a,&local_a)) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!b) return skeletal_sample_owned(a,local_a,NULL,0U,fraction_a,0.0,1.0,0.0,out);
+    if (!duration || elapsed>duration || !skeletal_local_tick(b,tick_b,mode_b,&local_b) ||
         !henka_skeletal_clips_match_owned(a,b)) return HENKA_ERROR_INVALID_ARGUMENT;
     /* Subtract in ticks before either fraction rounds to one. */
-    return skeletal_sample_owned(a,local_a,b,local_b,
+    return skeletal_sample_owned(a,local_a,b,local_b,fraction_a,fraction_b,
         (double)(duration-elapsed)/(double)duration,(double)elapsed/(double)duration,out);
 }
 

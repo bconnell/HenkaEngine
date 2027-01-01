@@ -3176,6 +3176,28 @@ henka_result henka_scene_get_entity_child_at_index(
     return HENKA_SUCCESS;
 }
 
+henka_result henka_scene_get_entity_next_sibling(
+    const henka_scene* scene,
+    henka_entity entity,
+    henka_entity* out_next)
+{
+    const henka_scene_entity_record* record;
+    const henka_scene_entity_record* next;
+    if (out_next == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_next = HENKA_INVALID_ENTITY;
+    record = henka_scene_get_entity_record_const(scene, entity);
+    if (record == NULL) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (record->next_sibling == HENKA_INVALID_ENTITY) return HENKA_SUCCESS;
+    next = henka_scene_get_entity_record_const(scene, record->next_sibling);
+    if (next == NULL || next->parent != record->parent ||
+        next->previous_sibling != entity)
+    {
+        return HENKA_ERROR_INVALID_STATE;
+    }
+    *out_next = record->next_sibling;
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_scene_get_entity_mesh(const henka_scene* scene, henka_entity entity, henka_mesh** out_mesh)
 {
     const henka_scene_entity_record* record;

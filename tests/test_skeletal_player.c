@@ -49,6 +49,19 @@ static bool test_clocks(void)
     CHECK(henka_skeletal_player_seek(&p,125U,&pose)==HENKA_SUCCESS && !p.playing);
     CHECK(close_to(pose.local[0].position.x,1.25f));
     CHECK(henka_skeletal_player_start(&p,clip,HENKA_SKELETAL_LOOP,900U,true,&pose)==HENKA_SUCCESS);
+    henka_skeletal_player sub=p;
+    CHECK(henka_skeletal_player_advance_subticks(&sub,100,0,0,.5,0,&pose)==HENKA_SUCCESS);
+    CHECK(sub.active_phase==0 && close_to(pose.local[0].position.x,.005f));
+    CHECK(henka_skeletal_player_advance_subticks(&sub,5,0,0,NAN,0,&pose)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_skeletal_player_advance_subticks(&sub,5,0,0,0,.5,&pose)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(sub.active_phase==0 && close_to(pose.local[0].position.x,.005f));
+    CHECK(henka_skeletal_player_transition(&sub,clip,HENKA_SKELETAL_LOOP,100,10,&pose)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_player_advance_subticks(&sub,0,0,5,.25,.75,&pose)==HENKA_SUCCESS);
+    CHECK(close_to(pose.local[0].position.x,.505f));
+    CHECK(henka_skeletal_player_advance_subticks(&sub,0,0,5,.25,1,&pose)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(sub.fade_elapsed==5 && close_to(pose.local[0].position.x,.505f));
+    CHECK(henka_skeletal_player_advance_subticks(&sub,0,0,5,.25,.75,&pose)==HENKA_SUCCESS);
+    CHECK(!sub.incoming && close_to(pose.local[0].position.x,1.0075f));
     CHECK(henka_skeletal_player_advance(&p,UINT64_MAX,&pose)==HENKA_SUCCESS);
     CHECK(p.active_phase==(900U+UINT64_MAX%1000U)%1000U && p.playing);
     CHECK(close_to(pose.local[0].position.x,(float)p.active_phase/100.0f));
@@ -77,6 +90,21 @@ static bool test_transitions(void)
     CHECK(!p.incoming && pose.local[0].position.x==0.0f);
     CHECK(henka_skeletal_player_transition(&p,second,HENKA_SKELETAL_CLAMP,0U,1000U,&pose)==HENKA_SUCCESS);
     CHECK(p.incoming==second && p.fade_elapsed==0U && pose.local[0].position.x==0.0f);
+    /* A stationary stride must not advance simply because time passes.
+     * The incoming idle and the crossfade each have their own clock. */
+    henka_skeletal_player held=p;
+    henka_skeleton_pose sample={0};
+    CHECK(henka_skeletal_player_advance_clocks(&held,0U,250U,500U,&sample)==HENKA_SUCCESS);
+    CHECK(held.active_phase==0U && held.incoming_phase==250U && held.fade_elapsed==500U);
+    CHECK(close_to(sample.local[0].position.x,51.25f));
+    CHECK(henka_skeletal_player_set_playing(&held,false)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_player_advance_clocks(&held,UINT64_MAX,UINT64_MAX,UINT64_MAX,&sample)==HENKA_SUCCESS);
+    CHECK(held.active_phase==0U && held.incoming_phase==250U && held.fade_elapsed==500U);
+    CHECK(henka_skeletal_player_set_playing(&held,true)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_player_advance_clocks(&held,0U,0U,UINT64_MAX,&sample)==HENKA_SUCCESS);
+    CHECK(!held.incoming && held.active==second && held.active_phase==250U);
+    CHECK(close_to(sample.local[0].position.x,102.5f));
+    henka_skeleton_pose_destroy(&sample);
     const henka_transform* before_pose=pose.local;
     henka_skeleton_pose empty={0};
     henka_memory_test_fail_after(0U);
