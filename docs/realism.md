@@ -127,6 +127,18 @@ current capture and blending contract.
 
 The current probe system is a bounded local approximation. Production probe grids remain future work.
 
+The six cubemap faces are temporary views of the scene, not owners of the
+presented temporal camera or scene identity. A successful local-probe
+publication invalidates valid presentation history once, and an authored
+scene change still invalidates its own history. A failed or skipped capture
+does not publish new history state. The native sky regression covers
+successive probe publication, stable history after capture, and recapture
+after an authored probe edit. In a local software-rendered holdout, single-
+and four-probe sequences produced 22 pixel-identical baseline and corrected
+frames while removing redundant per-face invalidations. This does not imply
+continuous history accumulation for moving authored objects or hardware
+visual acceptance.
+
 ### Shadows
 
 Current shadow foundations include:

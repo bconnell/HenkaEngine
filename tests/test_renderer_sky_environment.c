@@ -700,6 +700,65 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             bright[0]<=dark[0]+40U || bright[1]<=dark[1]+40U || bright[2]<=dark[2]+40U)
             goto cleanup;
     }
+    failure = "reflection probe publication owns one presentation invalidation";
+    {
+        henka_engine_diagnostics previous = {0}, current = {0};
+        uint32_t probe_ids[4] = {0};
+        henka_scene_reflection_probe_desc probe = {
+            {0.0f,0.0f,-4.0f},{5.0f,5.0f,5.0f},1.0f,true,true};
+        /* The actual HDR sky above supplies the capture source. Warm the
+         * current camera before adding the four probes in one scene change. */
+        if (!render_sky_sample(engine->renderer,scene,sample,&ibl_ready) ||
+            !render_sky_sample(engine->renderer,scene,sample,&ibl_ready) ||
+            !ibl_ready || henka_engine_get_diagnostics(engine,&previous) != HENKA_SUCCESS ||
+            !previous.rendered_temporal_history_valid)
+            goto cleanup;
+        for (size_t i=0U;i<sizeof(probe_ids)/sizeof(probe_ids[0]);++i)
+        {
+            probe.position.x=(float)i*0.6f-1.0f;
+            if (henka_scene_add_reflection_probe(scene,probe,&probe_ids[i]) != HENKA_SUCCESS)
+                goto cleanup;
+        }
+        for (size_t i=0U;i<sizeof(probe_ids)/sizeof(probe_ids[0]);++i)
+        {
+            if (!render_sky_sample(engine->renderer,scene,sample,&ibl_ready) ||
+                henka_engine_get_diagnostics(engine,&current) != HENKA_SUCCESS ||
+                !ibl_ready || current.rendered_reflection_probe_capture_generation !=
+                    previous.rendered_reflection_probe_capture_generation+1U ||
+                current.rendered_reflection_probe_capture_failure_count != 0U ||
+                current.rendered_temporal_invalidation_count <= previous.rendered_temporal_invalidation_count ||
+                current.rendered_temporal_invalidation_count-previous.rendered_temporal_invalidation_count >
+                    (i==0U?2U:1U))
+                goto cleanup;
+            previous=current;
+        }
+        /* No recapture on a stable scene. The real jitter path can resume
+         * once and its subsequent history resolves must stay available. */
+        if (!render_sky_sample(engine->renderer,scene,sample,&ibl_ready) ||
+            henka_engine_get_diagnostics(engine,&current) != HENKA_SUCCESS ||
+            current.rendered_reflection_probe_capture_generation != previous.rendered_reflection_probe_capture_generation ||
+            current.rendered_temporal_invalidation_count-previous.rendered_temporal_invalidation_count > 1U)
+            goto cleanup;
+        previous=current;
+        if (!render_sky_sample(engine->renderer,scene,sample,&ibl_ready) ||
+            henka_engine_get_diagnostics(engine,&current) != HENKA_SUCCESS ||
+            current.rendered_reflection_probe_capture_generation != previous.rendered_reflection_probe_capture_generation ||
+            current.rendered_temporal_invalidation_count != previous.rendered_temporal_invalidation_count ||
+            current.rendered_temporal_resolve_count <= previous.rendered_temporal_resolve_count)
+            goto cleanup;
+        previous=current;
+        /* A real authored probe edit must still invalidate presentation and
+         * recapture; recursive faces alone cannot inflate the reset count. */
+        probe.position.x=0.25f;
+        if (henka_scene_update_reflection_probe(scene,probe_ids[0],probe) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer,scene,sample,&ibl_ready) ||
+            henka_engine_get_diagnostics(engine,&current) != HENKA_SUCCESS ||
+            current.rendered_reflection_probe_capture_generation != previous.rendered_reflection_probe_capture_generation+1U ||
+            current.rendered_reflection_probe_capture_failure_count != 0U ||
+            current.rendered_temporal_invalidation_count <= previous.rendered_temporal_invalidation_count ||
+            current.rendered_temporal_invalidation_count-previous.rendered_temporal_invalidation_count > 2U)
+            goto cleanup;
+    }
     context->passed = 1;
 
 cleanup:

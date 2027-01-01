@@ -7215,7 +7215,7 @@ prefilter_restore:
     return success;
 }
 
-static void henka_opengl_capture_next_reflection_probe(
+static bool henka_opengl_capture_next_reflection_probe(
     struct henka_renderer* renderer,
     const henka_scene* scene)
 {
@@ -7258,12 +7258,12 @@ static void henka_opengl_capture_next_reflection_probe(
 
     if (renderer == NULL || renderer->backend_state == NULL || scene == NULL)
     {
-        return;
+        return false;
     }
     state = (henka_opengl_renderer_state*)renderer->backend_state;
     if (state->reflection_probe_capture_active || !state->ibl_ready)
     {
-        return;
+        return false;
     }
     for (offset = 0U; offset < HENKA_SCENE_MAX_REFLECTION_PROBES; ++offset)
     {
@@ -7291,7 +7291,7 @@ static void henka_opengl_capture_next_reflection_probe(
         (probe_index + 1U) % HENKA_SCENE_MAX_REFLECTION_PROBES;
     if (probe_index == UINT32_MAX)
     {
-        return;
+        return false;
     }
     if (!henka_opengl_ensure_reflection_probe_target(state) ||
         !henka_opengl_allocate_reflection_probe_cube(
@@ -7311,7 +7311,7 @@ static void henka_opengl_capture_next_reflection_probe(
         }
         if (state->reflection_probe_capture_failure_count < UINT32_MAX)
             ++state->reflection_probe_capture_failure_count;
-        return;
+        return false;
     }
 
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_framebuffer);
@@ -7453,6 +7453,7 @@ static void henka_opengl_capture_next_reflection_probe(
         if (state->reflection_probe_capture_failure_count < UINT32_MAX)
             ++state->reflection_probe_capture_failure_count;
     }
+    return success;
 }
 
 static bool henka_opengl_material_batch_compatible(
@@ -7838,19 +7839,24 @@ henka_result henka_opengl_renderer_draw_scene(
             return HENKA_ERROR_LIMIT;
         }
     }
-    scene_identity_changed = state->previous_scene_valid &&
-        state->previous_scene != scene;
-    scene_content_changed =
-        henka_temporal_history_requires_scene_reset(
-            state->previous_scene_valid,
-            scene_identity_changed,
-            state->previous_scene_content_revision,
-            scene->content_revision);
-    if (scene_content_changed)
+    /* A probe face uses a temporary camera/scene view. It does not own
+     * the presented scene identity or the temporal camera history. */
+    if (!state->reflection_probe_capture_active)
     {
-        henka_opengl_invalidate_temporal_history(
-            state,
-            scene_identity_changed ? "scene identity changed" : "scene content changed");
+        scene_identity_changed = state->previous_scene_valid &&
+            state->previous_scene != scene;
+        scene_content_changed =
+            henka_temporal_history_requires_scene_reset(
+                state->previous_scene_valid,
+                scene_identity_changed,
+                state->previous_scene_content_revision,
+                scene->content_revision);
+        if (scene_content_changed)
+        {
+            henka_opengl_invalidate_temporal_history(
+                state,
+                scene_identity_changed ? "scene identity changed" : "scene content changed");
+        }
     }
     state->reflection_probe_enabled_count = 0U;
     state->reflection_probe_captured_count = 0U;
@@ -8032,7 +8038,16 @@ henka_result henka_opengl_renderer_draw_scene(
             }
             if (policy.use_scene_environment)
             {
-                henka_opengl_capture_next_reflection_probe(renderer, scene);
+                /* A newly published probe can change surface radiance.
+                 * Reset valid presentation history once after publication,
+                 * not once per temporary cube face. Do not repeat an
+                 * authoritative scene reset that already invalidated it. */
+                if (henka_opengl_capture_next_reflection_probe(renderer, scene) &&
+                    state->temporal_history_valid)
+                {
+                    henka_opengl_invalidate_temporal_history(
+                        state, "reflection probe published");
+                }
                 henka_opengl_draw_environment(
                     state, renderer, scene,
                     scene_viewport.width, scene_viewport.height);
@@ -8055,6 +8070,7 @@ henka_result henka_opengl_renderer_draw_scene(
     projection =
         henka_camera_get_projection_matrix(&scene->camera);
     view = henka_camera_get_view_matrix(&scene->camera);
+    if (!state->reflection_probe_capture_active)
     {
         temporal_camera_motion_valid =
             state->previous_cut_camera_valid &&
@@ -8130,7 +8146,8 @@ henka_result henka_opengl_renderer_draw_scene(
             temporal_camera_motion.projection_delta);
         henka_opengl_invalidate_temporal_history(state, cut_reason);
     }
-    if (!state->previous_view_projection_valid)
+    if (!state->reflection_probe_capture_active &&
+        !state->previous_view_projection_valid)
         state->previous_view_projection = current_view_projection;
     henka_opengl_prepare_transparent_sort(state, scene, view);
     g_gl.ActiveTexture(GL_TEXTURE0);

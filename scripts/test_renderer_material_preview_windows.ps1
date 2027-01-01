@@ -75,7 +75,7 @@ function Test-RendererMaterialPreviewContract {
         'if\s*\(\s*policy\.use_scene_lighting\s*\)\s*\{\s*for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*HENKA_SCENE_MAX_LOCAL_LIGHTS\s*;\s*\+\+i\s*\)\s*if\s*\(\s*scene->local_light_active\[i\]\s*&&\s*scene->local_lights\[i\]\.enabled\s*\)\s*\+\+enabled_lights\s*;\s*for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*scene->extended_lights\.count\s*;',
         'if\s*\(\s*policy\.use_scene_lighting\s*\)\s*\{\s*for\s*\(\s*size_t\s+i\s*=\s*0\s*;\s*i\s*<\s*HENKA_SCENE_MAX_LOCAL_LIGHTS\s*\+\s*scene->extended_lights\.count\s*;\s*\+\+i\s*\)\s*\{\s*const\s+henka_scene_light_desc\s*\*\s*light\s*=\s*NULL\s*;',
         'use_reflection_probe\s*=\s*policy\.use_scene_environment\s*&&',
-        'if\s*\(\s*policy\.use_scene_environment\s*\)\s*\{\s*henka_opengl_capture_next_reflection_probe\s*\(\s*renderer\s*,\s*scene\s*\)\s*;',
+        'if\s*\(\s*policy\.use_scene_environment\s*\)\s*\{\s*(?:/\*[\s\S]*?\*/\s*)?if\s*\(\s*henka_opengl_capture_next_reflection_probe\s*\(\s*renderer\s*,\s*scene\s*\)\s*&&\s*state->temporal_history_valid\s*\)\s*\{\s*henka_opengl_invalidate_temporal_history\s*\(\s*state\s*,\s*"reflection probe published"\s*\)\s*;',
         '"useEnvironment"\s*,\s*policy\.use_scene_environment\s*&&',
         '"useEnvironmentTexture"\s*,\s*policy\.use_scene_environment\s*&&',
         '"useIBL"\s*,\s*policy\.use_scene_environment\s*&&'
@@ -113,6 +113,25 @@ foreach ($guard in $guards) {
         $guard.Index, $guard.Value.Replace('policy.use_scene_lighting', 'true'))
     $negativeMissing = Test-RendererMaterialPreviewContract -PolicySource $policySource -DrawSource $edited
     if ($negativeMissing.Count -eq 0) { throw 'An unguarded scene-light path unexpectedly passed.' }
+}
+
+# Probe publication is still exclusively a Rendered scene-environment path.
+# Success and valid-history guards are separate: do not invalidate if capture
+# is skipped, fails, or an authoritative scene reset already invalidated history.
+$probeBranch = [regex]::Match($drawSource,
+    'if\s*\(\s*policy\.use_scene_environment\s*\)\s*\{\s*(?:/\*[\s\S]*?\*/\s*)?if\s*\(\s*henka_opengl_capture_next_reflection_probe\s*\(\s*renderer\s*,\s*scene\s*\)\s*&&\s*state->temporal_history_valid\s*\)')
+if (-not $probeBranch.Success) { throw 'Expected a guarded probe-publication branch.' }
+foreach ($omission in @(
+    @('policy.use_scene_environment', 'true'),
+    @('henka_opengl_capture_next_reflection_probe(renderer, scene)', 'true'),
+    @('state->temporal_history_valid', 'true')
+)) {
+    $changed = $probeBranch.Value.Replace($omission[0], $omission[1])
+    if ($changed -eq $probeBranch.Value) { throw 'Probe negative control could not remove its guard.' }
+    $edited = $drawSource.Remove($probeBranch.Index, $probeBranch.Length).Insert(
+        $probeBranch.Index, $changed)
+    $negativeMissing = Test-RendererMaterialPreviewContract -PolicySource $policySource -DrawSource $edited
+    if ($negativeMissing.Count -eq 0) { throw 'An unguarded probe-publication path unexpectedly passed.' }
 }
 
 Write-Output 'Renderer Material Preview contract passed.'
