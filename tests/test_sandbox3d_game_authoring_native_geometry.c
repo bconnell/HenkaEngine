@@ -1,3 +1,4 @@
+#include "../engine/src/core/sha256_internal.h"
 /* Coordinator integration: no render substitutes in the hosted client lane. */
 #include <henka/authoring_modeling.h>
 #include <henka/engine.h>
@@ -265,15 +266,20 @@ static void fixture_render_restored_model(native_terrain_fixture* fixture,henka_
         !fixture->engine->renderer->frame_capture_requested);
     assert(henka_engine_request_frame_capture_new(fixture->engine,path,&ticket)==HENKA_SUCCESS && ticket!=0U);
     assert(henka_engine_get_frame_capture_receipt(fixture->engine,ticket,&receipt)==HENKA_SUCCESS &&
-        receipt.state==HENKA_FRAME_CAPTURE_PENDING && receipt.ticket==ticket);
+        receipt.state==HENKA_FRAME_CAPTURE_PENDING && receipt.ticket==ticket && receipt.sha256[0]=='\0');
     assert(henka_engine_request_frame_capture_new(fixture->engine,path,&rejected_ticket)!=HENKA_SUCCESS && rejected_ticket==0U);
     assert(henka_renderer_begin_frame(fixture->engine->renderer)==HENKA_SUCCESS);
     henka_renderer_clear_frame(fixture->engine->renderer);
     assert(henka_renderer_draw_scene(fixture->engine->renderer,fixture->scene)==HENKA_SUCCESS);
     assert(henka_renderer_end_frame(fixture->engine->renderer)==HENKA_SUCCESS);
     assert(henka_engine_get_frame_capture_receipt(fixture->engine,ticket,&receipt)==HENKA_SUCCESS &&
-        receipt.state==HENKA_FRAME_CAPTURE_PUBLISHED && receipt.result==HENKA_SUCCESS);
+        receipt.state==HENKA_FRAME_CAPTURE_PUBLISHED && receipt.result==HENKA_SUCCESS && strlen(receipt.sha256)==64U);
     original=fixture_read_capture(path,&original_size);
+    henka_sha256_state readback_hash;
+    char readback_digest[65U];
+    assert(henka_sha256_init(&readback_hash) &&
+        henka_sha256_update(&readback_hash,original,original_size) &&
+        henka_sha256_final(&readback_hash,readback_digest) && strcmp(receipt.sha256,readback_digest)==0);
     assert(receipt.width==fixture_bmp_u32(original+18U) && receipt.height==(uint32_t)(-(int32_t)fixture_bmp_u32(original+22U)));
     assert(henka_engine_request_frame_capture_new(fixture->engine,path,&collision_ticket)==HENKA_SUCCESS && collision_ticket>ticket);
     assert(henka_engine_get_frame_capture_receipt(fixture->engine,ticket,&receipt)!=HENKA_SUCCESS && receipt.ticket==0U);
@@ -282,7 +288,7 @@ static void fixture_render_restored_model(native_terrain_fixture* fixture,henka_
     assert(henka_renderer_draw_scene(fixture->engine->renderer,fixture->scene)==HENKA_SUCCESS);
     assert(henka_renderer_end_frame(fixture->engine->renderer)==HENKA_SUCCESS);
     assert(henka_engine_get_frame_capture_receipt(fixture->engine,collision_ticket,&receipt)==HENKA_SUCCESS &&
-        receipt.state==HENKA_FRAME_CAPTURE_FAILED && receipt.result!=HENKA_SUCCESS);
+        receipt.state==HENKA_FRAME_CAPTURE_FAILED && receipt.result!=HENKA_SUCCESS && receipt.sha256[0]=='\0');
     after=fixture_read_capture(path,&after_size);
     assert(after_size==original_size && memcmp(original,after,original_size)==0);
     henka_free(after);henka_free(original);

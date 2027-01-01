@@ -111,8 +111,12 @@ with the captured dimensions and result. Stale tickets fail explicitly.
 The new-only path uses the native atomic publication primitive and never
 replaces an existing destination; a collision does not abort a successfully
 rendered scene. Legacy file-request capture retains its established behavior.
-The receipt establishes completed framebuffer file publication, not display
-presentation, and is not desktop screen capture. The launcher owns the output
+A published receipt also reports the uppercase SHA-256 of the exact BMP bytes
+written by the native serializer. Pending and failed receipts have no digest.
+The packaged MCP check independently hashes the file and rejects a mismatch.
+The digest is an integrity measurement, not a cryptographic signature or proof
+of where scene assets originated. The receipt establishes completed framebuffer
+file publication, not display presentation, and is not desktop screen capture. The launcher owns the output
 directory and retention policy. The native renderer regression and protocol
 suite exercise successful publication, collision rollback and rejected paths;
 the actual native Linux MCP editor also published a valid 1280×720 frame, rejected an existing destination without changing it, then captured a subsequent frame and closed cleanly. The Windows package workflow passed this integration.

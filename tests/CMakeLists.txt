@@ -12,6 +12,17 @@ else()
     add_compile_options("-include${CMAKE_CURRENT_SOURCE_DIR}/test_assertions.h")
 endif()
 
+add_executable(henka_sha256_tests test_sha256.c)
+target_link_libraries(henka_sha256_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sha256_tests)
+add_test(NAME henka_sha256_tests COMMAND henka_sha256_tests)
+
+add_executable(henka_frame_capture_bmp_tests test_frame_capture_bmp.c)
+target_link_libraries(henka_frame_capture_bmp_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_frame_capture_bmp_tests)
+add_test(NAME henka_frame_capture_bmp_tests COMMAND henka_frame_capture_bmp_tests
+    "${CMAKE_CURRENT_BINARY_DIR}/native-frame-provenance-test.bmp")
+
 add_executable(henka_sandbox3d_foosball_rules_tests
     ../examples/sandbox3d/foosball_rules.c
     test_sandbox3d_foosball_rules.c)

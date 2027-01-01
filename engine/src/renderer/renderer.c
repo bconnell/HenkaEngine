@@ -247,7 +247,7 @@ henka_result henka_renderer_request_frame_capture_new(
     renderer->frame_capture_new_only = true;
     renderer->frame_capture_receipt = (henka_frame_capture_receipt){
         renderer->frame_capture_receipt.ticket + 1U,
-        HENKA_FRAME_CAPTURE_PENDING, HENKA_SUCCESS, 0U, 0U
+        HENKA_FRAME_CAPTURE_PENDING, HENKA_SUCCESS, 0U, 0U, {0}
     };
     *out_ticket = renderer->frame_capture_receipt.ticket;
     return HENKA_SUCCESS;

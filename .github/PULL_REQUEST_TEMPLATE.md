@@ -23,6 +23,7 @@ why. Keep applicable open items visible as limitations, not completed work.
 - [ ] Asset and persistence lifecycle, undo/redo and recovery reviewed
 - [ ] Applicable Action API, programmatic harness/MCP, CLI or headless interface updated and exercised
 - [ ] Actual behavior and visual/physical fidelity verified where claimed
+- [ ] Native artifact provenance and applicable public showcase acceptance recorded; disputed classification remains open
 - [ ] Focused and dependent regression evidence recorded; existing required gates retained
 - [ ] Completion matrix, applicable capability status, help and harness docs kept current
 - [ ] Exact tested packaging, compatibility and remaining acceptance gaps recorded if affected
