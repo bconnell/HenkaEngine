@@ -276,6 +276,7 @@ typedef struct sandbox3d_view_navigation_state
 {
     bool orbiting;
     bool panning;
+    bool pinch_owned;
     bool right_mouse_pan_active;
     bool right_mouse_pan_candidate;
     henka_vec2 right_mouse_pan_origin;
@@ -5503,6 +5504,50 @@ static bool sandbox3d_utility_settings_button(
         henka_ui_button(ui, id, rect, label);
 }
 
+static void sandbox3d_draw_utility_clouds(sandbox3d_state* state,
+    const sandbox3d_utility_settings_layout* layout, bool locked)
+{
+    henka_scene_environment_desc environment;
+    if (henka_scene_get_environment(state->scene, &environment) != HENKA_SUCCESS)
+        return;
+    const henka_ui_rect enabled = layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_ENABLED];
+    const henka_ui_rect geometry = layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_GEOMETRY];
+    const bool curved = environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
+    if (locked)
+    {
+        if (sandbox3d_utility_settings_rect_visible(layout, enabled))
+            (void)henka_ui_value_row(state->ui, enabled, "Clouds", environment.clouds.enabled ? "On" : "Off");
+        if (sandbox3d_utility_settings_rect_visible(layout, geometry))
+            (void)henka_ui_value_row(state->ui, geometry, "Cloud shape", curved ? "Curved" : "Planar");
+        return;
+    }
+    const bool toggle = sandbox3d_utility_settings_rect_visible(layout, enabled) &&
+        henka_ui_navigation_button(state->ui, "weather_cloud_toggle", enabled,
+            environment.clouds.enabled ? "Clouds: On" : "Clouds: Off");
+    const bool shape = sandbox3d_utility_settings_rect_visible(layout, geometry) &&
+        henka_ui_navigation_button(state->ui, "weather_cloud_geometry", geometry,
+            curved ? "Clouds: Curved" : "Clouds: Planar");
+    if (!toggle && !shape) return;
+    if (environment.mode != HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
+    {
+        sandbox3d_set_status(state, true, "Choose procedural sky before editing clouds.");
+        return;
+    }
+    if (toggle)
+    {
+        if (environment.clouds.horizontal_scale == 0.0f)
+            environment.clouds = henka_scene_cloud_default();
+        environment.clouds.enabled = !environment.clouds.enabled;
+    }
+    if (shape)
+        environment.cloud_geometry = curved ? HENKA_SCENE_CLOUD_GEOMETRY_PLANAR :
+            HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
+    const henka_result result = henka_scene_set_environment(state->scene, environment);
+    sandbox3d_set_status(state, result != HENKA_SUCCESS, result == HENKA_SUCCESS ?
+        "Clouds updated in the editing scene. Save to persist." :
+        "Cloud change rejected. Curved clouds require a nonnegative base height.");
+}
+
 static void sandbox3d_draw_utility_weather(sandbox3d_state* state,const sandbox3d_utility_settings_layout* layout)
 {
     if(!state || !state->ui || !state->scene || !layout) return;
@@ -5512,6 +5557,7 @@ static void sandbox3d_draw_utility_weather(sandbox3d_state* state,const sandbox3
     if(sandbox3d_utility_settings_rect_visible(layout,layout->weather_heading))
         (void)henka_ui_value_row(state->ui,layout->weather_heading,"Weather",
             locked?"Stop Play to edit":"Saved with scene");
+    sandbox3d_draw_utility_clouds(state, layout, locked);
     const char* labels[]={"Rain","Snow","Storm","Wind X","Wind Z"};
     const char* less_ids[]={"weather_rain_less","weather_snow_less","weather_storm_less","weather_wind_x_less","weather_wind_z_less"};
     const char* more_ids[]={"weather_rain_more","weather_snow_more","weather_storm_more","weather_wind_x_more","weather_wind_z_more"};
@@ -13295,7 +13341,9 @@ static void sandbox3d_print_help(const sandbox3d_state* state)
     printf("  Left Drag Empty  In Select mode, pan after a small intentional empty-viewport drag\n");
     printf("  Alt + Left Mouse Orbit around the selected object or current view target\n");
     printf("  Middle Mouse     Pan the viewport\n");
-    printf("  Mouse Wheel      Zoom the viewport when the cursor is over the scene view; touchpad scroll works the same\n");
+    printf("  Mouse Wheel      Zoom Scene View; Ctrl+scroll always zooms.\n");
+    printf("  Touchpad         Two-finger scroll with Orbit/Pan selected, or hold Alt to orbit / Shift to pan. No mouse button required.\n");
+    printf("  Pinch            Zooms when the platform delivers a native pinch gesture; Ctrl+scroll also zooms.\n");
     printf("  Compass          Click N/E/S/W or Top/Bottom to snap, drag the globe to orbit, and click P/O to switch projection\n");
     printf("  F1               Enter Wireframe or restore the last non-wireframe mode\n");
     printf("  F2               Print the scene legend again\n");
@@ -52262,6 +52310,7 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
     henka_vec2 mouse_delta;
     henka_vec2 camera_mouse_delta;
     henka_vec2 mouse_wheel_delta;
+    henka_input_pinch pinch;
     bool navigation_active;
     bool modeling_input_active;
     bool transform_input_active;
@@ -53393,6 +53442,9 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         camera_mouse_delta = henka_input_get_mouse_delta(engine);
     }
     mouse_wheel_delta = henka_input_get_mouse_wheel_delta(engine);
+    pinch = henka_input_get_pinch(engine);
+    if (!pinch.active && !pinch.ended && !pinch.began)
+        state->view_navigation.pinch_owned = false;
     /* UV previews suppress scene interaction, but their Apply and Cancel
      * rows can be outside the current Details viewport. Preserve only that
      * dock's wheel routing while the owning preview is active. */
@@ -53470,6 +53522,9 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
         sandbox3d_record_reject_reason(state, SANDBOX3D_INTERACTION_REJECT_MOUSE_CAPTURE_ACTIVE, true);
     }
 
+    if (transform_input_active || workspace_input_active || henka_engine_is_mouse_captured(engine) ||
+        !engine_diagnostics.main_window_focused || (state->editor_play_controller_active && !ui_visible))
+        state->view_navigation.pinch_owned = false;
     if ((!state->editor_play_controller_active || ui_visible) && !transform_input_active && !henka_engine_is_mouse_captured(engine) && !workspace_input_active)
     {
         const bool mouse_in_viewport = henka_viewport_contains_point(state->frame_layout.scene_viewport, mouse_position);
@@ -53871,22 +53926,97 @@ static void sandbox3d_update(henka_engine* engine, double delta_seconds, void* u
             sandbox3d_record_success_result(state, "Empty viewport drag panning");
         }
 
-        if (mouse_in_viewport && mouse_wheel_delta.y != 0.0f)
+        if (pinch.began)
         {
-            const henka_camera camera_before = state->camera;
-            const bool zoom_applied = sandbox3d_zoom_camera_to_target(
-                state,
-                -mouse_wheel_delta.y);
-
-            sandbox3d_report_automation_camera_zoom(
-                state,
-                camera_before,
-                mouse_wheel_delta.y,
-                mouse_in_viewport,
-                zoom_applied);
-            navigation_active = zoom_applied;
+            henka_vec2 framebuffer_origin, logical_origin;
+            int ww, wh, fw, fh;
+            state->view_navigation.pinch_owned =
+                engine_diagnostics.main_window_focused && !navigation_active &&
+                !left_down && !middle_pan_held && !right_pan_held &&
+                !state->gizmo.drag.dragging && !state->modeling_selection.active &&
+                !state->native_skin_stroke_active && !state->terrain_stroke_active &&
+                henka_engine_get_window_size(engine,&ww,&wh)==HENKA_SUCCESS &&
+                henka_engine_get_framebuffer_size(engine,&fw,&fh)==HENKA_SUCCESS &&
+                henka_window_point_to_framebuffer_point(ww,wh,fw,fh,pinch.origin,&framebuffer_origin)==HENKA_SUCCESS &&
+                henka_ui_framebuffer_to_logical(state->ui,framebuffer_origin,&logical_origin)==HENKA_SUCCESS &&
+                henka_viewport_contains_point(state->frame_layout.scene_viewport,logical_origin) &&
+                !sandbox3d_ui_owns_mouse_at_point(state,logical_origin);
         }
-        else if (mouse_wheel_delta.y != 0.0f)
+        if (state->view_navigation.pinch_owned)
+        {
+            if (navigation_active || left_down || middle_pan_held || right_pan_held ||
+                state->gizmo.drag.dragging || state->modeling_selection.active ||
+                state->native_skin_stroke_active || state->terrain_stroke_active)
+                state->view_navigation.pinch_owned = false;
+            else
+            {
+                /* A 12% native magnification is approximately one existing
+                 * zoom-notch. Native pinch is always zoom; two-axis scroll
+                 * is the explicit orbit/pan action. */
+                if (pinch.logarithmic_scale != 0.0f)
+                    (void)sandbox3d_zoom_camera_to_target(state,
+                        pinch.logarithmic_scale / logf(0.88f));
+                navigation_active = true;
+            }
+        }
+        const bool native_pinch_owns_frame = state->view_navigation.pinch_owned;
+        if (pinch.ended) state->view_navigation.pinch_owned = false;
+        if (!native_pinch_owns_frame && mouse_in_viewport &&
+            (mouse_wheel_delta.x != 0.0f || mouse_wheel_delta.y != 0.0f))
+        {
+            /* The viewport cannot steal a panel/compass gesture or change
+             * the projection while another authoring operation owns it. */
+            const bool wheel_allowed = !ui_wants_mouse && !navigation_active &&
+                (engine_diagnostics.main_window_focused || sandbox3d_automation_input_is_owned()) &&
+                !left_down && !middle_pan_held && !right_pan_held &&
+                !state->gizmo.drag.dragging && !state->modeling_selection.active &&
+                !state->native_skin_stroke_active && !state->terrain_stroke_active;
+            const bool force_zoom = henka_input_is_ctrl_down(engine);
+            const bool orbit_scroll = !force_zoom &&
+                (henka_input_is_key_down(engine, HENKA_KEY_LEFT_ALT) ||
+                 (!henka_input_is_shift_down(engine) && state->viewport_tool == SANDBOX3D_VIEWPORT_TOOL_ORBIT));
+            const bool pan_scroll = !force_zoom && !orbit_scroll &&
+                (henka_input_is_shift_down(engine) || state->viewport_tool == SANDBOX3D_VIEWPORT_TOOL_PAN);
+            if (wheel_allowed && (orbit_scroll || pan_scroll))
+            {
+                henka_vec3 target = sandbox3d_get_view_navigation_target(state);
+                const henka_vec3 before_target = target;
+                const henka_camera before = state->camera;
+                const bool applied = sandbox3d_camera_apply_scroll_navigation(&state->camera,
+                    &target, orbit_scroll ? SANDBOX3D_SCROLL_NAVIGATION_ORBIT : SANDBOX3D_SCROLL_NAVIGATION_PAN,
+                    mouse_wheel_delta, sandbox3d_get_mouse_sensitivity(state),
+                    (float)state->frame_layout.scene_viewport.height);
+                if (applied)
+                {
+                    sandbox3d_view_compass_cancel_transition(&state->compass);
+                    sandbox3d_set_view_navigation_target(state, target);
+                    navigation_active = true;
+                    sandbox3d_record_success_result(state, orbit_scroll ? "Scroll orbit updated" : "Scroll pan updated");
+                }
+                if (sandbox3d_automation_input_is_owned())
+                {
+                    const float before_distance = henka_vec3_length(henka_vec3_subtract(before.position,before_target));
+                    const float after_distance = henka_vec3_length(henka_vec3_subtract(state->camera.position,target));
+                    printf("HENKA_AUTOMATION_DIAGNOSTIC scroll_navigation mode=%s wheel_x=%.9g wheel_y=%.9g yaw_before=%.9g yaw_after=%.9g pitch_before=%.9g pitch_after=%.9g target_delta=%.9g distance_before=%.9g distance_after=%.9g applied=%u\n",
+                        orbit_scroll?"orbit":"pan",(double)mouse_wheel_delta.x,(double)mouse_wheel_delta.y,
+                        (double)before.yaw_radians,(double)state->camera.yaw_radians,
+                        (double)before.pitch_radians,(double)state->camera.pitch_radians,
+                        (double)henka_vec3_length(henka_vec3_subtract(target,before_target)),
+                        (double)before_distance,(double)after_distance,applied?1U:0U);
+                    fflush(stdout);
+                }
+            }
+            else if (wheel_allowed && mouse_wheel_delta.y != 0.0f)
+            {
+                const henka_camera camera_before = state->camera;
+                const bool zoom_applied = sandbox3d_zoom_camera_to_target(
+                    state, -mouse_wheel_delta.y);
+                sandbox3d_report_automation_camera_zoom(state, camera_before,
+                    mouse_wheel_delta.y, mouse_in_viewport, zoom_applied);
+                navigation_active = navigation_active || zoom_applied;
+            }
+        }
+        else if (!native_pinch_owns_frame && !mouse_in_viewport && mouse_wheel_delta.y != 0.0f)
         {
             sandbox3d_handle_panel_scroll(
                 state,

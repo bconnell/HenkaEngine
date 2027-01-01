@@ -4012,8 +4012,20 @@ henka_result sandbox3d_editor_layout_scene_objects_regions(
 
     content_top = name_top + name_header_height + content_gap;
     available_height = content_bottom - content_top;
-    minimum_hierarchy_height = fmaxf(40.0f, measured_line_height + 8.0f);
     minimum_actions_height = fmaxf(48.0f, measured_line_height + 16.0f);
+    /* Actions scroll independently. Reserve the measured space for a
+     * two-line hidden row and a second ordinary selectable row whenever
+     * the dock can support both. Only genuinely compact docks fall back
+     * to a single hidden row or the one-line formatter. The constants
+     * match the pager's existing 28px minimum and 12px text padding. */
+    const float one_line_row = fmaxf(28.0f, measured_line_height + 12.0f);
+    const float two_line_row = fmaxf(one_line_row, 2.0f * measured_line_height + 12.0f);
+    const float hierarchy_capacity = available_height - 6.0f - minimum_actions_height;
+    minimum_hierarchy_height = one_line_row;
+    if (hierarchy_capacity >= two_line_row + one_line_row)
+        minimum_hierarchy_height = two_line_row + one_line_row;
+    else if (hierarchy_capacity >= two_line_row)
+        minimum_hierarchy_height = two_line_row;
     maximum_actions_height =
         available_height - 6.0f - minimum_hierarchy_height;
     if (available_height <= 0.0f ||

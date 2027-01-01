@@ -51,9 +51,15 @@ The exact 1,243-byte player seek/advance excerpt in `engine/src/core/weather_tra
 
 ## Distant cloud slab intersection
 
-A nonparallel ray now integrates the full forward intersection with the authored cloud slab rather than truncating it by a distance measured from the observer. A shallow upward ray can enter a cloud layer well beyond eight noise cells, so observer-relative clipping incorrectly produced a bright clear-sky band below an otherwise overcast layer. Visible sky and material lighting use the same corrected interval; the existing near-parallel guard and bounded sample counts are unchanged. This remains a planar-layer, finite-sample approximation, not a spherical atmosphere or a complete distant cloud scattering model.
+A nonparallel ray now integrates the full forward intersection with the authored cloud slab rather than truncating it by a distance measured from the observer. A shallow upward ray can enter a cloud layer well beyond eight noise cells, so observer-relative clipping incorrectly produced a bright clear-sky band below an otherwise overcast layer. Visible sky and material lighting use the same corrected interval; the existing near-parallel guard and bounded sample counts are unchanged. This legacy mode remains a planar-layer, finite-sample approximation. The opt-in spherical mode below is a distinct cloud geometry, not a replacement for legacy authored scenes.
 
 The native renderer test compares clear and dense-cloud samples at a two-degree camera elevation, with the existing steep-view and above-layer checks preserved. A controlled Linux renderer replay reproduced the grazing failure on the original shader, then passed with the changed interval; the steep-view sample was unchanged. Windows and packaged validation remain separate required gates.
+
+## Opt-in curved cloud geometry
+
+A scene can explicitly select spherical cloud geometry through its native environment descriptor or the Utility Settings weather controls. The shell is centered at (0, -R, 0) in world metres, with R derived from the authored planet radius in kilometres. The shader computes a local radial altitude and ray cosine using a cancellation-resistant expression, intersects the outer sphere, subtracts the inner sphere, clips against the opaque ground, and distributes the existing bounded samples across up to two forward intervals. Visible sky and material lighting both consume the same opt-in mode. Cloud radiance invalidates IBL when active geometry changes, but a dormant cloud mode edit does not invalidate the radiance key.
+
+HSCN v38 persists the opt-in geometry; legacy v1-v37 loads and planar writes retain their original behavior. The independent HWTK weather track does not own or change cloud geometry; incompatible negative cloud base heights are rejected before scene mutation. This is a finite-sample cloud approximation, not a calibrated atmospheric scattering model. Full application graphics, physical GPU cost and packaged acceptance are separate gates.
 
 ## Bounded volumetric illumination refinement (2026-12-08)
 
@@ -63,7 +69,7 @@ Isolated GLSL 330 evidence: both original production cloud blocks matched 3,530 
 
 ## Dormant cloud IBL cache identity
 
-Both paused and live procedural IBL share the same 48-float radiance key. Disabled, zero-coverage or zero-density clouds now map to one canonical inactive cloud contribution, matching the shader's empty-interval predicate; authored scene parameters remain intact. Every active cloud radiance field remains in the exact key. Wind and shadow strength are not radiance inputs. This removes unnecessary invalidation, but does not quantize active clouds, allow stale lighting or claim measured frame-rate gains. The registered native sky test exercises paused cache reuse, live reuse during dormant authoring and required invalidation on cloud activation. See the current validation summary above.
+Both paused and live procedural IBL share the same radiance key (50 floats including active spherical geometry). Disabled, zero-coverage or zero-density clouds now map to one canonical inactive cloud contribution, matching the shader's empty-interval predicate; authored scene parameters remain intact. Every active cloud radiance field remains in the exact key. Wind and shadow strength are not radiance inputs. This removes unnecessary invalidation, but does not quantize active clouds, allow stale lighting or claim measured frame-rate gains. The registered native sky test exercises paused cache reuse, live reuse during dormant authoring and required invalidation on cloud activation. See the current validation summary above.
 
 Isolated C11 cache-key test: original function 2,541 bytes / FNV-1a 3560615038; replacement 2,873 bytes / FNV-1a 2229957686. GCC strict warnings and UBSan passed 120,000 assertions over 10,000 deterministic cases covering disabled/empty-cloud equivalence, active-field sensitivity and non-radiance wind/shadow edits. Minimal scene and light interface doubles isolate the key function; this does not establish native cache integration or performance timing.
 

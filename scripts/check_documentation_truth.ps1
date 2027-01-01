@@ -427,9 +427,12 @@ if (-not $sceneDocumentVersionMatch.Success) {
     $materialTriangleVersionMatch = [regex]::Match($sceneDocumentHeader,
         '(?m)^#define\s+HENKA_SCENE_DOCUMENT_MATERIAL_TRIANGLE_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
     $materialTriangleVersion = if ($materialTriangleVersionMatch.Success) { [int]$materialTriangleVersionMatch.Groups[1].Value } else { 0 }
+    $cloudGeometryVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_CLOUD_GEOMETRY_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    $cloudGeometryVersion = if ($cloudGeometryVersionMatch.Success) { [int]$cloudGeometryVersionMatch.Groups[1].Value } else { 0 }
     if ($inlineLightVersion -lt 1 -or $inlineLightVersion -ge $extendedLightVersion -or
         $extendedLightVersion -ge $precipitationVersion -or $precipitationVersion -ge $proxyVersion -or
-        $proxyVersion -ge $orientedBoxVersion -or $orientedBoxVersion -ge $hingedDoorVersion -or $hingedDoorVersion -ge $descriptorVersion -or $descriptorVersion -ge $nativeTriangleVersion -or $nativeTriangleVersion -ge $spotCutoffVersion -or $spotCutoffVersion -ge $materialTriangleVersion -or $materialTriangleVersion -ne $currentSceneDocumentVersion) {
+        $proxyVersion -ge $orientedBoxVersion -or $orientedBoxVersion -ge $hingedDoorVersion -or $hingedDoorVersion -ge $descriptorVersion -or $descriptorVersion -ge $nativeTriangleVersion -or $nativeTriangleVersion -ge $spotCutoffVersion -or $spotCutoffVersion -ge $materialTriangleVersion -or $materialTriangleVersion -ge $cloudGeometryVersion -or $cloudGeometryVersion -ne $currentSceneDocumentVersion) {
         Add-Finding "engine/include/henka/scene_document.h: conditional HSCN writer versions are invalid"
     }
     $currentSceneDocumentClaim = "HSCN v$currentSceneDocumentVersion"

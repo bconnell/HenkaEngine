@@ -420,8 +420,27 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
         if (!live_ready || after != updates)
             goto cleanup;
+        failure = "live IBL ignores cloud geometry while clouds are dormant";
+        environment.cloud_geometry = HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
+        Sleep(300U);
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates)
+            goto cleanup;
         failure = "live IBL invalidates when clouds contribute radiance";
         environment.clouds.coverage = 0.65f;
+        Sleep(300U);
+        if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
+            !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))
+            goto cleanup;
+        henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
+        if (!live_ready || after != updates + 1U)
+            goto cleanup;
+        updates = after;
+        failure = "live IBL invalidates on active cloud geometry changes";
+        environment.cloud_geometry = HENKA_SCENE_CLOUD_GEOMETRY_PLANAR;
         Sleep(300U);
         if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||
             !render_sky_sample(engine->renderer, scene, sample, &ibl_ready))

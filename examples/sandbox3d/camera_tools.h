@@ -43,4 +43,19 @@ bool sandbox3d_camera_apply_zoom_delta(
     henka_vec3 target,
     float direction_scale);
 
+/* Wheel input from a mouse or touchpad is in fractional logical steps.
+ * The editor selects an explicit camera action before calling this helper. */
+typedef enum sandbox3d_scroll_navigation
+{
+    SANDBOX3D_SCROLL_NAVIGATION_ORBIT = 0,
+    SANDBOX3D_SCROLL_NAVIGATION_PAN
+} sandbox3d_scroll_navigation;
+
+/* A wheel step represents 48 logical pixels, matching panel scroll.
+ * Orbit uses the active camera sensitivity; pan uses projection scale.
+ * Invalid or zero input preserves both camera and target. */
+bool sandbox3d_camera_apply_scroll_navigation(henka_camera* camera,
+    henka_vec3* target, sandbox3d_scroll_navigation mode, henka_vec2 steps,
+    float orbit_sensitivity, float viewport_height);
+
 #endif

@@ -87,7 +87,9 @@ The Sandbox stores local settings for:
 | `Left Mouse` | Use the active viewport tool while capture is released |
 | `Alt + Left Mouse` | Orbit around the selected object or current view target |
 | `Middle Mouse` | Pan |
-| Mouse Wheel | Dolly Perspective view or change orthographic height when over Scene View |
+| Mouse Wheel / touchpad scroll | Default zoom (Perspective dolly or orthographic height); Ctrl+scroll always zooms |
+| Two-finger scroll | Orbit or Pan tools move the viewport using both axes, without a held mouse button |
+| Alt+scroll / Shift+scroll | Orbit / pan in Scene View |
 | Compass click | Snap to Front, Back, Left, Right, Top, or Bottom |
 | Compass drag | Orbit around the navigation target |
 | Compass `P/O` | Toggle Perspective / Orthographic projection |
@@ -900,7 +902,7 @@ Property groups have:
 - persisted expanded/collapsed state;
 - recomputed scroll extents after collapse/resize.
 
-Wheel and continuous touchpad deltas remain with the panel body while hovered. Scene View retains wheel ownership for camera zoom.
+Wheel and continuous touchpad deltas remain with the panel body while hovered. Scene View retains wheel ownership for camera navigation, including fractional two-axis touchpad scrolling when Orbit/Pan is selected. Ctrl+scroll always zooms; Alt+scroll orbits; Shift+scroll pans. Native SDL pinch events zoom when the gesture begins inside unobstructed Scene View; unsupported drivers retain Ctrl+scroll. Physical precision-touchpad pinch delivery on Windows remains a separate hardware acceptance gate.
 
 Object Details supports bounded **Up** and **Down** property-group reordering. Authoring is pinned to the top when a native-editable object is selected, and unavailable movements are not shown. The order is presentation-only and persists independently of selected-object state. The action labels retain their full readable size in compact layouts.
 

@@ -352,6 +352,9 @@ static void henka_input_reset_frame_state(henka_input_state* input)
     input->mouse_delta.y = 0.0f;
     input->mouse_wheel_delta.x = 0.0f;
     input->mouse_wheel_delta.y = 0.0f;
+    input->pinch.began = false;
+    input->pinch.ended = false;
+    input->pinch.logarithmic_scale = 0.0f;
     input->text_input_size = 0U;
     input->text_input[0] = '\0';
     input->text_input_overflowed = false;
@@ -2791,6 +2794,11 @@ henka_vec2 henka_input_get_mouse_wheel_delta(const henka_engine* engine)
     }
 
     return engine->input.mouse_wheel_delta;
+}
+
+henka_input_pinch henka_input_get_pinch(const henka_engine* engine)
+{
+    return engine == NULL ? (henka_input_pinch){0} : engine->input.pinch;
 }
 
 const char* henka_input_get_text_input(const henka_engine* engine)

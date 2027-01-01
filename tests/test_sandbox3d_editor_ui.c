@@ -816,7 +816,7 @@ void henka_test_sandbox3d_editor_ui(void)
         HENKA_TEST_ASSERT(settings_layout.environment_row_count == 1U);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             settings_layout.content_height,
-            808.0f,
+            864.0f,
             0.0001f);
         HENKA_TEST_ASSERT(
             !sandbox3d_utility_settings_rect_is_fully_visible(
@@ -1015,8 +1015,12 @@ void henka_test_sandbox3d_editor_ui(void)
              * within the same scroll authority at every responsive width. */
             HENKA_TEST_ASSERT(settings_layout.weather_heading.y>
                 settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_SKY_PRESET].y);
-            HENKA_TEST_ASSERT(settings_layout.compass_heading.y>
-                settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR].y);
+            HENKA_TEST_ASSERT(settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_ENABLED].y >=
+                settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR].y + 24.0f);
+            HENKA_TEST_ASSERT(settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_GEOMETRY].y >=
+                settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_ENABLED].y + 24.0f);
+            HENKA_TEST_ASSERT(settings_layout.compass_heading.y >=
+                settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_GEOMETRY].y + 24.0f);
             for(size_t weather_field=0U;weather_field<5U;++weather_field)
             {
                 const size_t row=(size_t)SANDBOX3D_UTILITY_SETTINGS_ROW_WEATHER_RAIN+weather_field;

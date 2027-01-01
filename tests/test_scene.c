@@ -3109,6 +3109,7 @@ void henka_test_scene(void)
         uint64_t weather_revision;
         weather.clouds = henka_scene_cloud_default();
         weather.clouds.enabled = true;
+        weather.cloud_geometry = HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
         weather.clouds.horizontal_scale = 100.0f;
         weather.clouds.wind = (henka_vec2){20.0f, -10.0f};
         weather.clouds.offset = (henka_vec2){255.0f, 0.5f};
@@ -3122,6 +3123,24 @@ void henka_test_scene(void)
         HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.x, 255.0f, 0.0001f);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.offset.y, 0.5f, 0.0001f);
+        HENKA_TEST_ASSERT(read_environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
+        {
+            henka_scene_weather_state state;
+            henka_scene_environment_desc invalid = read_environment;
+            const uint64_t revision = henka_scene_get_render_revision(scene);
+            HENKA_TEST_ASSERT(henka_scene_get_weather(scene, &state) == HENKA_SUCCESS);
+            state.clouds.base_height = -5.0f;
+            HENKA_TEST_ASSERT(henka_scene_apply_weather(scene, &state) == HENKA_ERROR_INVALID_ARGUMENT);
+            invalid.clouds.base_height = -5.0f;
+            HENKA_TEST_ASSERT(henka_scene_set_environment(scene, invalid) == HENKA_ERROR_INVALID_ARGUMENT);
+            invalid = read_environment;
+            invalid.cloud_geometry = (henka_scene_cloud_geometry)2;
+            HENKA_TEST_ASSERT(henka_scene_set_environment(scene, invalid) == HENKA_ERROR_INVALID_ARGUMENT);
+            HENKA_TEST_ASSERT(henka_scene_get_render_revision(scene) == revision);
+            HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(read_environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
+            HENKA_TEST_ASSERT(read_environment.clouds.base_height == weather.clouds.base_height);
+        }
         weather_revision = henka_scene_get_render_revision(scene);
         weather.clouds.thickness = 0.0f;
         HENKA_TEST_ASSERT(henka_scene_set_environment(scene, weather) == HENKA_ERROR_INVALID_ARGUMENT);
@@ -3156,6 +3175,7 @@ void henka_test_scene(void)
             HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &clear, &next, 1.0f) == HENKA_SUCCESS);
             HENKA_TEST_ASSERT(henka_scene_get_environment(scene, &read_environment) == HENKA_SUCCESS);
             HENKA_TEST_ASSERT_FLOAT_CLOSE(read_environment.clouds.density, 4.0f, 0.0001f);
+            HENKA_TEST_ASSERT(read_environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
             weather_revision = henka_scene_get_render_revision(scene);
             HENKA_TEST_ASSERT(henka_scene_blend_weather(scene, &clear, &next, -0.1f) == HENKA_ERROR_INVALID_ARGUMENT);
             next.clouds.thickness = 0.0f;

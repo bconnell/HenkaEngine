@@ -386,7 +386,7 @@ Stable group IDs keep presentation state separate from selected-object state.
 
 Content height is recomputed after group changes and resize. Scroll offsets are clamped to the current measured range. Short content does not display an invalid scrollbar.
 
-Wheel and fractional touchpad deltas belong to a panel while the pointer is over its body. Scene View owns wheel zoom when the pointer is over Scene View.
+Wheel and fractional touchpad deltas belong to a panel while the pointer is over its body. Scene View owns wheel navigation when the pointer is over an unobstructed viewport: ordinary scroll zooms in Select and transform modes; Orbit and Pan tools consume both scroll axes without a held mouse button. Ctrl+scroll always zooms, Alt+scroll orbits, and Shift+scroll pans. Native SDL pinch gestures zoom only when they begin inside unobstructed Scene View. Unsupported drivers retain the scroll controls; physical touchpad validation remains separate.
 
 Detached production panels use their native framebuffer geometry for the same scroll and thumb-drag behavior.
 
@@ -413,7 +413,7 @@ Optional navigation shortcuts include:
 
 - `Alt + Left Mouse`: orbit;
 - `Middle Mouse`: pan;
-- `Mouse Wheel` / touchpad scroll: zoom;
+- `Mouse Wheel` / touchpad scroll: zoom by default; Alt+scroll or Orbit tool rotates, Shift+scroll or Pan tool pans, Ctrl+scroll always zooms;
 - `F`: frame selected;
 - `Home`: reset view.
 
@@ -656,7 +656,7 @@ When the UI is open:
 - camera movement pauses;
 - left mouse interacts with UI controls;
 - panel wheel input stays with the panel body;
-- Scene View wheel input controls camera zoom;
+- Scene View wheel input controls camera zoom, orbit or pan according to the active tool/modifier;
 - `Escape` cancels active workspace move/resize transactions before broader UI/exit handling.
 
 Picking and gizmo dragging use viewport-relative coordinates. Docked panel and detached-window clicks do not enter Scene View picking.

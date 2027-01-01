@@ -111,6 +111,42 @@ static void sandbox3d_camera_test_set_bounds(
             bounds) == HENKA_SUCCESS);
 }
 
+static void sandbox3d_camera_test_scroll_navigation(void)
+{
+    henka_camera camera=henka_camera_create_perspective(1.0471975512f,1.0f,.1f,1000.0f);
+    henka_vec3 target={0,0,0};
+    camera.position=(henka_vec3){0,0,10};
+    const henka_camera original=camera;
+    HENKA_TEST_ASSERT(sandbox3d_camera_apply_scroll_navigation(&camera,&target,
+        SANDBOX3D_SCROLL_NAVIGATION_ORBIT,(henka_vec2){.25f,-.5f},.003f,600.0f));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(camera.yaw_radians-original.yaw_radians,-.036f,.00001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(camera.pitch_radians-original.pitch_radians,.072f,.00001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(camera.position,target)),10,.0001f);
+    HENKA_TEST_ASSERT(target.x==0 && target.y==0 && target.z==0);
+    const henka_vec3 old_offset=henka_vec3_subtract(camera.position,target);
+    HENKA_TEST_ASSERT(sandbox3d_camera_apply_scroll_navigation(&camera,&target,
+        SANDBOX3D_SCROLL_NAVIGATION_PAN,(henka_vec2){.25f,.5f},.003f,600.0f));
+    const henka_vec3 new_offset=henka_vec3_subtract(camera.position,target);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(old_offset,new_offset)),0,.0001f);
+    HENKA_TEST_ASSERT(henka_vec3_length(target)>0.1f);
+    henka_camera unchanged=camera;
+    henka_vec3 unchanged_target=target;
+    HENKA_TEST_ASSERT(!sandbox3d_camera_apply_scroll_navigation(&camera,&target,
+        SANDBOX3D_SCROLL_NAVIGATION_ORBIT,(henka_vec2){NAN,1.0f},.003f,600.0f));
+    HENKA_TEST_ASSERT(!sandbox3d_camera_apply_scroll_navigation(&camera,&target,
+        SANDBOX3D_SCROLL_NAVIGATION_PAN,(henka_vec2){0,0},.003f,600.0f));
+    HENKA_TEST_ASSERT(!sandbox3d_camera_apply_scroll_navigation(&camera,&target,
+        SANDBOX3D_SCROLL_NAVIGATION_PAN,(henka_vec2){1,1},.003f,0.0f));
+    HENKA_TEST_ASSERT(henka_camera_equal(&camera,&unchanged) &&
+        memcmp(&target,&unchanged_target,sizeof(target))==0);
+    camera=henka_camera_create_orthographic(10.0f,1.0f,.1f,1000.0f);
+    camera.position=(henka_vec3){0,0,10};target=(henka_vec3){0};
+    HENKA_TEST_ASSERT(sandbox3d_camera_apply_scroll_navigation(&camera,&target,
+        SANDBOX3D_SCROLL_NAVIGATION_PAN,(henka_vec2){1,0},.003f,600.0f));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(target),.8f,.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(camera.orthographic_height,10,.00001f);
+}
+
 void henka_test_sandbox3d_camera_tools(void)
 {
     henka_bounds content_bounds;
@@ -127,6 +163,7 @@ void henka_test_sandbox3d_camera_tools(void)
     henka_camera_preset preset;
 
     sandbox3d_camera_test_zoom_delta();
+    sandbox3d_camera_test_scroll_navigation();
 
     scene = NULL;
 

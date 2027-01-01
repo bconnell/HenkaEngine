@@ -67,6 +67,7 @@ int main(void)
     OK(henka_scene_create(&scene));
     environment.mode=HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
     environment.time_of_day_hours=17.25f;
+    environment.cloud_geometry=HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
     OK(henka_scene_set_environment(scene,environment));
     revision=henka_scene_get_render_revision(scene); content=scene->content_revision;
     OK(henka_scene_apply_weather_track(scene,keys,2,200,50));
@@ -75,6 +76,20 @@ int main(void)
     CHECK(after.time_of_day_hours==17.25f && after.sun.intensity==environment.sun.intensity);
     OK(henka_scene_get_weather(scene,&current));
     CHECK(near(current.clouds.density,3) && near(current.precipitation.rain,0.5f));
+    CHECK(after.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
+    {
+        const float base=keys[1].state.clouds.base_height;
+        keys[1].state.clouds.base_height=-2.0f;
+        CHECK(henka_scene_apply_weather_track(scene,keys,2,200,0)==HENKA_ERROR_INVALID_ARGUMENT);
+        keys[1].state.clouds.base_height=base;
+        CHECK(henka_scene_get_render_revision(scene)==revision+1U && scene->content_revision==content+1U);
+        OK(henka_scene_get_weather(scene,&sample));
+        CHECK(sample.clouds.base_height==current.clouds.base_height &&
+            sample.precipitation.rain==current.precipitation.rain);
+        sample.clouds.base_height=-2.0f;
+        CHECK(henka_scene_apply_weather(scene,&sample)==HENKA_ERROR_INVALID_ARGUMENT);
+        CHECK(henka_scene_get_render_revision(scene)==revision+1U);
+    }
     OK(henka_scene_apply_weather_track(scene,keys,2,200,50));
     CHECK(henka_scene_get_render_revision(scene)==revision+1U);
     scene->content_revision=UINT64_MAX;
@@ -169,12 +184,17 @@ int main(void)
         OK(henka_scene_get_environment(scene,&environment));
         OK(henka_scene_get_environment(clone,&after));
         CHECK(environment.time_of_day_hours==after.time_of_day_hours);
+        CHECK(environment.cloud_geometry==HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL &&
+            after.cloud_geometry==environment.cloud_geometry);
     }
     keys[0].state.precipitation.rain=1.0f;
     keys[1].state.precipitation.rain=0.0f;
     keys[1].tick=UINT64_MAX;
     OK(henka_scene_weather_sample(keys,2,0,UINT64_MAX-1U,&sample));
     CHECK(sample.precipitation.rain>0.0f && sample.precipitation.rain<1e-18f);
+    OK(henka_scene_set_environment_preset(scene,HENKA_SCENE_ENVIRONMENT_PRESET_CLEAR_MIDDAY));
+    OK(henka_scene_get_environment(scene,&after));
+    CHECK(after.cloud_geometry==HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
     result=0;
 cleanup:
     if (clone) henka_scene_destroy(clone);

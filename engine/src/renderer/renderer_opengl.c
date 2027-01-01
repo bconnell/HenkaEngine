@@ -285,7 +285,7 @@ typedef struct henka_opengl_renderer_state
     bool dynamic_ibl_failed;
     uint64_t dynamic_ibl_updates;
     Uint64 dynamic_ibl_last_update_counter;
-    float dynamic_ibl_key[49];
+    float dynamic_ibl_key[50];
     char ibl_failure_reason[64];
     const henka_texture* ibl_source_texture;
     uint64_t ibl_source_revision;
@@ -297,9 +297,9 @@ typedef struct henka_opengl_renderer_state
     bool ibl_procedural_pending;
     bool ibl_procedural_failed;
     Uint64 ibl_procedural_pending_since;
-    float ibl_procedural_source_key[49];
-    float ibl_procedural_pending_key[49];
-    float ibl_procedural_failed_key[49];
+    float ibl_procedural_source_key[50];
+    float ibl_procedural_pending_key[50];
+    float ibl_procedural_failed_key[50];
     GLuint reflection_probe_cubes[HENKA_SCENE_MAX_REFLECTION_PROBES];
     bool reflection_probe_capture_ready[HENKA_SCENE_MAX_REFLECTION_PROBES];
     uint64_t reflection_probe_captured_content_revision[HENKA_SCENE_MAX_REFLECTION_PROBES];
@@ -1735,7 +1735,7 @@ static void henka_add_optional_shader_locations(
         "useParticleScattering", "particleEnvironmentSampleCount",
         "iblIrradianceMap", "iblPrefilterMap", "iblBrdfLut", "iblPrefilterMaxLod",
         "iblDiagnosticPrefilterLod", "useIBL",
-        "iblDiagnosticMode", "useDynamicIBL", "useIblBrdfLut", "shadowSourceMoon", "environmentMoonAngularRadius", "environmentAtmosphereOptics", "environmentCloudShape",
+        "iblDiagnosticMode", "useDynamicIBL", "useIblBrdfLut", "shadowSourceMoon", "environmentMoonAngularRadius", "environmentAtmosphereOptics", "environmentCloudShape", "environmentCurvedClouds",
         "environmentCloudMotion", "environmentAerialDensity",
         "environmentStarsEnabled", "environmentStarsIntensity", "environmentStarsRotation",
         "reflectionProbePosition", "reflectionProbeExtents", "useReflectionProbe",
@@ -2692,6 +2692,8 @@ static void henka_opengl_bind_environment_uniforms(
 {
     const henka_scene_cloud_desc* cloud = &scene->environment.clouds;
     g_gl.UseProgram(state->environment_program);
+    henka_set_uniform_bool_owned(state->environment_program, &state->environment_shader_data, "environmentCurvedClouds",
+        scene->environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
     henka_set_uniform_vec4_owned(state->environment_program, &state->environment_shader_data, "cloudShape",
         (henka_vec4){cloud->enabled ? cloud->coverage : 0.0f, cloud->density, cloud->base_height, cloud->thickness});
     henka_set_uniform_vec4_owned(state->environment_program, &state->environment_shader_data, "cloudMotion",
@@ -3200,7 +3202,7 @@ ibl_failure:
 
 static void henka_opengl_procedural_ibl_key(
     const henka_scene_environment_desc* environment,
-    float out_key[49])
+    float out_key[50])
 {
     const henka_vec3 sun = henka_scene_environment_evaluate_sun_direction(environment);
     const henka_vec3 moon = environment->moon.enabled ?
@@ -3238,9 +3240,10 @@ static void henka_opengl_procedural_ibl_key(
         environment->stars.enabled ? environment->stars.rotation : 0.0f,
         cloud_active ? 1.0f : 0.0f,
         cloud.coverage, cloud.density, cloud.base_height, cloud.thickness,
-        cloud.horizontal_scale, cloud.offset.x, cloud.offset.y
+        cloud.horizontal_scale, cloud.offset.x, cloud.offset.y,
+        cloud_active && environment->cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL ? 1.0f : 0.0f
     };
-    _Static_assert(sizeof(key) == 49U * sizeof(float), "Procedural sky key size mismatch");
+    _Static_assert(sizeof(key) == 50U * sizeof(float), "Procedural sky key size mismatch");
     memcpy(out_key, key, sizeof(key));
 }
 
@@ -3248,7 +3251,7 @@ static bool henka_opengl_sync_procedural_ibl_resources(
     henka_opengl_renderer_state* state,
     const henka_scene* scene)
 {
-    float key[49];
+    float key[50];
     const Uint64 now = SDL_GetPerformanceCounter();
     const Uint64 frequency = SDL_GetPerformanceFrequency();
     const bool live_fallback = state->dynamic_ibl_ready || state->dynamic_ibl_failed;
@@ -3325,7 +3328,7 @@ static void henka_opengl_sync_dynamic_ibl(
         {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}};
     static const henka_vec3 ups[6] = {
         {0,-1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}, {0,-1,0}, {0,-1,0}};
-    float key[49];
+    float key[50];
     GLuint radiance = 0U;
     GLuint irradiance = 0U;
     GLuint framebuffer = 0U;
@@ -4338,7 +4341,7 @@ static henka_result henka_opengl_create_render_programs(
          "horizonIntensity", "sunAngularRadius", "moonDirection", "moonColor",
          "moonIntensity", "moonDiscIntensity", "moonLitFraction", "moonAngularRadius", "starsEnabled", "starsIntensity",
          "starsRotation", "skyForward", "skyRight", "skyUp", "skyRayScale",
-         "cloudShape", "cloudMotion", "cloudOrigin"};
+         "cloudShape", "cloudMotion", "cloudOrigin", "environmentCurvedClouds"};
     static const char* shadow_uniforms[] =
         {"model", "lightMatrix", "baseColor", "baseColorTexture", "baseColorUvSet", "useTexture", "useVertexColor", "alphaMode", "alphaCutoff", "pointLightPosition", "pointLightFarPlane", "pointShadowPass"};
     static const char* tone_vertex =
@@ -4536,7 +4539,7 @@ static henka_result henka_opengl_create_render_programs(
         "void main(){ float nDotV=clamp(uv.x,0.0,1.0); float roughness=clamp(1.0-uv.y,0.0,1.0); outColor=vec4(integrateBrdf(nDotV,roughness)*max(brdfScale,0.0),0.0,1.0); }\n";
     static const char* const environment_fragment[] = {
         "#version 330 core\n",
-        "in vec2 uv; uniform vec4 cloudShape; uniform vec4 cloudMotion; uniform vec3 cloudOrigin; uniform vec3 groundColor; uniform vec3 horizonColor; uniform vec3 zenithColor; uniform float intensity; uniform sampler2D environmentTexture; uniform samplerCube environmentCube; uniform bool useEnvironmentTexture; uniform bool useIBLCube; uniform float environmentRotation; uniform int environmentMode; uniform vec3 sunDirection; uniform vec3 sunColor; uniform float sunIntensity; uniform vec4 atmosphereParameters; uniform vec4 atmosphereOptics; uniform vec3 atmosphereGroundAlbedo; uniform float horizonIntensity; uniform float sunAngularRadius; uniform vec3 moonDirection; uniform vec3 moonColor; uniform float moonIntensity; uniform float moonDiscIntensity; uniform float moonLitFraction; uniform float moonAngularRadius; uniform bool starsEnabled; uniform float starsIntensity; uniform float starsRotation; uniform vec3 skyForward; uniform vec3 skyRight; uniform vec3 skyUp; uniform vec2 skyRayScale; out vec4 outColor; const float PI=3.14159265359;\n",
+        "in vec2 uv; uniform vec4 cloudShape; uniform bool environmentCurvedClouds; uniform vec4 cloudMotion; uniform vec3 cloudOrigin; uniform vec3 groundColor; uniform vec3 horizonColor; uniform vec3 zenithColor; uniform float intensity; uniform sampler2D environmentTexture; uniform samplerCube environmentCube; uniform bool useEnvironmentTexture; uniform bool useIBLCube; uniform float environmentRotation; uniform int environmentMode; uniform vec3 sunDirection; uniform vec3 sunColor; uniform float sunIntensity; uniform vec4 atmosphereParameters; uniform vec4 atmosphereOptics; uniform vec3 atmosphereGroundAlbedo; uniform float horizonIntensity; uniform float sunAngularRadius; uniform vec3 moonDirection; uniform vec3 moonColor; uniform float moonIntensity; uniform float moonDiscIntensity; uniform float moonLitFraction; uniform float moonAngularRadius; uniform bool starsEnabled; uniform float starsIntensity; uniform float starsRotation; uniform vec3 skyForward; uniform vec3 skyRight; uniform vec3 skyUp; uniform vec2 skyRayScale; out vec4 outColor; const float PI=3.14159265359;\n",
         "float starHash(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }\n",
         "float evaluateStarRadiance(vec3 direction, vec3 sunVector, bool enabled, float intensity, float rotation)\n",
         "{\n",
@@ -4630,6 +4633,190 @@ static henka_result henka_opengl_create_render_programs(
         "    float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));\n",
         "    return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;\n",
         "}\n",
+        "// Local-tangent spherical cloud shell, metres. dirY is the ray's unit vertical component.\n",
+        "// Two intervals are sufficient after subtracting the inner sphere and clipping at the opaque ground.\n",
+        "bool cloudSphereRoots(float radius, float height, float altitude, float dirY, out vec2 span)\n",
+        "{\n",
+        "    span = vec2(0.0);\n",
+        "    float r = radius + altitude;\n",
+        "    float b = r * dirY;\n",
+        "    float c = (altitude - height) * (2.0 * radius + altitude + height);\n",
+        "    float discriminant = b * b - c;\n",
+        "    if (discriminant < 0.0) return false;\n",
+        "    float root = sqrt(discriminant);\n",
+        "    float q = -b - (b < 0.0 ? -root : root);\n",
+        "    if (q == 0.0) return true;\n",
+        "    float second = c / q;\n",
+        "    span = vec2(min(q, second), max(q, second));\n",
+        "    return true;\n",
+        "}\n",
+        "int cloudShellIntervals(float radius, float base, float top, float altitude, float dirY, out vec4 intervals)\n",
+        "{\n",
+        "    intervals = vec4(0.0);\n",
+        "    vec4 values = vec4(radius, base, top, altitude);\n",
+        "    if (any(isnan(values)) || any(isinf(values)) || isnan(dirY) || isinf(dirY) ||\n",
+        "        !(radius > 0.0 && altitude >= 0.0 && base >= 0.0 && top > base && abs(dirY) <= 1.0)) return 0;\n",
+        "    if (altitude == 0.0 && dirY < 0.0) return 0;\n",
+        "    vec2 outer;\n",
+        "    if (!cloudSphereRoots(radius, top, altitude, dirY, outer)) return 0;\n",
+        "    outer.x = max(outer.x, 0.0);\n",
+        "    vec2 ground;\n",
+        "    if (cloudSphereRoots(radius, 0.0, altitude, dirY, ground) && ground.x > 0.0)\n",
+        "        outer.y = min(outer.y, ground.x);\n",
+        "    if (outer.y <= outer.x) return 0;\n",
+        "    vec2 inner;\n",
+        "    if (!cloudSphereRoots(radius, base, altitude, dirY, inner) || inner.y <= outer.x || inner.x >= outer.y)\n",
+        "    {\n",
+        "        intervals.xy = outer;\n",
+        "        return 1;\n",
+        "    }\n",
+        "    int count = 0;\n",
+        "    if (inner.x > outer.x)\n",
+        "    {\n",
+        "        intervals.xy = vec2(outer.x, min(inner.x, outer.y));\n",
+        "        count = 1;\n",
+        "    }\n",
+        "    if (inner.y < outer.y)\n",
+        "    {\n",
+        "        vec2 second = vec2(max(inner.y, outer.x), outer.y);\n",
+        "        if (count == 0) intervals.xy = second;\n",
+        "        else intervals.zw = second;\n",
+        "        count += 1;\n",
+        "    }\n",
+        "    return count;\n",
+        "}\n",
+        "float cloudShellAltitude(float radius, float altitude, float dirY, float distance)\n",
+        "{\n",
+        "    float r = radius + altitude;\n",
+        "    float change = distance * (2.0 * r * dirY + distance);\n",
+        "    return altitude + change / (sqrt(max(r * r + change, 0.0)) + r);\n",
+        "}\n",
+        "// Spherical shell in a local world tangent frame with the planet center at\n",
+        "// (0,-radius,0). Keep the small altitude separate from the planetary radius.\n",
+        "bool cloudShellLocalRay(float radius, vec3 origin, vec3 direction, out vec2 altitudeAndCosine)\n",
+        "{\n",
+        "    altitudeAndCosine = vec2(0.0);\n",
+        "    if (isnan(radius) || isinf(radius) || radius <= 0.0 ||\n",
+        "        any(isnan(origin)) || any(isinf(origin)) ||\n",
+        "        any(isnan(direction)) || any(isinf(direction))) return false;\n",
+        "    float vertical = radius + origin.y;\n",
+        "    if (vertical <= 0.0) return false;\n",
+        "    vec3 radial = vec3(origin.x, vertical, origin.z);\n",
+        "    float r = length(radial);\n",
+        "    float denominator = r + vertical;\n",
+        "    if (isnan(r) || isinf(r) || denominator <= 0.0) return false;\n",
+        "    float altitude = origin.y + dot(origin.xz, origin.xz) / denominator;\n",
+        "    float directionLength = length(direction);\n",
+        "    if (isnan(altitude) || isinf(altitude) || altitude < 0.0 ||\n",
+        "        isnan(directionLength) || isinf(directionLength) || directionLength <= 0.0) return false;\n",
+        "    float cosine = clamp(dot(radial / r, direction / directionLength), -1.0, 1.0);\n",
+        "    altitudeAndCosine = vec2(altitude, cosine);\n",
+        "    return true;\n",
+        "}\n",
+        "// Allocate the existing sampling budget between disjoint visible intervals.\n",
+        "// A nonempty near or far interval always gets at least one sample.\n",
+        "ivec2 cloudShellSampleCounts(vec4 intervals, int count, int budget)\n",
+        "{\n",
+        "    if (count <= 0 || budget <= 0) return ivec2(0);\n",
+        "    if (count == 1) return ivec2(budget, 0);\n",
+        "    float nearLength = intervals.y - intervals.x;\n",
+        "    float farLength = intervals.w - intervals.z;\n",
+        "    if (budget < 2 || nearLength <= 0.0 || farLength <= 0.0) return ivec2(0);\n",
+        "    int nearCount = clamp(int(floor(float(budget) * nearLength / (nearLength + farLength) + 0.5)),\n",
+        "        1, budget - 1);\n",
+        "    return ivec2(nearCount, budget - nearCount);\n",
+        "}\n",
+        "\n",
+        "vec2 cloudShellSample(vec4 intervals, ivec2 counts, int ordinal)\n",
+        "{\n",
+        "    if (ordinal < counts.x)\n",
+        "    {\n",
+        "        float stepLength = (intervals.y - intervals.x) / float(counts.x);\n",
+        "        return vec2(intervals.x + (float(ordinal) + 0.5) * stepLength, stepLength);\n",
+        "    }\n",
+        "    float stepLength = (intervals.w - intervals.z) / float(counts.y);\n",
+        "    return vec2(intervals.z + (float(ordinal - counts.x) + 0.5) * stepLength, stepLength);\n",
+        "}\n",
+        "\n",
+        "// Candidate opt-in curved geometry path. Legacy planar sky and lighting are unchanged when disabled.\n",
+        "bool cloudShellGroundBlocked(float radius, vec2 localRay)\n",
+        "{\n",
+        "    vec2 ground;\n",
+        "    return (localRay.x == 0.0 && localRay.y < 0.0) ||\n",
+        "        (cloudSphereRoots(radius, 0.0, localRay.x, localRay.y, ground) && ground.x > 0.0);\n",
+        "}\n",
+        "float cloudCurvedDensity(vec3 p, vec4 shape, vec4 motion, float radius)\n",
+        "{\n",
+        "    vec2 localRay;\n",
+        "    if (!cloudShellLocalRay(radius, p, vec3(0.0, 1.0, 0.0), localRay)) return 0.0;\n",
+        "    return cloudDensityAt(vec3(p.x, localRay.x, p.z), shape, motion);\n",
+        "}\n",
+        "float cloudTransmissionCurved(vec3 origin, vec3 ray, vec4 shape, vec4 motion)\n",
+        "{\n",
+        "    if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return 1.0;\n",
+        "    float radius = atmosphereOptics.w * 1000.0;\n",
+        "    vec2 localRay;\n",
+        "    if (!cloudShellLocalRay(radius, origin, ray, localRay)) return 0.0;\n",
+        "    if (cloudShellGroundBlocked(radius, localRay)) return 0.0;\n",
+        "    vec4 intervals;\n",
+        "    int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);\n",
+        "    ivec2 counts = cloudShellSampleCounts(intervals, count, 3);\n",
+        "    float tau = 0.0;\n",
+        "    for (int i = 0; i < 3; ++i)\n",
+        "    {\n",
+        "        if (i >= counts.x + counts.y) break;\n",
+        "        vec2 sampleInfo = cloudShellSample(intervals, counts, i);\n",
+        "        tau += cloudCurvedDensity(origin + ray * sampleInfo.x, shape, motion, radius) * sampleInfo.y;\n",
+        "    }\n",
+        "    return exp(-clamp(tau / max(shape.w, 1.0), 0.0, 16.0));\n",
+        "}\n",
+        "float cloudCurvedExtinction()\n",
+        "{\n",
+        "    vec4 p = atmosphereParameters;\n",
+        "    return (p.x + p.y * (0.65 + 0.35 * p.w)) * p.z /\n",
+        "        max(atmosphereOptics.z * 1000.0, 1.0);\n",
+        "}\n",
+        "vec3 cloudCompositeCurved(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,\n",
+        "    vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)\n",
+        "{\n",
+        "    if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return sky;\n",
+        "    float radius = atmosphereOptics.w * 1000.0;\n",
+        "    vec2 localRay;\n",
+        "    if (!cloudShellLocalRay(radius, origin, ray, localRay)) return sky;\n",
+        "    vec4 intervals;\n",
+        "    int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);\n",
+        "    ivec2 counts = cloudShellSampleCounts(intervals, count, steps);\n",
+        "    float trans = 1.0;\n",
+        "    vec3 light = vec3(0.0);\n",
+        "    vec3 ambient = vec3(0.045, 0.065, 0.10) *\n",
+        "        mix(0.15, 1.0, smoothstep(-0.15, 0.15, sun.y));\n",
+        "    float phase = 0.22 + 0.48 * pow(max(dot(ray, sun), 0.0), 8.0);\n",
+        "    vec3 solarSource = solar * phase * smoothstep(0.0, 0.08, sun.y);\n",
+        "    vec3 lunarSource = lunar * 0.18 * smoothstep(0.0, 0.08, moon.y);\n",
+        "    bool sunActive = any(greaterThan(solarSource, vec3(0.0)));\n",
+        "    bool moonActive = any(greaterThan(lunarSource, vec3(0.0)));\n",
+        "    for (int i = 0; i < 12; ++i)\n",
+        "    {\n",
+        "        if (i >= counts.x + counts.y || trans < 0.002) break;\n",
+        "        vec2 sampleInfo = cloudShellSample(intervals, counts, i);\n",
+        "        vec3 p = origin + ray * sampleInfo.x;\n",
+        "        float density = cloudCurvedDensity(p, shape, motion, radius);\n",
+        "        float a = 1.0 - exp(-clamp(density * sampleInfo.y / max(shape.w, 1.0), 0.0, 16.0));\n",
+        "        if (a > 0.0001)\n",
+        "        {\n",
+        "            vec3 source = ambient;\n",
+        "            if (sunActive) source += solarSource * cloudTransmissionCurved(p, sun, shape, motion);\n",
+        "            if (moonActive) source += lunarSource * cloudTransmissionCurved(p, moon, shape, motion);\n",
+        "            light += trans * a * source;\n",
+        "            trans *= 1.0 - a;\n",
+        "        }\n",
+        "    }\n",
+        "    // Match the original cloud branch's atmospheric attenuation intent.\n",
+        "    // The existing analytical extinction estimate is an approximation.\n",
+        "    float visibility = exp(-min(cloudCurvedExtinction() * intervals.x, 32.0));\n",
+        "    return max(mix(sky, sky * trans + light, visibility), vec3(0.0));\n",
+        "}\n",
+        "\n",
         "bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span)\n",
         "{\n",
         "    span = vec2(0.0);\n",
@@ -4648,6 +4835,7 @@ static henka_result henka_opengl_create_render_programs(
         "}\n",
         "float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)\n",
         "{\n",
+        "    if (environmentCurvedClouds) return cloudTransmissionCurved(origin, ray, shape, motion);\n",
         "    vec2 span;\n",
         "    if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;\n",
         "    float ds = (span.y - span.x) / 3.0;\n",
@@ -4659,6 +4847,8 @@ static henka_result henka_opengl_create_render_programs(
         "vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,\n",
         "    vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)\n",
         "{\n",
+        "    if (environmentCurvedClouds)\n",
+        "        return cloudCompositeCurved(sky, origin, ray, sun, solar, moon, lunar, shape, motion, steps);\n",
         "    vec2 span;\n",
         "    if (!cloudInterval(origin, ray, shape, motion, span)) return sky;\n",
         "    float ds = (span.y - span.x) / float(steps);\n",
@@ -8659,6 +8849,8 @@ henka_result henka_opengl_renderer_draw_scene(
                 cloud->offset.x,
                 cloud->offset.y,
                 cloud->shadow_strength};
+            henka_set_uniform_bool(program, "environmentCurvedClouds",
+                scene->environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
             henka_set_uniform_vec4(program, "environmentCloudShape", cloud_shape);
             henka_set_uniform_vec4(program, "environmentCloudMotion", cloud_motion);
             henka_set_uniform_float(program, "environmentAerialDensity", scene->environment.aerial_perspective_density);

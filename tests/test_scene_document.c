@@ -3064,6 +3064,16 @@ static bool test_native_static_mesh_document(void)
     MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS);
     MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
     MESH_DOC_CHECK(henka_scene_document_save_file(loaded,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(path,round));
+    {
+        henka_scene_environment_desc env = henka_scene_environment_default();
+        env.cloud_geometry = HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
+        env.clouds = henka_scene_cloud_default();
+        MESH_DOC_CHECK(henka_scene_document_set_environment(doc,env)==HENKA_SUCCESS);
+        MESH_DOC_CHECK(henka_scene_document_save_file(doc,".",path)==HENKA_SUCCESS);
+        MESH_DOC_CHECK(henka_scene_document_load_file(loaded,".",path)==HENKA_SUCCESS);
+        MESH_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&equal)==HENKA_SUCCESS&&equal);
+        MESH_DOC_CHECK(henka_scene_document_save_file(loaded,".",round)==HENKA_SUCCESS&&test_scene_document_files_equal(path,round));
+    }
     pass=true;
 done_mesh:
     henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
@@ -3071,6 +3081,77 @@ done_mesh:
     return pass&&henka_memory_get_allocation_count()==baseline;
 #undef MESH_DOC_CHECK
 }
+static bool test_scene_document_cloud_geometry(void)
+{
+    const char* path = "test-cloud-geometry.hscene";
+    const char* round = "test-cloud-geometry-round.hscene";
+    const char* legacy = "test-cloud-geometry-planar.hscene";
+    const size_t baseline = henka_memory_get_allocation_count();
+    henka_scene_document *doc = NULL, *loaded = NULL;
+    henka_scene_environment_desc env = henka_scene_environment_default(), observed;
+    bool equal = false, pass = false;
+    FILE* file = NULL;
+    unsigned char version[4];
+    long length = 0L;
+    /* No objects, extended lights or profiles. v38 appends the mode before
+     * the name, then an empty light count, precipitation and profile count. */
+    const long tail_bytes = 4L + 2L + (long)strlen(HENKA_SCENE_DOCUMENT_DEFAULT_NAME) + 4L + 48L + 4L;
+#define CLOUD_CHECK(c) do { if (!(c)) { fprintf(stderr,"cloud geometry document line %d: %s\n",__LINE__,#c); goto done_cloud; } } while(0)
+    CLOUD_CHECK(henka_scene_document_create(&doc) == HENKA_SUCCESS);
+    CLOUD_CHECK(henka_scene_document_create(&loaded) == HENKA_SUCCESS);
+    env.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+    env.clouds = henka_scene_cloud_default();
+    env.clouds.enabled = true;
+    CLOUD_CHECK(env.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_PLANAR);
+    CLOUD_CHECK(henka_scene_document_set_environment(doc, env) == HENKA_SUCCESS);
+    CLOUD_CHECK(henka_scene_document_save_file(doc, ".", legacy) == HENKA_SUCCESS);
+    file = test_scene_document_open_file(legacy, "rb");
+    CLOUD_CHECK(file != NULL && fseek(file, 4L, SEEK_SET) == 0 &&
+        fread(version, 1U, sizeof(version), file) == sizeof(version) && version[0] == 28U);
+    { const int closed = fclose(file); file = NULL; CLOUD_CHECK(closed == 0); }
+    env.cloud_geometry = HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
+    CLOUD_CHECK(henka_scene_document_set_environment(doc, env) == HENKA_SUCCESS);
+    CLOUD_CHECK(henka_scene_document_save_file(doc, ".", path) == HENKA_SUCCESS);
+    file = test_scene_document_open_file(path, "rb");
+    CLOUD_CHECK(file != NULL && fseek(file, 4L, SEEK_SET) == 0 &&
+        fread(version, 1U, sizeof(version), file) == sizeof(version) && version[0] == 38U &&
+        fseek(file, 0L, SEEK_END) == 0 && (length = ftell(file)) > tail_bytes);
+    { const int closed = fclose(file); file = NULL; CLOUD_CHECK(closed == 0); }
+    CLOUD_CHECK(henka_scene_document_load_file(loaded, ".", path) == HENKA_SUCCESS);
+    CLOUD_CHECK(henka_scene_document_get_environment(loaded, &observed) == HENKA_SUCCESS &&
+        observed.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL);
+    CLOUD_CHECK(henka_scene_document_content_equal(doc, loaded, &equal) == HENKA_SUCCESS && equal);
+    CLOUD_CHECK(henka_scene_document_save_file(loaded, ".", round) == HENKA_SUCCESS &&
+        test_scene_document_files_equal(path, round));
+    CLOUD_CHECK(test_scene_document_patch_u32_and_checksum(path, length - tail_bytes, 2U));
+    CLOUD_CHECK(henka_scene_document_load_file(loaded, ".", path) == HENKA_ERROR_INVALID_ARGUMENT);
+    CLOUD_CHECK(henka_scene_document_content_equal(doc, loaded, &equal) == HENKA_SUCCESS && equal);
+    CLOUD_CHECK(henka_scene_document_save_file(doc, ".", path) == HENKA_SUCCESS);
+    /* base-height is the fourth field in the 48-byte cloud block, then
+     * four-byte lunar fraction, before the four-byte cloud mode. */
+    CLOUD_CHECK(test_scene_document_patch_u32_and_checksum(path, length - tail_bytes - 40L,
+        UINT32_C(0xc0000000)));
+    CLOUD_CHECK(henka_scene_document_load_file(loaded, ".", path) == HENKA_ERROR_INVALID_ARGUMENT);
+    CLOUD_CHECK(henka_scene_document_content_equal(doc, loaded, &equal) == HENKA_SUCCESS && equal);
+    env.clouds.base_height = -2.0f;
+    CLOUD_CHECK(henka_scene_document_set_environment(doc, env) == HENKA_ERROR_INVALID_ARGUMENT);
+    CLOUD_CHECK(henka_scene_document_content_equal(doc, loaded, &equal) == HENKA_SUCCESS && equal);
+    CLOUD_CHECK(henka_scene_document_load_file(loaded, ".", legacy) == HENKA_SUCCESS);
+    CLOUD_CHECK(henka_scene_document_get_environment(loaded, &observed) == HENKA_SUCCESS &&
+        observed.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_PLANAR);
+    CLOUD_CHECK(henka_scene_document_save_file(loaded, ".", round) == HENKA_SUCCESS &&
+        test_scene_document_files_equal(legacy, round));
+    CLOUD_CHECK(henka_scene_document_content_equal(doc, loaded, &equal) == HENKA_SUCCESS && !equal);
+    pass = true;
+done_cloud:
+    if (file != NULL) (void)fclose(file);
+    henka_scene_document_destroy(loaded);
+    henka_scene_document_destroy(doc);
+    (void)remove(path); (void)remove(round); (void)remove(legacy);
+    return pass && henka_memory_get_allocation_count() == baseline;
+#undef CLOUD_CHECK
+}
+
 static bool test_scene_document_dynamic_inventory(void)
 {
     const size_t baseline=henka_memory_get_allocation_count();
@@ -3420,6 +3501,8 @@ int main(void)
             henka_scene_document_clear(loaded) != HENKA_SUCCESS)
             goto cleanup;
     }
+    if (!test_scene_document_cloud_geometry())
+        goto cleanup;
     test_scene_document_content_equality();
     test_scene_document_save_propagates_path_errors();
     test_scene_document_load_propagates_path_errors();

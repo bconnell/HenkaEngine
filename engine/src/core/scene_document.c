@@ -109,6 +109,7 @@ typedef struct henka_scene_document_environment_value
     henka_scene_cloud_desc clouds;
     float aerial_perspective_density;
     float moon_dark_fraction;
+    henka_scene_cloud_geometry cloud_geometry;
 } henka_scene_document_environment_value;
 
 typedef struct henka_scene_document_storage
@@ -182,6 +183,8 @@ static size_t henka_scene_document_spot_cutoff_count(const henka_scene_document_
 }
 static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
 {
+    if (storage->environment.cloud_geometry != HENKA_SCENE_CLOUD_GEOMETRY_PLANAR)
+        return HENKA_SCENE_DOCUMENT_CLOUD_GEOMETRY_FORMAT_VERSION;
     for (size_t i=0U;i<storage->object_count;++i)
         if (storage->objects[i].physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
             storage->objects[i].source.native_metadata_path[0])
@@ -476,7 +479,7 @@ static bool henka_scene_document_validate_environment_value(
             environment->atmosphere.ground_albedo.z > 16.0f ||
         environment->atmosphere.horizon_intensity < 0.0f ||
             environment->atmosphere.horizon_intensity > 16.0f ||
-        !henka_scene_cloud_validate(&environment->clouds) ||
+        !henka_scene_cloud_geometry_validate(environment->cloud_geometry, &environment->clouds) ||
         !isfinite(environment->moon_dark_fraction) ||
         environment->moon_dark_fraction < 0.0f || environment->moon_dark_fraction > 1.0f ||
         !isfinite(environment->aerial_perspective_density) ||
@@ -556,7 +559,8 @@ henka_scene_document_environment_from_runtime(
         environment.time_of_day_enabled,
         environment.clouds,
         environment.aerial_perspective_density,
-        environment.moon_dark_fraction};
+        environment.moon_dark_fraction,
+        environment.cloud_geometry};
 }
 
 static henka_scene_environment_desc
@@ -582,6 +586,7 @@ henka_scene_document_environment_to_runtime(
     runtime.clouds = environment->clouds;
     runtime.aerial_perspective_density = environment->aerial_perspective_density;
     runtime.moon_dark_fraction = environment->moon_dark_fraction;
+    runtime.cloud_geometry = environment->cloud_geometry;
     return runtime;
 }
 
@@ -2626,6 +2631,8 @@ static bool henka_scene_document_payload_size(
     {
         return false;
     }
+    if (henka_scene_document_writer_version(storage) >= HENKA_SCENE_DOCUMENT_CLOUD_GEOMETRY_FORMAT_VERSION &&
+        !henka_scene_document_size_add(&size, sizeof(uint32_t))) return false;
     for (index = 0U; index < storage->object_count; ++index)
     {
         const henka_scene_document_object* object = &storage->objects[index];
@@ -4337,6 +4344,8 @@ static bool henka_scene_document_make_payload(
     henka_scene_document_encode_render_resources(&writer, &storage->render_resources);
     henka_scene_document_encode_weather(&writer, &storage->environment);
     henka_scene_document_writer_float(&writer, storage->environment.moon_dark_fraction);
+    if (henka_scene_document_writer_version(storage) >= HENKA_SCENE_DOCUMENT_CLOUD_GEOMETRY_FORMAT_VERSION)
+        henka_scene_document_writer_u32(&writer, (uint32_t)storage->environment.cloud_geometry);
     henka_scene_document_writer_string(&writer, storage->scene_name);
     const bool weather=henka_scene_document_writer_version(storage)>=HENKA_SCENE_DOCUMENT_PRECIPITATION_FORMAT_VERSION;
     if(storage->extended_lights.count || weather){
@@ -4691,6 +4700,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_MATERIAL_TRIANGLE_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -4834,6 +4844,22 @@ henka_result henka_scene_document_load_file(
     {
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;
+    }
+    if (format_version >= HENKA_SCENE_DOCUMENT_CLOUD_GEOMETRY_FORMAT_VERSION)
+    {
+        uint32_t geometry;
+        if (!henka_scene_document_reader_u32(&reader, &geometry) ||
+            geometry > HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL)
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto load_cleanup;
+        }
+        candidate->environment.cloud_geometry = (henka_scene_cloud_geometry)geometry;
+        if (!henka_scene_document_validate_environment_value(&candidate->environment))
+        {
+            result = HENKA_ERROR_INVALID_ARGUMENT;
+            goto load_cleanup;
+        }
     }
     if (format_version >= HENKA_SCENE_DOCUMENT_LEGACY_FORMAT_VERSION_V17 &&
         !henka_scene_document_reader_string(

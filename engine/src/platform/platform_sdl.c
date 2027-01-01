@@ -90,6 +90,7 @@ bool henka_input_automation_begin(
     input->mouse_position = (henka_vec2){0.0f, 0.0f};
     input->mouse_delta = (henka_vec2){0.0f, 0.0f};
     input->mouse_wheel_delta = (henka_vec2){0.0f, 0.0f};
+    input->pinch = (henka_input_pinch){0};
     return true;
 }
 
@@ -542,6 +543,7 @@ void henka_platform_release_input_on_focus_loss(henka_input_state* input)
 
     input->mouse_delta = (henka_vec2){0.0f, 0.0f};
     input->mouse_wheel_delta = (henka_vec2){0.0f, 0.0f};
+    input->pinch = (henka_input_pinch){0};
     input->text_input_size = 0U;
     input->text_input[0] = '\0';
     input->text_input_overflowed = false;
@@ -1933,6 +1935,51 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
                 {
                     input->mouse_buttons_down[button] = false;
                     input->mouse_buttons_released[button] = true;
+                }
+                break;
+            }
+
+            case SDL_EVENT_PINCH_BEGIN:
+            case SDL_EVENT_PINCH_UPDATE:
+            case SDL_EVENT_PINCH_END:
+            {
+                /* Some SDL backends leave windowID zero. Admit these only
+                 * with current main-window mouse focus, never by guessing
+                 * that a global event belongs to this application. */
+                const bool main_pinch = henka_platform_event_is_main_window(platform, event.pinch.windowID) ||
+                    (event.pinch.windowID == 0U && SDL_GetMouseFocus() == platform->window);
+                if (input->automation_input_owned || !main_pinch || !platform->main_window_focused)
+                {
+                    input->pinch = (henka_input_pinch){0};
+                    break;
+                }
+                platform->last_event_route = HENKA_WINDOW_EVENT_ROUTE_MAIN;
+                if (event.type == SDL_EVENT_PINCH_BEGIN)
+                {
+                    /* A new gesture replaces stale state even if both
+                     * gestures began in the same frame. */
+                    input->pinch = (henka_input_pinch){0};
+                    float x, y;
+                    (void)SDL_GetMouseState(&x, &y);
+                    if (isfinite(x) && isfinite(y))
+                    {
+                        input->pinch.began = true;
+                        input->pinch.active = true;
+                        input->pinch.origin = (henka_vec2){x,y};
+                    }
+                }
+                else if (event.type == SDL_EVENT_PINCH_UPDATE && input->pinch.active)
+                {
+                    if (isfinite(event.pinch.scale) && event.pinch.scale > 0.0f)
+                    {
+                        const float next = input->pinch.logarithmic_scale + logf(event.pinch.scale);
+                        if (isfinite(next)) input->pinch.logarithmic_scale = next;
+                    }
+                }
+                else if (event.type == SDL_EVENT_PINCH_END && input->pinch.active)
+                {
+                    input->pinch.active = false;
+                    input->pinch.ended = true;
                 }
                 break;
             }
