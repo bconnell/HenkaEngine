@@ -2994,7 +2994,7 @@ henka_result sandbox3d_authoring_object_scene_checkpoint_matches(
         {
             henka_settings* disk=NULL;
             r=henka_settings_create(&disk);
-            if (r==HENKA_SUCCESS) r=henka_settings_load_file(disk,metadata_path);
+            if (r==HENKA_SUCCESS) r=henka_settings_load_file_unique(disk,metadata_path);
             if (r==HENKA_SUCCESS) matches=henka_settings_equal(disk,object->scene_saved_metadata);
             else if (r==HENKA_ERROR_ASSET_SOURCE) r=HENKA_SUCCESS;
             henka_settings_destroy(disk);

@@ -2251,6 +2251,18 @@ int main(int argc,char** argv)
         assert(sandbox3d_game_authoring_start_play(collider_authoring)==HENKA_SUCCESS);
         assert(sandbox3d_game_authoring_tick_play(collider_authoring)==HENKA_SUCCESS);
         assert(sandbox3d_game_authoring_stop_play(collider_authoring)==HENKA_SUCCESS);
+        /* Even a repeated identical key is not the canonical file form.
+         * Recheck on Play rather than trusting the former successful load. */
+        FILE* repeated=NULL;
+#if defined(_WIN32)
+        assert(fopen_s(&repeated,collider_metadata,"ab")==0);
+#else
+        repeated=fopen(collider_metadata,"ab");
+#endif
+        assert(repeated!=NULL);
+        assert(fputs("\nnative_scene.version=3\n",repeated)>=0 && fclose(repeated)==0);
+        assert(sandbox3d_game_authoring_start_play(collider_authoring)!=HENKA_SUCCESS);
+        assert(!sandbox3d_game_authoring_is_play_locked(collider_authoring));
         sandbox3d_game_authoring_destroy(collider_authoring);henka_scene_destroy(collider_scene);
         henka_scene_document_destroy(saved_collider);henka_scene_document_destroy(collider_doc);
         henka_settings_destroy(collider_manifest);

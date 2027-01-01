@@ -373,7 +373,9 @@ static inline henka_result sandbox3d_scene_metadata_load_mesh_mode(
     if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(metadata_path,&exists,&regular);
     if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
     if (r==HENKA_SUCCESS) r=henka_settings_create(output);
-    if (r==HENKA_SUCCESS) r=henka_settings_load_file(*output,metadata_path);
+    /* Native scene sidecars are canonical settings maps; accepting repeated
+     * physical keys here would let a lossy parse defeat round-trip equality. */
+    if (r==HENKA_SUCCESS) r=henka_settings_load_file_unique(*output,metadata_path);
     if (r==HENKA_SUCCESS)
     {
         henka_authoring_mesh* owned=NULL;
