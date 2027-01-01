@@ -228,11 +228,27 @@ static int check_shadows(henka_engine* engine,henka_shader* shader,const char* d
         for(size_t i=0;i<2U;++i)
         {
             OK(henka_scene_set_entity_visible(scene,caster[i],true));OK(henka_scene_set_entity_visible(scene,caster[1-i],false));
+            /* Warm the actual scene and shadow targets before the pair. Each
+             * cast-shadows transition below changes scene content and resets
+             * temporal camera/history authority. The first rendered frame
+             * must be unjittered, otherwise comparing different Halton
+             * offsets can measure sampling rather than shadow casting. */
+            OK(frame(engine,scene,NULL));
             for(size_t pass=0;pass<2U;++pass)
             {
+                henka_engine_diagnostics previous={0},captured={0};
+                OK(henka_engine_get_diagnostics(engine,&previous));
                 cm[i].cast_shadows=pass==1U;OK(henka_scene_set_entity_material(scene,caster[i],cm[i]));
                 CHECK(make_path(path,directory,capture_names[2U+kind*4U+i*2U+pass]));
-                OK(frame(engine,scene,NULL));OK(frame(engine,scene,path));
+                OK(frame(engine,scene,path));
+                OK(henka_engine_get_diagnostics(engine,&captured));
+                printf("native shadow pair %zu/%zu/%zu: jitter=%d %.9g/%.9g, temporal resolve delta=%llu\n",
+                    kind,i,pass,captured.rendered_temporal_jitter_enabled,
+                    captured.rendered_temporal_jitter_x,captured.rendered_temporal_jitter_y,
+                    (unsigned long long)(captured.rendered_temporal_resolve_count-previous.rendered_temporal_resolve_count));
+                CHECK(!captured.rendered_temporal_jitter_enabled &&
+                    captured.rendered_temporal_jitter_x==0.f && captured.rendered_temporal_jitter_y==0.f &&
+                    captured.rendered_temporal_resolve_count==previous.rendered_temporal_resolve_count);
                 if(pass==0U){a=read_frame(path);CHECK(a!=NULL);}
                 else {b=read_frame(path);CHECK(b!=NULL);}
             }
