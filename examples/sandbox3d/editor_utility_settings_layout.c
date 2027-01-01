@@ -116,7 +116,7 @@ henka_result sandbox3d_utility_settings_layout_build(
         (float)(adjustment_rows - 1U) * 30.0f;
     weather_y=environment_y + (float)environment_rows*30.0f+10.0f;
     weather_row_height=viewport.width>=252.0f?30.0f:(viewport.width>=160.0f?50.0f:78.0f);
-    compass_y=weather_y+22.0f+5.0f*weather_row_height+112.0f+10.0f;
+    compass_y=weather_y+22.0f+5.0f*weather_row_height+56.0f+10.0f;
     content_height = scale_advance +
         (compass_y - rows_y) + 186.0f + 12.0f;
     if (!isfinite(content_height) || content_height <= 0.0f ||
@@ -278,11 +278,6 @@ henka_result sandbox3d_utility_settings_layout_build(
         sandbox3d_utility_settings_rect(left,reset_y,viewport.width,24.0f);
     out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR]=
         sandbox3d_utility_settings_rect(left,reset_y+28.0f,viewport.width,24.0f);
-
-    out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_ENABLED] =
-        sandbox3d_utility_settings_rect(left,reset_y+56.0f,viewport.width,24.0f);
-    out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_GEOMETRY] =
-        sandbox3d_utility_settings_rect(left,reset_y+84.0f,viewport.width,24.0f);
 
     out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_COMPASS_VISIBLE] =
         sandbox3d_utility_settings_rect(left, compass_y + 22.0f, viewport.width, 24.0f);

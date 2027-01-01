@@ -615,7 +615,7 @@ First-class 2D is in active integration; 2.5D remains a later composition goal. 
 
 Settings and save slots use confined paths, bounded identifiers, validated records, same-directory temporary files, flush/close-before-replace behavior, and failure retention of prior in-memory state.
 
-Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed, content-versioned HSCN v28-v38 `.hscene` Scene Document writer and v1-v38 reader, material history, and workspace layout history are also available.
+Versioned HAMS authoring sources, bounded authoring project save/reload, the checksummed, content-versioned HSCN v28-v37 `.hscene` Scene Document writer and v1-v37 reader, material history, and workspace layout history are also available.
 
 ### Current Development
 

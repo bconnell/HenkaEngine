@@ -223,8 +223,6 @@ henka_vec3 henka_scene_environment_evaluate_sun_direction(
 
 /* Shared runtime and scene-document cloud value validation. */
 bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud);
-bool henka_scene_cloud_geometry_validate(henka_scene_cloud_geometry geometry,
-    const henka_scene_cloud_desc* cloud);
 
 /* Internal lifetime bridge for runtime owners that borrow a scene link. */
 henka_result henka_scene_acquire_physics_link(henka_scene* scene);

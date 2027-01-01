@@ -248,14 +248,6 @@ typedef struct henka_scene_precipitation_desc
     float storm_phase;
 } henka_scene_precipitation_desc;
 
-/* Opt-in curved shell in world metres, centered at (0,-planet_radius*1000,0).
- * Legacy files and zero-initialized environments retain planar cloud geometry. */
-typedef enum henka_scene_cloud_geometry
-{
-    HENKA_SCENE_CLOUD_GEOMETRY_PLANAR = 0,
-    HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL = 1
-} henka_scene_cloud_geometry;
-
 typedef struct henka_scene_environment_desc
 {
     henka_vec3 ground_color;
@@ -280,7 +272,6 @@ typedef struct henka_scene_environment_desc
     /* Fraction of the lunar disc in darkness [0,1]. Zero preserves the
      * legacy full disc. Moon intensity denotes full-disc radiance. */
     float moon_dark_fraction;
-    henka_scene_cloud_geometry cloud_geometry;
 } henka_scene_environment_desc;
 
 #define HENKA_SCENE_MAX_REFLECTION_PROBES 8U

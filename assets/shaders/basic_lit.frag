@@ -51,7 +51,6 @@ uniform float environmentSunIntensity;
 uniform vec4 environmentAtmosphere;
 uniform vec4 environmentAtmosphereOptics;
 uniform vec4 environmentCloudShape;
-uniform bool environmentCurvedClouds;
 uniform vec4 environmentCloudMotion;
 uniform float environmentAerialDensity;
 uniform vec3 environmentGroundAlbedo;
@@ -778,118 +777,6 @@ float cloudDensityAt(vec3 p, vec4 shape, vec4 motion)
     float envelope = smoothstep(0.0, 0.15, h) * (1.0 - smoothstep(0.7, 1.0, h));
     return smoothstep(1.0 - shape.x, 1.2 - shape.x, n) * envelope * shape.y;
 }
-// Local-tangent spherical cloud shell, metres. dirY is the ray's unit vertical component.
-// Two intervals are sufficient after subtracting the inner sphere and clipping at the opaque ground.
-bool cloudSphereRoots(float radius, float height, float altitude, float dirY, out vec2 span)
-{
-    span = vec2(0.0);
-    float r = radius + altitude;
-    float b = r * dirY;
-    float c = (altitude - height) * (2.0 * radius + altitude + height);
-    float discriminant = b * b - c;
-    if (discriminant < 0.0) return false;
-    float root = sqrt(discriminant);
-    float q = -b - (b < 0.0 ? -root : root);
-    if (q == 0.0) return true;
-    float second = c / q;
-    span = vec2(min(q, second), max(q, second));
-    return true;
-}
-int cloudShellIntervals(float radius, float base, float top, float altitude, float dirY, out vec4 intervals)
-{
-    intervals = vec4(0.0);
-    vec4 values = vec4(radius, base, top, altitude);
-    if (any(isnan(values)) || any(isinf(values)) || isnan(dirY) || isinf(dirY) ||
-        !(radius > 0.0 && altitude >= 0.0 && base >= 0.0 && top > base && abs(dirY) <= 1.0)) return 0;
-    if (altitude == 0.0 && dirY < 0.0) return 0;
-    vec2 outer;
-    if (!cloudSphereRoots(radius, top, altitude, dirY, outer)) return 0;
-    outer.x = max(outer.x, 0.0);
-    vec2 ground;
-    if (cloudSphereRoots(radius, 0.0, altitude, dirY, ground) && ground.x > 0.0)
-        outer.y = min(outer.y, ground.x);
-    if (outer.y <= outer.x) return 0;
-    vec2 inner;
-    if (!cloudSphereRoots(radius, base, altitude, dirY, inner) || inner.y <= outer.x || inner.x >= outer.y)
-    {
-        intervals.xy = outer;
-        return 1;
-    }
-    int count = 0;
-    if (inner.x > outer.x)
-    {
-        intervals.xy = vec2(outer.x, min(inner.x, outer.y));
-        count = 1;
-    }
-    if (inner.y < outer.y)
-    {
-        vec2 second = vec2(max(inner.y, outer.x), outer.y);
-        if (count == 0) intervals.xy = second;
-        else intervals.zw = second;
-        count += 1;
-    }
-    return count;
-}
-float cloudShellAltitude(float radius, float altitude, float dirY, float distance)
-{
-    float r = radius + altitude;
-    float change = distance * (2.0 * r * dirY + distance);
-    return altitude + change / (sqrt(max(r * r + change, 0.0)) + r);
-}
-// Spherical shell in a local world tangent frame with the planet center at
-// (0,-radius,0). Keep the small altitude separate from the planetary radius.
-bool cloudShellLocalRay(float radius, vec3 origin, vec3 direction, out vec2 altitudeAndCosine)
-{
-    altitudeAndCosine = vec2(0.0);
-    if (isnan(radius) || isinf(radius) || radius <= 0.0 ||
-        any(isnan(origin)) || any(isinf(origin)) ||
-        any(isnan(direction)) || any(isinf(direction))) return false;
-    float vertical = radius + origin.y;
-    if (vertical <= 0.0) return false;
-    vec3 radial = vec3(origin.x, vertical, origin.z);
-    float r = length(radial);
-    float denominator = r + vertical;
-    if (isnan(r) || isinf(r) || denominator <= 0.0) return false;
-    float altitude = origin.y + dot(origin.xz, origin.xz) / denominator;
-    float directionLength = length(direction);
-    if (isnan(altitude) || isinf(altitude) || altitude < 0.0 ||
-        isnan(directionLength) || isinf(directionLength) || directionLength <= 0.0) return false;
-    float cosine = clamp(dot(radial / r, direction / directionLength), -1.0, 1.0);
-    altitudeAndCosine = vec2(altitude, cosine);
-    return true;
-}
-// Allocate the existing sampling budget between disjoint visible intervals.
-// A nonempty near or far interval always gets at least one sample.
-ivec2 cloudShellSampleCounts(vec4 intervals, int count, int budget)
-{
-    if (count <= 0 || budget <= 0) return ivec2(0);
-    if (count == 1) return ivec2(budget, 0);
-    float nearLength = intervals.y - intervals.x;
-    float farLength = intervals.w - intervals.z;
-    if (budget < 2 || nearLength <= 0.0 || farLength <= 0.0) return ivec2(0);
-    int nearCount = clamp(int(floor(float(budget) * nearLength / (nearLength + farLength) + 0.5)),
-        1, budget - 1);
-    return ivec2(nearCount, budget - nearCount);
-}
-
-vec2 cloudShellSample(vec4 intervals, ivec2 counts, int ordinal)
-{
-    if (ordinal < counts.x)
-    {
-        float stepLength = (intervals.y - intervals.x) / float(counts.x);
-        return vec2(intervals.x + (float(ordinal) + 0.5) * stepLength, stepLength);
-    }
-    float stepLength = (intervals.w - intervals.z) / float(counts.y);
-    return vec2(intervals.z + (float(ordinal - counts.x) + 0.5) * stepLength, stepLength);
-}
-
-// Candidate opt-in curved geometry path. Legacy planar sky and lighting are unchanged when disabled.
-bool cloudShellGroundBlocked(float radius, vec2 localRay)
-{
-    vec2 ground;
-    return (localRay.x == 0.0 && localRay.y < 0.0) ||
-        (cloudSphereRoots(radius, 0.0, localRay.x, localRay.y, ground) && ground.x > 0.0);
-}
 bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span)
 {
     span = vec2(0.0);
@@ -906,76 +793,22 @@ bool cloudInterval(vec3 origin, vec3 ray, vec4 shape, vec4 motion, out vec2 span
     span = vec2(max(min(a,b), 0.0), max(a,b));
     return span.y > span.x;
 }
-// The two geometries share one density and optical integration loop.
-// Planar accumulation preserves the historical order and sample positions.
-bool cloudSamplePosition(vec3 origin, vec3 ray, float distance, float radius, out vec3 p)
-{
-    p = origin + ray * distance;
-    if (environmentCurvedClouds)
-    {
-        vec2 height;
-        if (!cloudShellLocalRay(radius, p, vec3(0.0, 1.0, 0.0), height)) return false;
-        p.y = height.x;
-    }
-    return true;
-}
 float cloudTransmission(vec3 origin, vec3 ray, vec4 shape, vec4 motion)
 {
-    vec4 intervals = vec4(0.0);
-    ivec2 counts = ivec2(3, 0);
-    float ds = 0.0;
-    float radius = environmentAtmosphereOptics.w * 1000.0;
-    if (environmentCurvedClouds)
-    {
-        if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return 1.0;
-        vec2 localRay;
-        if (!cloudShellLocalRay(radius, origin, ray, localRay)) return 0.0;
-        if (cloudShellGroundBlocked(radius, localRay)) return 0.0;
-        int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);
-        counts = cloudShellSampleCounts(intervals, count, 3);
-    }
-    else
-    {
-        vec2 span;
-        if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;
-        intervals.xy = span;
-        ds = (span.y - span.x) / 3.0;
-    }
+    vec2 span;
+    if (ray.y <= 0.0 || !cloudInterval(origin, ray, shape, motion, span)) return 1.0;
+    float ds = (span.y - span.x) / 3.0;
     float tau = 0.0;
     for (int i = 0; i < 3; ++i)
-    {
-        if (i >= counts.x + counts.y) break;
-        vec2 sampleInfo = environmentCurvedClouds ? cloudShellSample(intervals, counts, i) :
-            vec2(intervals.x + (float(i) + 0.5) * ds, 1.0);
-        vec3 p;
-        if (cloudSamplePosition(origin, ray, sampleInfo.x, radius, p))
-            tau += cloudDensityAt(p, shape, motion) * sampleInfo.y;
-    }
-    if (!environmentCurvedClouds) tau *= ds;
-    return exp(-clamp(tau / max(shape.w, 1.0), 0.0, 16.0));
+        tau += cloudDensityAt(origin + ray * (span.x + (float(i) + 0.5) * ds), shape, motion);
+    return exp(-clamp(tau * ds / max(shape.w, 1.0), 0.0, 16.0));
 }
 vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     vec3 moon, vec3 lunar, vec4 shape, vec4 motion, int steps)
 {
-    vec4 intervals = vec4(0.0);
-    ivec2 counts = ivec2(steps, 0);
-    float ds = 0.0;
-    float radius = environmentAtmosphereOptics.w * 1000.0;
-    if (environmentCurvedClouds)
-    {
-        if (shape.x <= 0.0 || shape.y <= 0.0 || shape.w < 1.0) return sky;
-        vec2 localRay;
-        if (!cloudShellLocalRay(radius, origin, ray, localRay)) return sky;
-        int count = cloudShellIntervals(radius, shape.z, shape.z + shape.w, localRay.x, localRay.y, intervals);
-        counts = cloudShellSampleCounts(intervals, count, steps);
-    }
-    else
-    {
-        vec2 span;
-        if (!cloudInterval(origin, ray, shape, motion, span)) return sky;
-        intervals.xy = span;
-        ds = (span.y - span.x) / float(steps);
-    }
+    vec2 span;
+    if (!cloudInterval(origin, ray, shape, motion, span)) return sky;
+    float ds = (span.y - span.x) / float(steps);
     float trans = 1.0;
     vec3 light = vec3(0.0);
     vec3 ambient = vec3(0.045, 0.065, 0.10) *
@@ -987,32 +820,18 @@ vec3 cloudComposite(vec3 sky, vec3 origin, vec3 ray, vec3 sun, vec3 solar,
     bool moonActive = any(greaterThan(lunarSource, vec3(0.0)));
     for (int i = 0; i < 12; ++i)
     {
-        if (i >= counts.x + counts.y || trans < 0.002) break;
-        vec2 sampleInfo = environmentCurvedClouds ? cloudShellSample(intervals, counts, i) :
-            vec2(intervals.x + (float(i) + 0.5) * ds, ds);
-        vec3 p;
-        bool valid = cloudSamplePosition(origin, ray, sampleInfo.x, radius, p);
-        float density = valid ? cloudDensityAt(p, shape, motion) : 0.0;
-        float a = 1.0 - exp(-clamp(density * sampleInfo.y / max(shape.w, 1.0), 0.0, 16.0));
+        if (i >= steps || trans < 0.002) break;
+        vec3 p = origin + ray * (span.x + (float(i) + 0.5) * ds);
+        float density = cloudDensityAt(p, shape, motion);
+        float a = 1.0 - exp(-clamp(density * ds / max(shape.w, 1.0), 0.0, 16.0));
         if (a > 0.0001)
         {
-            // Shadows originate at the true world point, not the density
-            // coordinates whose y component is radial altitude.
-            vec3 sampleWorld = origin + ray * sampleInfo.x;
             vec3 source = ambient;
-            if (sunActive) source += solarSource * cloudTransmission(sampleWorld, sun, shape, motion);
-            if (moonActive) source += lunarSource * cloudTransmission(sampleWorld, moon, shape, motion);
+            if (sunActive) source += solarSource * cloudTransmission(p, sun, shape, motion);
+            if (moonActive) source += lunarSource * cloudTransmission(p, moon, shape, motion);
             light += trans * a * source;
             trans *= 1.0 - a;
         }
-    }
-    if (environmentCurvedClouds)
-    {
-        vec4 p = environmentAtmosphere;
-        float extinction = (p.x + p.y * (0.65 + 0.35 * p.w)) * p.z /
-            max(environmentAtmosphereOptics.z * 1000.0, 1.0);
-        float visibility = exp(-min(extinction * intervals.x, 32.0));
-        return max(mix(sky, sky * trans + light, visibility), vec3(0.0));
     }
     return max(sky * trans + light, vec3(0.0));
 }

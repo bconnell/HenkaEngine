@@ -5504,50 +5504,6 @@ static bool sandbox3d_utility_settings_button(
         henka_ui_button(ui, id, rect, label);
 }
 
-static void sandbox3d_draw_utility_clouds(sandbox3d_state* state,
-    const sandbox3d_utility_settings_layout* layout, bool locked)
-{
-    henka_scene_environment_desc environment;
-    if (henka_scene_get_environment(state->scene, &environment) != HENKA_SUCCESS)
-        return;
-    const henka_ui_rect enabled = layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_ENABLED];
-    const henka_ui_rect geometry = layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_CLOUD_GEOMETRY];
-    const bool curved = environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
-    if (locked)
-    {
-        if (sandbox3d_utility_settings_rect_visible(layout, enabled))
-            (void)henka_ui_value_row(state->ui, enabled, "Clouds", environment.clouds.enabled ? "On" : "Off");
-        if (sandbox3d_utility_settings_rect_visible(layout, geometry))
-            (void)henka_ui_value_row(state->ui, geometry, "Cloud shape", curved ? "Curved" : "Planar");
-        return;
-    }
-    const bool toggle = sandbox3d_utility_settings_rect_visible(layout, enabled) &&
-        henka_ui_navigation_button(state->ui, "weather_cloud_toggle", enabled,
-            environment.clouds.enabled ? "Clouds: On" : "Clouds: Off");
-    const bool shape = sandbox3d_utility_settings_rect_visible(layout, geometry) &&
-        henka_ui_navigation_button(state->ui, "weather_cloud_geometry", geometry,
-            curved ? "Clouds: Curved" : "Clouds: Planar");
-    if (!toggle && !shape) return;
-    if (environment.mode != HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
-    {
-        sandbox3d_set_status(state, true, "Choose procedural sky before editing clouds.");
-        return;
-    }
-    if (toggle)
-    {
-        if (environment.clouds.horizontal_scale == 0.0f)
-            environment.clouds = henka_scene_cloud_default();
-        environment.clouds.enabled = !environment.clouds.enabled;
-    }
-    if (shape)
-        environment.cloud_geometry = curved ? HENKA_SCENE_CLOUD_GEOMETRY_PLANAR :
-            HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL;
-    const henka_result result = henka_scene_set_environment(state->scene, environment);
-    sandbox3d_set_status(state, result != HENKA_SUCCESS, result == HENKA_SUCCESS ?
-        "Clouds updated in the editing scene. Save to persist." :
-        "Cloud change rejected. Curved clouds require a nonnegative base height.");
-}
-
 static void sandbox3d_draw_utility_weather(sandbox3d_state* state,const sandbox3d_utility_settings_layout* layout)
 {
     if(!state || !state->ui || !state->scene || !layout) return;
@@ -5557,7 +5513,6 @@ static void sandbox3d_draw_utility_weather(sandbox3d_state* state,const sandbox3
     if(sandbox3d_utility_settings_rect_visible(layout,layout->weather_heading))
         (void)henka_ui_value_row(state->ui,layout->weather_heading,"Weather",
             locked?"Stop Play to edit":"Saved with scene");
-    sandbox3d_draw_utility_clouds(state, layout, locked);
     const char* labels[]={"Rain","Snow","Storm","Wind X","Wind Z"};
     const char* less_ids[]={"weather_rain_less","weather_snow_less","weather_storm_less","weather_wind_x_less","weather_wind_z_less"};
     const char* more_ids[]={"weather_rain_more","weather_snow_more","weather_storm_more","weather_wind_x_more","weather_wind_z_more"};

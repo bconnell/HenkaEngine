@@ -4868,15 +4868,6 @@ bool henka_scene_cloud_validate(const henka_scene_cloud_desc* cloud)
         cloud->shadow_strength <= 1.0f;
 }
 
-bool henka_scene_cloud_geometry_validate(henka_scene_cloud_geometry geometry,
-    const henka_scene_cloud_desc* cloud)
-{
-    return henka_scene_cloud_validate(cloud) &&
-        (geometry == HENKA_SCENE_CLOUD_GEOMETRY_PLANAR ||
-         (geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL &&
-          cloud->base_height >= 0.0f));
-}
-
 static float henka_scene_wrap_environment_phase(double value, double period)
 {
     double wrapped = fmod(value, period);
@@ -4940,7 +4931,7 @@ henka_result henka_scene_set_environment(
     }
 
     if (scene == NULL ||
-        !henka_scene_cloud_geometry_validate(environment.cloud_geometry, &environment.clouds) ||
+        !henka_scene_cloud_validate(&environment.clouds) ||
         !isfinite(environment.moon_dark_fraction) ||
         environment.moon_dark_fraction < 0.0f || environment.moon_dark_fraction > 1.0f ||
         !isfinite(environment.aerial_perspective_density) ||
@@ -5106,7 +5097,6 @@ henka_result henka_scene_set_environment_preset(
         /* The preset changes environment presentation but does not take
          * ownership of or discard the existing manager-owned source. */
         environment.hdr_texture = current.hdr_texture;
-        environment.cloud_geometry = current.cloud_geometry;
     }
     environment.mode = HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
     environment.sun.manual_direction = false;
@@ -5223,9 +5213,6 @@ henka_result henka_scene_blend_weather(
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (scene->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
         return HENKA_ERROR_INVALID_STATE;
-    if (!henka_scene_cloud_geometry_validate(scene->environment.cloud_geometry, &from->clouds) ||
-        !henka_scene_cloud_geometry_validate(scene->environment.cloud_geometry, &to->clouds))
-        return HENKA_ERROR_INVALID_ARGUMENT;
     candidate=scene->environment;
     candidate.clouds=henka_scene_mix_clouds(from->clouds,to->clouds,factor);
     candidate.aerial_perspective_density=henka_scene_weather_mix(
@@ -5530,8 +5517,6 @@ henka_result henka_scene_apply_weather(henka_scene* scene,const henka_scene_weat
         return HENKA_ERROR_INVALID_ARGUMENT;
     if (scene->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL)
         return HENKA_ERROR_INVALID_STATE;
-    if (!henka_scene_cloud_geometry_validate(scene->environment.cloud_geometry, &weather->clouds))
-        return HENKA_ERROR_INVALID_ARGUMENT;
     if (henka_scene_weather_equal(&current,weather)) return HENKA_SUCCESS;
     if (!henka_scene_render_revision_available(scene)) return HENKA_ERROR_LIMIT;
     /* All changed fields have already passed the same domain validators
@@ -5549,16 +5534,7 @@ henka_result henka_scene_apply_weather_track(henka_scene* scene,const henka_scen
 {
     henka_scene_weather_state sample;
     henka_result result=henka_scene_weather_sample(keys,count,loop_period,tick,&sample);
-    if (result != HENKA_SUCCESS) return result;
-    if (scene == NULL || scene->destroyed) return HENKA_ERROR_INVALID_ARGUMENT;
-    /* Validate the whole admitted track in the scene's geometry, not just
-     * the currently sampled key. No future incompatible key may surprise
-     * playback after an earlier seek succeeded. */
-    if (scene->environment.cloud_geometry == HENKA_SCENE_CLOUD_GEOMETRY_SPHERICAL)
-        for (size_t i = 0U; i < count; ++i)
-            if (keys[i].state.clouds.base_height < 0.0f)
-                return HENKA_ERROR_INVALID_ARGUMENT;
-    return henka_scene_apply_weather(scene,&sample);
+    return result==HENKA_SUCCESS ? henka_scene_apply_weather(scene,&sample) : result;
 }
 
 static henka_result henka_scene_validate_reflection_probe(
