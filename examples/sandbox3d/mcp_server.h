@@ -8,6 +8,7 @@
 
 #include <henka/result.h>
 #include <henka/authoring_sculpt.h>
+#include <henka/authoring_simplify.h>
 
 #define SANDBOX3D_MCP_MAX_REQUEST_BYTES 8192U
 /* Small fixed reply and test-seam buffer; NOT the live observation limit. */
@@ -80,6 +81,10 @@ typedef struct sandbox3d_mcp_host
         void* user_data, uint64_t document_id, uint64_t geometry_revision,
         const henka_authoring_sculpt_dab* dab, uint32_t symmetry_axes,
         char* out_json, size_t out_json_capacity);
+    henka_result (*simplify)(
+        void* user_data,uint64_t document_id,uint64_t geometry_revision,
+        const henka_authoring_simplify_options* options,bool triangulate_first,
+        char* out_json,size_t out_json_capacity);
 } sandbox3d_mcp_host;
 
 henka_result sandbox3d_mcp_server_create(

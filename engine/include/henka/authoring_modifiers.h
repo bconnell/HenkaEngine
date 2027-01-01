@@ -28,6 +28,7 @@ typedef enum henka_authoring_modifier_type
     HENKA_AUTHORING_MODIFIER_RETRIANGULATE, /* Minimum triangle quality gain, 0..1. */
     HENKA_AUTHORING_MODIFIER_RECOVER_QUADS, /* Minimum shared diagonal / mean perimeter edge. */
     HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY, /* Maximum local-space displacement. */
+    HENKA_AUTHORING_MODIFIER_SIMPLIFY, /* Explicit triangle target and protected displacement budgets. */
     HENKA_AUTHORING_MODIFIER_COUNT
 } henka_authoring_modifier_type;
 
@@ -59,7 +60,10 @@ typedef struct henka_authoring_modifier
      * A welded source must lie entirely on one side of that plane. */
     bool weld;
     henka_vec3 origin;
-    /* Array count includes the original, with a nonzero local offset. */
+    /* Array count includes the original, with a nonzero local offset.
+     * Simplify: copies is the requested triangle count; offset.x/y are
+     * maximum position/UV mapping displacements, offset.z is the minimum
+     * local normal dot. The recipe rejects an unattainable target. */
     henka_vec3 offset;
     size_t copies;
     /* Shear/taper factors per axial unit; twist/bend radians per unit.

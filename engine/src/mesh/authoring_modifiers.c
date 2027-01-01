@@ -1,6 +1,7 @@
 #include <henka/authoring_modifiers.h>
 #include "authoring_mesh_internal.h"
 #include <henka/authoring_modeling.h>
+#include <henka/authoring_simplify.h>
 
 #include <float.h>
 #include <stdio.h>
@@ -36,6 +37,9 @@ static bool modifier_valid(const henka_authoring_modifier* m)
     if (m->type==HENKA_AUTHORING_MODIFIER_ARRAY)
         return m->copies>=1U && m->copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
             (m->copies==1U || m->offset.x!=0 || m->offset.y!=0 || m->offset.z!=0);
+    if (m->type==HENKA_AUTHORING_MODIFIER_SIMPLIFY)
+        return m->copies>=1U && m->copies<=HENKA_AUTHORING_MAX_ARRAY_COPIES &&
+            m->offset.x>=0 && m->offset.y>=0 && m->offset.z>0 && m->offset.z<=1;
     if (m->type==HENKA_AUTHORING_MODIFIER_RETRIANGULATE || henka_authoring_modifier_uses_smoothing(m->type)) return m->amount>=0 && m->amount<=1;
     if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS || m->type==HENKA_AUTHORING_MODIFIER_CURVED_RETOPOLOGY) return m->amount>0;
     if (m->type==HENKA_AUTHORING_MODIFIER_SOLIDIFY || m->type==HENKA_AUTHORING_MODIFIER_REFINE) return m->amount>0;
@@ -328,6 +332,18 @@ static henka_result modifier_evaluate(
             }
             if (r==HENKA_SUCCESS)
             {henka_authoring_mesh_destroy(current);current=next;}
+            else henka_authoring_mesh_destroy(next);
+        }
+        else if (m->type==HENKA_AUTHORING_MODIFIER_SIMPLIFY)
+        {
+            const henka_authoring_simplify_options options={m->copies,m->offset.x,m->offset.y,m->offset.z};
+            henka_authoring_simplify_report report={0};henka_authoring_mesh* next=NULL;
+            r=henka_authoring_mesh_simplify(current,&options,&next,&report);
+            /* A persistent recipe is exact: the standalone API exposes a
+             * constrained partial result explicitly, but a recipe cannot
+             * silently bake a different triangle target. */
+            if (r==HENKA_SUCCESS && !report.target_reached)r=HENKA_ERROR_LIMIT;
+            if (r==HENKA_SUCCESS){henka_authoring_mesh_destroy(current);current=next;}
             else henka_authoring_mesh_destroy(next);
         }
         else if (m->type==HENKA_AUTHORING_MODIFIER_RECOVER_QUADS)

@@ -29,6 +29,7 @@ typedef struct test_host_state
     size_t face_selections;
     size_t extrusions;
     size_t sculpt_dabs;
+    size_t simplifications;
     size_t undoes;
     size_t redoes;
     size_t exits;
@@ -202,6 +203,16 @@ static henka_result test_sculpt_dab(void* user_data,uint64_t document_id,uint64_
         return HENKA_ERROR_INVALID_ARGUMENT;
     (void)snprintf(out_json,capacity,"{\"success\":true,\"changed_vertices\":2}");
     return HENKA_SUCCESS;
+}
+
+static henka_result test_simplify(void* user_data,uint64_t document_id,uint64_t geometry_revision,
+    const henka_authoring_simplify_options* options,bool triangulate_first,char* out_json,size_t capacity)
+{
+    test_host_state* state=user_data;++state->simplifications;
+    if(document_id!=7U||geometry_revision!=23U||!options||options->target_triangles!=80U||
+        options->max_position_displacement!=0.5||options->max_uv_displacement!=0.25||
+        options->minimum_normal_dot!=0.75||!triangulate_first)return HENKA_ERROR_INVALID_ARGUMENT;
+    (void)snprintf(out_json,capacity,"{\"success\":true,\"result_triangles\":80}");return HENKA_SUCCESS;
 }
 
 static henka_result test_exit(void* user_data, char* out_json, size_t capacity)
@@ -445,6 +456,7 @@ int main(void)
     host.reload_scene = test_reload_scene;
     host.request_exit = test_exit;
     host.sculpt_dab = test_sculpt_dab;
+    host.simplify=test_simplify;
     memset(oversized, 'x', sizeof(oversized));
     oversized[sizeof(oversized) - 1U] = '\0';
 
@@ -479,6 +491,7 @@ int main(void)
         !expect_contains(response, "henka.authoring_select_face", "face selection tool discovery") ||
         !expect_contains(response, "henka.authoring_extrude_faces", "face extrusion tool discovery") ||
         !expect_contains(response, "henka.authoring_sculpt_dab", "symmetric sculpt tool discovery") ||
+        !expect_contains(response,"henka.authoring_simplify","simplify tool discovery") ||
         !expect_contains(response, "henka.authoring_undo", "authoring undo tool discovery") ||
         !expect_contains(response, "henka.authoring_redo", "authoring redo tool discovery") ||
         !expect_contains(response, "additionalProperties\":false", "bounded tool schema")) goto cleanup;
@@ -588,6 +601,14 @@ int main(void)
         state.extrusion_distance < 0.249f || state.extrusion_distance > 0.251f ||
         !expect_balanced_json(response, "valid face extrusion JSON") ||
         !expect_contains(response, "distance\":0.250", "face extrusion result")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":74,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0.75,\"triangulate_first\":true}}}",response,sizeof(response))!=HENKA_SUCCESS ||
+        state.simplifications!=1U || !expect_balanced_json(response,"valid simplification") || !expect_contains(response,"result_triangles","simplification result")) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":75,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":0,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0.75,\"triangulate_first\":true}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":76,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":4294967296,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0.75,\"triangulate_first\":true}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0.75,\"triangulate_first\":true,\"min_extra\":1}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":78,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0,\"triangulate_first\":true}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":79,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":-0.2,\"minimum_normal_dot\":0.75,\"triangulate_first\":true}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
+    if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":80,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_simplify\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"target_triangles\":80,\"max_position_displacement\":0.5,\"max_uv_displacement\":0.25,\"minimum_normal_dot\":0.75,\"triangulate_first\":\"true\"}}}",response,sizeof(response))!=HENKA_ERROR_INVALID_ARGUMENT || state.simplifications!=1U) goto cleanup;
     if (sandbox3d_mcp_server_process_line(server,"{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"tools/call\",\"params\":{\"name\":\"henka.authoring_sculpt_dab\",\"arguments\":{\"document_id\":7,\"geometry_revision\":23,\"mode\":\"grab\",\"center_x\":1,\"center_y\":2,\"center_z\":3,\"radius\":2,\"strength\":0.5,\"direction_x\":0.25,\"direction_y\":0,\"direction_z\":0,\"symmetry_axes\":1,\"preserve_features\":false}}}",response,sizeof(response)) != HENKA_SUCCESS ||
         state.sculpt_dabs!=1U || !expect_balanced_json(response,"valid sculpt JSON") ||
         !expect_contains(response,"changed_vertices\":2","sculpt receipt")) goto cleanup;

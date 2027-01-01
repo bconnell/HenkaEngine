@@ -1399,10 +1399,14 @@ irradiance cube, GGX prefilter chain, and BRDF LUT used by HDRI. The renderer
 waits for 250 milliseconds of stable evaluated radiance before building.
 Camera movement, scene geometry edits, and intensity changes do not require
 a new sky convolution. While edits are pending or derivation fails, the
-analytical path remains available; an old cubemap cannot be used for a
-different procedural descriptor. Advancing time-of-day releases the paused
-high-resolution resources and uses bounded live lighting; Gradient mode
-releases derived resources and uses analytical lighting. This avoids a
+bounded live path is requested immediately and the analytical path remains
+available on derivation failure; a previous full-quality cubemap cannot
+be used for a different procedural descriptor. The dynamic path coalesces
+continuous updates using the existing refresh interval. Static and live
+lighting share a validated context-owned material BRDF LUT. Advancing
+time-of-day releases the paused high-resolution cubemaps and uses bounded
+live lighting; Gradient mode releases derived cubemaps and uses analytical
+lighting, retaining the material LUT until context teardown. This avoids a
 full high-resolution GGX convolution on every animation frame. Scene-probe capture includes
 the visible sky in its background when derived IBL is available.
 

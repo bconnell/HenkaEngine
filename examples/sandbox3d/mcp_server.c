@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -512,7 +513,7 @@ henka_result sandbox3d_mcp_server_create(
         host->extrude_selected_faces == NULL || host->undo_authoring == NULL ||
         host->redo_authoring == NULL || host->capture_frame == NULL ||
         host->capture_status == NULL || host->save_scene == NULL ||
-        host->reload_scene == NULL || host->request_exit == NULL || host->sculpt_dab == NULL)
+        host->reload_scene == NULL || host->request_exit == NULL || host->sculpt_dab == NULL || host->simplify == NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -556,7 +557,7 @@ static void sandbox3d_mcp_write_discovery(
         "\"tools\":[\"henka.observe\",\"henka.select_object\","
         "\"henka.focus_camera\","
         "\"henka.authoring_set_selection_mode\",\"henka.authoring_select_face\","
-        "\"henka.authoring_extrude_faces\",\"henka.authoring_sculpt_dab\",\"henka.authoring_undo\","
+        "\"henka.authoring_extrude_faces\",\"henka.authoring_sculpt_dab\",\"henka.authoring_simplify\",\"henka.authoring_undo\","
         "\"henka.authoring_redo\",\"henka.capture_frame\",\"henka.capture_status\",\"henka.save_scene\",\"henka.reload_scene\",\"henka.exit\"]}";
     sandbox3d_mcp_write_semantic_result(
         server,
@@ -582,6 +583,7 @@ static void sandbox3d_mcp_write_tools(
         "{\"name\":\"henka.authoring_set_selection_mode\",\"description\":\"Set the canonical authoring component-selection mode for one selected editable object.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"mode\":{\"type\":\"string\",\"enum\":[\"vertex\",\"edge\",\"face\"]}},\"required\":[\"document_id\",\"mode\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_select_face\",\"description\":\"Select one real source-authoritative face by persistent object identity and face identity.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"face_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"document_id\",\"face_id\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_extrude_faces\",\"description\":\"Extrude the currently selected real faces through the canonical transactional authoring operation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"distance\":{\"type\":\"number\",\"minimum\":-1000000,\"maximum\":1000000}},\"required\":[\"document_id\",\"distance\"],\"additionalProperties\":false}},";
+    static const char simplify_schema[] = "{\"name\":\"henka.authoring_simplify\",\"description\":\"Apply an explicit strict-budget triangle simplification to the selected editable object at the expected geometry revision. Explicit triangulation is optional; the normal history transaction rejects unreachable targets.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"geometry_revision\":{\"type\":\"integer\",\"minimum\":0},\"target_triangles\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":4294967295},\"max_position_displacement\":{\"type\":\"number\",\"minimum\":0},\"max_uv_displacement\":{\"type\":\"number\",\"minimum\":0},\"minimum_normal_dot\":{\"type\":\"number\",\"exclusiveMinimum\":0,\"maximum\":1},\"triangulate_first\":{\"type\":\"boolean\"}},\"required\":[\"document_id\",\"geometry_revision\",\"target_triangles\",\"max_position_displacement\",\"max_uv_displacement\",\"minimum_normal_dot\",\"triangulate_first\"],\"additionalProperties\":false}},";
     static const char second[] =
         "{\"name\":\"henka.authoring_sculpt_dab\",\"description\":\"Apply one atomic native local-space sculpt dab to the selected editable object at the expected geometry revision. Symmetry bits 1=X, 2=Y, 4=Z; zero disables symmetry. Uses the normal committed authoring history.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1},\"geometry_revision\":{\"type\":\"integer\",\"minimum\":0},\"mode\":{\"type\":\"string\",\"enum\":[\"inflate\",\"smooth\",\"flatten\",\"grab\",\"pinch\",\"spread\",\"twist\",\"trim\",\"relax\",\"polish\",\"crease\",\"ridge\"]},\"center_x\":{\"type\":\"number\"},\"center_y\":{\"type\":\"number\"},\"center_z\":{\"type\":\"number\"},\"radius\":{\"type\":\"number\",\"exclusiveMinimum\":0},\"strength\":{\"type\":\"number\"},\"direction_x\":{\"type\":\"number\"},\"direction_y\":{\"type\":\"number\"},\"direction_z\":{\"type\":\"number\"},\"symmetry_axes\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":7},\"preserve_features\":{\"type\":\"boolean\"}},\"required\":[\"document_id\",\"geometry_revision\",\"mode\",\"center_x\",\"center_y\",\"center_z\",\"radius\",\"strength\",\"direction_x\",\"direction_y\",\"direction_z\",\"symmetry_axes\",\"preserve_features\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.authoring_undo\",\"description\":\"Move the selected real editable object through its canonical authoring history undo path.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"document_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"document_id\"],\"additionalProperties\":false}},"
@@ -592,9 +594,10 @@ static void sandbox3d_mcp_write_tools(
         "{\"name\":\"henka.reload_scene\",\"description\":\"Request reload of the expected current saved scene through its canonical editor transition; unsaved changes require the normal confirmation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"scene_token\":{\"type\":\"string\",\"minLength\":2,\"maxLength\":1022,\"pattern\":\"^[0-9a-f]+$\"}},\"required\":[\"scene_token\"],\"additionalProperties\":false}},"
         "{\"name\":\"henka.exit\",\"description\":\"Request clean shutdown of this local validation candidate.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}}"
         "]}";
-    char state[sizeof(first)+sizeof(second)-1U];
+    char state[sizeof(first)+sizeof(simplify_schema)+sizeof(second)-2U];
     memcpy(state,first,sizeof(first)-1U);
-    memcpy(state+sizeof(first)-1U,second,sizeof(second));
+    memcpy(state+sizeof(first)-1U,simplify_schema,sizeof(simplify_schema)-1U);
+    memcpy(state+sizeof(first)+sizeof(simplify_schema)-2U,second,sizeof(second));
     sandbox3d_mcp_write_semantic_result(
         server,
         request_id,
@@ -680,7 +683,9 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
     }
     enum { ARG_DOCUMENT,ARG_FACE,ARG_MODE,ARG_DISTANCE,ARG_LABEL,ARG_TICKET,ARG_SCENE_TOKEN,
         ARG_GEOMETRY_REVISION,ARG_CENTER_X,ARG_CENTER_Y,ARG_CENTER_Z,ARG_RADIUS,ARG_STRENGTH,
-        ARG_DIRECTION_X,ARG_DIRECTION_Y,ARG_DIRECTION_Z,ARG_SYMMETRY,ARG_PRESERVE_FEATURES,ARG_COUNT };
+        ARG_DIRECTION_X,ARG_DIRECTION_Y,ARG_DIRECTION_Z,ARG_SYMMETRY,ARG_PRESERVE_FEATURES,
+        ARG_SIMPLIFY_TARGET,ARG_SIMPLIFY_POSITION,ARG_SIMPLIFY_UV,ARG_SIMPLIFY_NORMAL,ARG_SIMPLIFY_TRIANGULATE,ARG_COUNT };
+    _Static_assert(ARG_COUNT<=sizeof(unsigned int)*CHAR_BIT,"MCP argument mask capacity");
     sandbox3d_mcp_field args[ARG_COUNT]={
         {"document_id",MCP_NUMBER,{0},NULL,0U},
         {"face_id",MCP_NUMBER,{0},NULL,0U},
@@ -694,7 +699,10 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
         {"center_z",MCP_NUMBER,{0},NULL,0U},{"radius",MCP_NUMBER,{0},NULL,0U},
         {"strength",MCP_NUMBER,{0},NULL,0U},{"direction_x",MCP_NUMBER,{0},NULL,0U},
         {"direction_y",MCP_NUMBER,{0},NULL,0U},{"direction_z",MCP_NUMBER,{0},NULL,0U},
-        {"symmetry_axes",MCP_NUMBER,{0},NULL,0U},{"preserve_features",MCP_BOOL,{0},NULL,0U}};
+        {"symmetry_axes",MCP_NUMBER,{0},NULL,0U},{"preserve_features",MCP_BOOL,{0},NULL,0U},
+        {"target_triangles",MCP_NUMBER,{0},NULL,0U},{"max_position_displacement",MCP_NUMBER,{0},NULL,0U},
+        {"max_uv_displacement",MCP_NUMBER,{0},NULL,0U},{"minimum_normal_dot",MCP_NUMBER,{0},NULL,0U},
+        {"triangulate_first",MCP_BOOL,{0},NULL,0U}};
     sandbox3d_mcp_field params[]={
         {"name",MCP_STRING,{0},NULL,0U},
         {"arguments",MCP_OBJECT,{0},args,ARG_COUNT},
@@ -755,6 +763,9 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
             (1U<<ARG_CENTER_X)|(1U<<ARG_CENTER_Y)|(1U<<ARG_CENTER_Z)|(1U<<ARG_RADIUS)|
             (1U<<ARG_STRENGTH)|(1U<<ARG_DIRECTION_X)|(1U<<ARG_DIRECTION_Y)|(1U<<ARG_DIRECTION_Z)|
             (1U<<ARG_SYMMETRY)|(1U<<ARG_PRESERVE_FEATURES);
+    else if (strcmp(tool_name,"henka.authoring_simplify")==0)
+        expected=(1U<<ARG_DOCUMENT)|(1U<<ARG_GEOMETRY_REVISION)|(1U<<ARG_SIMPLIFY_TARGET)|
+            (1U<<ARG_SIMPLIFY_POSITION)|(1U<<ARG_SIMPLIFY_UV)|(1U<<ARG_SIMPLIFY_NORMAL)|(1U<<ARG_SIMPLIFY_TRIANGULATE);
     else if (strcmp(tool_name,"henka.capture_frame")==0) expected=1U<<ARG_LABEL;
     else if (strcmp(tool_name,"henka.capture_status")==0) expected=1U<<ARG_TICKET;
     else if (strcmp(tool_name,"henka.save_scene")==0 || strcmp(tool_name,"henka.reload_scene")==0)
@@ -943,6 +954,28 @@ static henka_result sandbox3d_mcp_server_process_line_internal(
             state_json[0] == '\0' || result == HENKA_ERROR_LIMIT || result == HENKA_ERROR_OUT_OF_MEMORY ? "null" : state_json,
             out_response,
             out_response_capacity);
+        return result;
+    }
+    if (strcmp(tool_name,"henka.authoring_simplify")==0)
+    {
+        uint64_t revision,target;
+        float position,uv,normal;
+        if (!sandbox3d_mcp_parse_uint64(args[ARG_DOCUMENT].value,&document_id)||document_id==0U||
+            !sandbox3d_mcp_parse_uint64(args[ARG_GEOMETRY_REVISION].value,&revision)||
+            !sandbox3d_mcp_parse_uint64(args[ARG_SIMPLIFY_TARGET].value,&target)||target==0U||target>UINT32_MAX||
+            !sandbox3d_mcp_parse_float(args[ARG_SIMPLIFY_POSITION].value,&position)||position<0||
+            !sandbox3d_mcp_parse_float(args[ARG_SIMPLIFY_UV].value,&uv)||uv<0||
+            !sandbox3d_mcp_parse_float(args[ARG_SIMPLIFY_NORMAL].value,&normal)||normal<=0||normal>1)
+        {
+            sandbox3d_mcp_write_error(request_id,-32602,"Simplify requires a selected document, revision, positive bounded target and explicit finite error budgets.",out_response,out_response_capacity);
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+        const henka_authoring_simplify_options options={(size_t)target,position,uv,normal};
+        const bool triangulate=args[ARG_SIMPLIFY_TRIANGULATE].value.end-args[ARG_SIMPLIFY_TRIANGULATE].value.begin==4;
+        result=server->host.simplify(server->host.user_data,document_id,revision,&options,triangulate,state_json,sizeof(state_json));
+        sandbox3d_mcp_write_semantic_result(server,request_id,result!=HENKA_SUCCESS,
+            result==HENKA_SUCCESS?"Native strict simplification evaluated.":henka_result_to_string(result),
+            state_json[0]=='\0'?"{}":state_json,out_response,out_response_capacity);
         return result;
     }
     if (strcmp(tool_name,"henka.authoring_sculpt_dab")==0)

@@ -220,6 +220,7 @@ try
         "henka.authoring_select_face",
         "henka.authoring_extrude_faces",
         "henka.authoring_sculpt_dab",
+        "henka.authoring_simplify",
         "henka.authoring_undo",
         "henka.authoring_redo",
         "henka.capture_frame",
@@ -491,6 +492,20 @@ try
         Assert-McpSuccess $sculptUndo 43 "undo symmetric sculpt"
         if ([int]$sculptUndo.Value.result.structuredContent.state.topology_after.faces -ne $faces_after) {
             throw "Undo symmetric sculpt changed prior topology."
+        }
+        # An unsupported/unreachable target has no authority to change the native source.
+        $simplifyRevision = [UInt64]$sculptUndo.Value.result.structuredContent.state.geometry_revision_after
+        $simplifyArgs = @{document_id=$document_id; geometry_revision=$simplifyRevision; target_triangles=1;
+            max_position_displacement=0; max_uv_displacement=0; minimum_normal_dot=1; triangulate_first=$false}
+        $simplifyJson = $simplifyArgs | ConvertTo-Json -Compress
+        $blockedSimplify = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":45,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_simplify`",`"arguments`":$simplifyJson,$meta}}"
+        if (-not $blockedSimplify.Value.result.isError) { throw "Unsupported or constrained simplification was accepted." }
+        $simplifyObservation = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":46,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.observe`",`"arguments`":{},$meta}}"
+        Assert-McpSuccess $simplifyObservation 46 "observe constrained simplification"
+        $simplifyObject = @($simplifyObservation.Value.result.structuredContent.state.objects | Where-Object { [UInt64]$_.document_id -eq $document_id })[0]
+        if ([UInt64]$simplifyObject.authoring.geometry_revision -ne $simplifyRevision -or
+            [int]$simplifyObject.authoring.topology.faces -ne $faces_after) {
+            throw "Constrained simplification changed the source revision or topology."
         }
         $faceMode = Send-McpRequest "{`"jsonrpc`":`"2.0`",`"id`":44,`"method`":`"tools/call`",`"params`":{`"name`":`"henka.authoring_set_selection_mode`",`"arguments`":{`"document_id`":$document_id,`"mode`":`"face`"},$meta}}"
         Assert-McpSuccess $faceMode 44 "restore face selection mode"

@@ -6784,6 +6784,40 @@ static void henka_test_sandbox3d_skin_preview(void)
     henka_engine_destroy(engine);
 }
 
+static void henka_test_sandbox3d_simplify_modifier_preview(void)
+{
+    henka_engine_config config={0};config.application_name="Henka simplify preview regression";
+    config.window_width=320;config.window_height=240;
+    henka_engine* engine=NULL;henka_scene* scene=NULL;henka_authoring_mesh* source=NULL;sandbox3d_authoring_object* object=NULL;
+    HENKA_TEST_ASSERT(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(henka_scene_create(&scene)==HENKA_SUCCESS);
+    const henka_entity entity=henka_scene_create_entity_named(scene,"Simplify source");
+    HENKA_TEST_ASSERT(entity!=HENKA_INVALID_ENTITY);
+    HENKA_TEST_ASSERT(henka_authoring_mesh_create_uv_sphere(&(henka_authoring_mesh_desc){512,1800,1200,4},1,24,12,&source)==HENKA_SUCCESS);
+    const size_t original_faces=henka_authoring_mesh_get_counts(source).faces;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_create_from_mesh(engine,scene,entity,source,8,&object)==HENKA_SUCCESS);
+    const uint64_t revision=sandbox3d_authoring_object_get_geometry_revision(object);
+    henka_mesh* original=NULL;HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,entity,&original)==HENKA_SUCCESS && original && original->index_count==528*3);
+    henka_authoring_modifier stack[2]={{.type=HENKA_AUTHORING_MODIFIER_TRIANGULATE,.enabled=true},
+        {.type=HENKA_AUTHORING_MODIFIER_SIMPLIFY,.enabled=true,.copies=396,.offset={.45f,.15f,.85f}}};
+    henka_authoring_modifier_report report={0};
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_modifiers(object,stack,2,&report)==HENKA_SUCCESS && report.evaluated.faces==396);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_get_geometry_revision(object)==revision && henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==original_faces);
+    henka_mesh* reduced=NULL;HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,entity,&reduced)==HENKA_SUCCESS && reduced && reduced!=original && reduced->index_count==396*3);
+    const henka_authoring_mesh* visible=sandbox3d_authoring_object_get_display_mesh(object);
+    stack[1].offset.x=0;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_refresh_modifier_preview(object,stack,2,NULL)==HENKA_ERROR_LIMIT && sandbox3d_authoring_object_get_display_mesh(object)==visible);
+    henka_mesh* current=NULL;HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,entity,&current)==HENKA_SUCCESS && current==reduced);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_cancel_preview(object)==HENKA_SUCCESS && sandbox3d_authoring_object_get_geometry_revision(object)==revision);
+    HENKA_TEST_ASSERT(henka_scene_get_entity_mesh(scene,entity,&current)==HENKA_SUCCESS && current==original);
+    stack[1].offset.x=.45f;
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_preview_modifiers(object,stack,2,NULL)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_commit_preview(object)==HENKA_SUCCESS && henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==396);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_undo(object)==HENKA_SUCCESS && henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==original_faces);
+    HENKA_TEST_ASSERT(sandbox3d_authoring_object_redo(object)==HENKA_SUCCESS && henka_authoring_mesh_get_counts(sandbox3d_authoring_object_get_mesh(object)).faces==396);
+    sandbox3d_authoring_object_destroy(object);henka_authoring_mesh_destroy(source);henka_scene_destroy(scene);henka_engine_destroy(engine);
+}
+
 static void henka_test_sandbox3d_modifier_stack_preview(void)
 {
     henka_engine_config config={0};
@@ -17405,6 +17439,7 @@ void henka_test_sandbox3d_object_authoring(void)
     henka_test_sandbox3d_modeling_operator_face_extrude();
     henka_test_sandbox3d_modeling_operator_face_region_extrude();
     henka_test_sandbox3d_modeling_operator_face_region_preview();
+    henka_test_sandbox3d_simplify_modifier_preview();
     henka_test_sandbox3d_modifier_stack_preview();
     henka_test_sandbox3d_weight_stroke_samples();
     henka_test_sandbox3d_skin_preview();
