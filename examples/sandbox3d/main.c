@@ -31338,13 +31338,13 @@ static void sandbox3d_draw_scene_objects_panel(
     sphere_action_y += (float)action_row_count * 30.0f;
     sphere_row_count = 0U;
     {
-        const char* labels[] = {state->native_profile_open ? "Cancel Profile" : "Revolve Profile"};
+        const char* profile_toggle_labels[] = {state->native_profile_open ? "Cancel Profile" : "Revolve Profile"};
         henka_ui_rect toggle = {0};
         const bool show_profile = !(state->game_authoring &&
             sandbox3d_game_authoring_is_play_locked(state->game_authoring));
         if (show_profile && sandbox3d_editor_layout_scene_action_grid_for_context(
                 state->ui, (henka_ui_rect){actions_viewport.x, sphere_action_y,
-                    actions_viewport.width, 24.0f}, labels, 1U, &toggle, 1U,
+                    actions_viewport.width, 24.0f}, profile_toggle_labels, 1U, &toggle, 1U,
                     &sphere_row_count) == HENKA_SUCCESS)
             sandbox3d_draw_profile_toggle(state, actions_viewport, toggle, true);
         else
