@@ -5,6 +5,7 @@ add_executable(henka_sandbox3d
     editor_automation_frame_capture.c
     editor_controls.c
     editor_numeric_fields.c
+    editor_weather_precision.c
     editor_memory_status.c
     editor_ui_state.c
     camera_tools.c

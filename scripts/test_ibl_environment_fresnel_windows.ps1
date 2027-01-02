@@ -10,7 +10,16 @@ function Test-EnvironmentTransmissionFresnel {
 
     return [regex]::IsMatch(
         $Source,
-        '(?s)\(useDynamicIBL\s*\?\s*textureLod\(iblPrefilterMap,\s*transmissionDirection,\s*0\.0\)\.rgb\s*\*\s*max\(environmentIntensity,\s*0\.0\)\s*:\s*sampleEnvironment\(transmissionDirection\)\)\s*\*\s*albedo\s*\*\s*surfaceTransmission\s*\*\s*volumeTransmittance\s*\*\s*\(1\.0\s*-\s*environmentFresnel\)')
+        '(?s)\(useDynamicIBL\s*\?\s*textureLod\(iblPrefilterMap,\s*transmissionDirection,\s*0\.0\)\.rgb\s*\*\s*max\(environmentIntensity,\s*0\.0\)\s*:\s*sampleEnvironment\(transmissionDirection\)\)\s*\*\s*albedo\s*\*\s*dielectricTransmission\s*\*\s*volumeTransmittance\s*\*\s*\(1\.0\s*-\s*environmentFresnel\)')
+}
+
+function Test-DielectricTransmissionPartition {
+    param([string]$Source)
+
+    return [regex]::IsMatch($Source, '(?s)surfaceMetallic\s*=\s*saturate\(surfaceMetallic\s*\*\s*materialData\.b\);.*?float\s+dielectricTransmission\s*=\s*surfaceTransmission\s*\*\s*\(1\.0\s*-\s*surfaceMetallic\)\s*;') -and
+        [regex]::Matches($Source, 'albedo\s*\*\s*volumeTransmittance\s*\*\s*dielectricTransmission').Count -eq 2 -and
+        [regex]::IsMatch($Source, 'max\(dielectricTransmission\s*\*\s*0\.65,') -and
+        -not [regex]::IsMatch($Source, 'albedo\s*\*\s*volumeTransmittance\s*\*\s*surfaceTransmission')
 }
 
 function Test-EnvironmentSpecularFresnel {
@@ -48,6 +57,10 @@ if (-not (Test-EnvironmentTransmissionFresnel -Source $environmentBlock)) {
 }
 if ($environmentBlock -match 'environmentSpecular\s*\*\s*\((?<![A-Za-z])fresnel\s*\*\s*brdf\.x') {
     $missing += 'direct-light Fresnel reused by IBL specular response'
+}
+
+if (-not (Test-DielectricTransmissionPartition -Source $shader)) {
+    $missing += 'metallic material transmission partition and reactive mask'
 }
 
 if ($shader -notmatch 'vec3 viewFresnel\s*=\s*fresnelSchlick\(nDotV,\s*f0\)') {
@@ -91,6 +104,11 @@ $mismatchedLookup = $environmentBlock.Replace('vec2 brdf = useIblBrdfLut ?', 've
 if ($mismatchedLookup -ceq $environmentBlock -or (Test-EnvironmentSpecularFresnel -Source $mismatchedLookup)) {
     throw 'Static-only LUT lookup negative control unexpectedly passed.'
 }
+$unpartitionedMetal = $shader.Replace('surfaceTransmission * (1.0 - surfaceMetallic)', 'surfaceTransmission')
+if ($unpartitionedMetal -ceq $shader -or (Test-DielectricTransmissionPartition -Source $unpartitionedMetal)) {
+    throw 'Metallic transmission partition negative control unexpectedly passed.'
+}
+
 Write-Output 'IBL environment Fresnel contract passed.'
 Write-Output 'Shared LUT lookup negative control passed.'
 Write-Output 'IBL double-weighted Fresnel and missing-fallback negative controls passed.'

@@ -810,13 +810,14 @@ void henka_test_sandbox3d_editor_ui(void)
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
                 false,
+                false,
                 0.0f,
                 &settings_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(settings_layout.adjustment_row_count == 1U);
         HENKA_TEST_ASSERT(settings_layout.environment_row_count == 1U);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(
             settings_layout.content_height,
-            808.0f,
+            836.0f,
             0.0001f);
         HENKA_TEST_ASSERT(
             !sandbox3d_utility_settings_rect_is_fully_visible(
@@ -835,6 +836,7 @@ void henka_test_sandbox3d_editor_ui(void)
         HENKA_TEST_ASSERT(
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
+                false,
                 false,
                 0.0f,
                 &settings_layout) == HENKA_SUCCESS);
@@ -870,6 +872,7 @@ void henka_test_sandbox3d_editor_ui(void)
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
                 false,
+                false,
                 0.0f,
                 &settings_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(
@@ -889,6 +892,7 @@ void henka_test_sandbox3d_editor_ui(void)
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
                 true,
+                false,
                 0.0f,
                 &settings_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(settings_layout.adjustment_row_count == 2U);
@@ -922,6 +926,7 @@ void henka_test_sandbox3d_editor_ui(void)
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
                 true,
+                false,
                 settings_layout.content_height - settings_viewport.height,
                 &settings_layout) == HENKA_SUCCESS);
         HENKA_TEST_ASSERT(
@@ -938,6 +943,7 @@ void henka_test_sandbox3d_editor_ui(void)
         HENKA_TEST_ASSERT(
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
+                false,
                 false,
                 0.0f,
                 &settings_layout) == HENKA_SUCCESS);
@@ -961,6 +967,7 @@ void henka_test_sandbox3d_editor_ui(void)
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
                 false,
+                false,
                 0.0f,
                 &settings_layout) == HENKA_ERROR_INVALID_ARGUMENT);
         HENKA_TEST_ASSERT_FLOAT_CLOSE(settings_layout.content_height, 0.0f, 0.0001f);
@@ -977,6 +984,7 @@ void henka_test_sandbox3d_editor_ui(void)
                 sandbox3d_utility_settings_layout_build(
                     settings_viewport,
                     true,
+                    false,
                     0.0f,
                     &settings_layout) == HENKA_SUCCESS);
             HENKA_TEST_ASSERT(
@@ -1028,6 +1036,28 @@ void henka_test_sandbox3d_editor_ui(void)
                 if(weather_field<4U)
                     HENKA_TEST_ASSERT(high.y+high.height<=settings_layout.rows[row+1U].y);
             }
+            const float collapsed_height=settings_layout.content_height;
+            HENKA_TEST_ASSERT(settings_layout.weather_precision_toggle.y>
+                settings_layout.controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR].y);
+            HENKA_TEST_ASSERT(!settings_layout.weather_precision_open&&
+                settings_layout.weather_precision_fields[0].width==0.0f);
+            HENKA_TEST_ASSERT(sandbox3d_utility_settings_layout_build(
+                settings_viewport,true,true,0.0f,&settings_layout)==HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(settings_layout.weather_precision_open&&
+                settings_layout.content_height>collapsed_height);
+            for(size_t i=0;i<SANDBOX3D_WEATHER_PRECISION_FIELDS;++i)
+            {
+                const henka_ui_rect label=settings_layout.weather_precision_labels[i];
+                const henka_ui_rect input=settings_layout.weather_precision_fields[i];
+                HENKA_TEST_ASSERT(label.y<=input.y&&input.width>0.0f);
+                HENKA_TEST_ASSERT(input.x>=settings_viewport.x&&
+                    input.x+input.width<=settings_viewport.x+settings_viewport.width);
+                HENKA_TEST_ASSERT(label.y!=input.y||label.x+label.width<=input.x);
+                if(i+1U<SANDBOX3D_WEATHER_PRECISION_FIELDS)
+                    HENKA_TEST_ASSERT(input.y+input.height<=settings_layout.weather_precision_labels[i+1U].y);
+            }
+            HENKA_TEST_ASSERT(settings_layout.weather_precision_cancel.y+
+                settings_layout.weather_precision_cancel.height<settings_layout.compass_heading.y);
             for (control_index = 0U;
                  control_index < SANDBOX3D_UTILITY_SETTINGS_CONTROL_COUNT;
                  ++control_index)
@@ -1041,11 +1071,20 @@ void henka_test_sandbox3d_editor_ui(void)
             }
         }
 
+        /* Actual 1280x720 dock geometry exposed a fractional right-edge
+         * overflow in the precision input even though it looked in bounds
+         * after rounding the diagnostic coordinates. */
+        settings_viewport=(henka_ui_rect){942.0f,554.86f,304.0f,143.14f};
+        HENKA_TEST_ASSERT(sandbox3d_utility_settings_layout_build(
+            settings_viewport,false,true,564.0f,&settings_layout)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_utility_settings_rect_is_fully_visible(
+            settings_viewport,settings_layout.weather_precision_fields[0]));
         settings_viewport.width = FLT_MAX;
         settings_viewport.x = FLT_MAX;
         HENKA_TEST_ASSERT(
             sandbox3d_utility_settings_layout_build(
                 settings_viewport,
+                false,
                 false,
                 0.0f,
                 &settings_layout) == HENKA_ERROR_NUMERIC_RANGE);

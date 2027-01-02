@@ -1176,6 +1176,13 @@ void main()
         surfaceRoughness = clamp(surfaceRoughness * materialData.g, 0.045, 1.0);
     }
 
+    /* Transmission belongs to the dielectric portion of the material.
+     * Evaluate after the sampled metallic channel: a fully metallic texel
+     * must not transmit environment or back-light radiance. Keep the
+     * original transmission factor in the diffuse partition below; that
+     * partition already multiplies by (1 - surfaceMetallic). */
+    float dielectricTransmission = surfaceTransmission * (1.0 - surfaceMetallic);
+
     float occlusion = 1.0;
     if (useOcclusionTexture)
     {
@@ -1312,7 +1319,7 @@ void main()
         float directTransmission = pow(
             saturate(dot(-normal, lightDir)),
             mix(2.20, 0.80, surfaceThickness));
-        color += albedo * volumeTransmittance * surfaceTransmission *
+        color += albedo * volumeTransmittance * dielectricTransmission *
             (vec3(1.0) - fresnel) * directTransmission * radiance * shadow * 0.35;
 
         /* The selected celestial source owns the existing directional
@@ -1491,10 +1498,10 @@ void main()
                     (0.35 + 0.65 * (1.0 - surfaceRoughness)) +
                 environmentBackScatter * albedo * surfaceSubsurfaceColor * surfaceSubsurface *
                     (0.08 + 0.12 * surfaceThickness) * occlusion +
-                (surfaceTransmission > 0.0 ?
+                (dielectricTransmission > 0.0 ?
                     (useDynamicIBL ? textureLod(iblPrefilterMap, transmissionDirection, 0.0).rgb *
                         max(environmentIntensity, 0.0) : sampleEnvironment(transmissionDirection)) *
-                    albedo * surfaceTransmission * volumeTransmittance * (1.0 - environmentFresnel) * 0.55 :
+                    albedo * dielectricTransmission * volumeTransmittance * (1.0 - environmentFresnel) * 0.55 :
                     vec3(0.0)),
                 vec3(65504.0));
         }
@@ -1578,7 +1585,7 @@ void main()
             float localDirectTransmission = pow(
                 saturate(dot(-normal, localLightDirection)),
                 mix(2.20, 0.80, surfaceThickness));
-            color += albedo * volumeTransmittance * surfaceTransmission *
+            color += albedo * volumeTransmittance * dielectricTransmission *
                 (vec3(1.0) - localFresnel) * localDirectTransmission * localRadiance * localShadow * 0.35;
         }
     }
@@ -1639,7 +1646,7 @@ void main()
     outReactive = clamp(
         max(
             surfaceColor.a < 0.999 ? 1.0 : 0.0,
-            max(surfaceTransmission * 0.65, max(emissive.r, max(emissive.g, emissive.b)) * 0.08)),
+            max(dielectricTransmission * 0.65, max(emissive.r, max(emissive.g, emissive.b)) * 0.08)),
         0.0,
         1.0);
     outRoughness = clamp(surfaceRoughness, 0.045, 1.0);

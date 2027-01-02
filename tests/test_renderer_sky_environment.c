@@ -202,6 +202,12 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         goto cleanup;
     }
 
+    /* Orthographic projection keeps temporal jitter disabled so this checks
+     * the lighting publication itself, not a coincident camera reset. */
+    henka_engine_diagnostics before_ibl_promotion = {0}, after_ibl_promotion = {0};
+    const henka_camera ibl_camera = henka_camera_create_orthographic(8.0f,1.0f,0.1f,100.0f);
+    if (henka_scene_set_camera(scene, &ibl_camera) != HENKA_SUCCESS)
+        goto cleanup;
     failure = "paused procedural IBL immediately publishes live lighting with inherited pack state";
     {
         bool live_ready = false;
@@ -212,7 +218,10 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
             !render_sky_bake_with_pack_state(engine->renderer, scene, &ibl_ready) || ibl_ready)
             goto cleanup;
         henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, &after);
-        if (!live_ready || after != updates + 1U) goto cleanup;
+        if (!live_ready || after != updates + 1U ||
+            henka_engine_get_diagnostics(engine,&before_ibl_promotion) != HENKA_SUCCESS ||
+            !before_ibl_promotion.rendered_temporal_history_valid ||
+            before_ibl_promotion.rendered_temporal_jitter_enabled) goto cleanup;
     }
     /* The production debounce is 250 ms; no polling loop or retry storm. */
     Sleep(300U);
@@ -227,6 +236,17 @@ static henka_result sky_test_initialize(henka_engine* engine, void* user_data)
         henka_opengl_renderer_get_dynamic_ibl_diagnostics(engine->renderer, &live_ready, NULL);
         if (live_ready) goto cleanup;
     }
+    failure = "paused static IBL publication invalidates presentation history once";
+    if (henka_engine_get_diagnostics(engine,&after_ibl_promotion) != HENKA_SUCCESS ||
+        !after_ibl_promotion.rendered_temporal_history_valid ||
+        after_ibl_promotion.rendered_temporal_invalidation_count !=
+            before_ibl_promotion.rendered_temporal_invalidation_count + 1U ||
+        !render_sky_sample(engine->renderer,scene,sample,&ibl_ready) || !ibl_ready ||
+        henka_engine_get_diagnostics(engine,&before_ibl_promotion) != HENKA_SUCCESS ||
+        before_ibl_promotion.rendered_temporal_invalidation_count !=
+            after_ibl_promotion.rendered_temporal_invalidation_count ||
+        henka_scene_set_camera(scene,&camera) != HENKA_SUCCESS)
+        goto cleanup;
     failure = "intensity-only cache reuse";
     environment.intensity = 0.5f;
     if (henka_scene_set_environment(scene, environment) != HENKA_SUCCESS ||

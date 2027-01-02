@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include <henka/ui.h>
+#include "editor_weather_precision.h"
 
 typedef enum sandbox3d_utility_settings_row
 {
@@ -64,6 +65,12 @@ typedef struct sandbox3d_utility_settings_layout
     henka_ui_rect rows[SANDBOX3D_UTILITY_SETTINGS_ROW_COUNT];
     henka_ui_rect controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_COUNT];
     henka_ui_rect weather_heading;
+    henka_ui_rect weather_precision_toggle;
+    henka_ui_rect weather_precision_labels[SANDBOX3D_WEATHER_PRECISION_FIELDS];
+    henka_ui_rect weather_precision_fields[SANDBOX3D_WEATHER_PRECISION_FIELDS];
+    henka_ui_rect weather_precision_apply;
+    henka_ui_rect weather_precision_cancel;
+    bool weather_precision_open;
     henka_ui_rect compass_heading;
     float content_height;
     unsigned int adjustment_row_count;
@@ -78,6 +85,7 @@ typedef struct sandbox3d_utility_settings_layout
 henka_result sandbox3d_utility_settings_layout_build(
     henka_ui_rect viewport,
     bool scale_stacked,
+    bool weather_precision_open,
     float scroll_offset,
     sandbox3d_utility_settings_layout* out_layout);
 

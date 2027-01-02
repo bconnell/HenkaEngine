@@ -1671,6 +1671,19 @@ target_link_libraries(henka_renderer_texture_format_tests
 henka_enable_project_warnings(henka_renderer_texture_format_tests)
 add_test(NAME henka_renderer_texture_format_tests COMMAND henka_renderer_texture_format_tests)
 
+add_executable(henka_renderer_material_transmission_tests
+    test_renderer_material_transmission.c
+)
+target_link_libraries(henka_renderer_material_transmission_tests PRIVATE henka)
+if(WIN32)
+    target_link_libraries(henka_renderer_material_transmission_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_renderer_material_transmission_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_renderer_material_transmission_tests)
+add_test(NAME henka_renderer_material_transmission_tests COMMAND henka_renderer_material_transmission_tests)
+set_tests_properties(henka_renderer_material_transmission_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 if(WIN32)
     add_executable(henka_renderer_sky_environment_tests
         test_renderer_sky_environment.c
@@ -1962,6 +1975,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 henka_enable_project_warnings(henka_sandbox3d_editor_numeric_fields_tests)
 add_test(NAME henka_sandbox3d_editor_numeric_fields_tests COMMAND henka_sandbox3d_editor_numeric_fields_tests)
+
+add_executable(henka_sandbox3d_weather_precision_tests
+    ../examples/sandbox3d/editor_weather_precision.c
+    test_editor_weather_precision.c
+)
+target_include_directories(henka_sandbox3d_weather_precision_tests PRIVATE ../examples/sandbox3d)
+target_link_libraries(henka_sandbox3d_weather_precision_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_weather_precision_tests)
+add_test(NAME henka_sandbox3d_weather_precision_tests COMMAND henka_sandbox3d_weather_precision_tests)
 
 add_executable(henka_sandbox3d_capture_options_tests
     ../examples/sandbox3d/capture_options.c

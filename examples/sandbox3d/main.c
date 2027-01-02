@@ -34,6 +34,7 @@
 #include "editor_automation_frame_capture.h"
 #include "editor_controls.h"
 #include "editor_numeric_fields.h"
+#include "editor_weather_precision.h"
 #include "editor_memory_status.h"
 #include "editor_preferences.h"
 #include "editor_scale_control.h"
@@ -477,6 +478,7 @@ typedef struct sandbox3d_state
     bool editor_display_metrics_failure_reported;
     henka_ui_context* ui;
     sandbox3d_editor_memory_status memory_status;
+    sandbox3d_weather_precision weather_precision;
     henka_ui_context* native_panel_ui;
     henka_window_id native_panel_window_id;
     henka_ui_context* detached_panel_ui[SANDBOX3D_WORKSPACE_PANEL_COUNT];
@@ -5560,6 +5562,7 @@ static void sandbox3d_draw_utility_weather(sandbox3d_state* state,const sandbox3
         }
         if(changed)
         {
+            sandbox3d_weather_precision_cancel(&state->weather_precision);
             const henka_result result=henka_scene_set_precipitation(state->scene,weather);
             sandbox3d_set_status(state,result!=HENKA_SUCCESS,result==HENKA_SUCCESS?
                 "Weather updated in the editing scene. Save to persist.":"Weather change rejected.");
@@ -5571,7 +5574,71 @@ static void sandbox3d_draw_utility_weather(sandbox3d_state* state,const sandbox3
                 fflush(stdout);
             }
         }
+        sandbox3d_weather_precision* draft=&state->weather_precision;
+        if(sandbox3d_utility_settings_rect_visible(layout,layout->weather_precision_toggle) &&
+            henka_ui_navigation_button(state->ui,"weather_precision_toggle",
+                layout->weather_precision_toggle,draft->open?"Close exact values":"Edit exact values"))
+        {
+            if(draft->open)
+                sandbox3d_weather_precision_cancel(draft);
+            else
+            {
+                const henka_result result=sandbox3d_weather_precision_begin(draft,state->scene);
+                if(result!=HENKA_SUCCESS) sandbox3d_set_status(state,true,"Unable to open exact weather values.");
+            }
+        }
+        if(draft->open && layout->weather_precision_open)
+        {
+            if(draft->owner!=state->scene)
+            {
+                sandbox3d_weather_precision_cancel(draft);
+                return;
+            }
+            static const char* const ids[]={
+                "weather_exact_rain","weather_exact_snow","weather_exact_storm",
+                "weather_exact_wind_x","weather_exact_wind_z","weather_exact_rain_x",
+                "weather_exact_rain_y","weather_exact_rain_z","weather_exact_snow_x",
+                "weather_exact_snow_y","weather_exact_snow_z","weather_exact_phase"};
+            bool field_error=false;
+            for(size_t i=0;i<SANDBOX3D_WEATHER_PRECISION_FIELDS;++i)
+            {
+                const henka_ui_rect label=layout->weather_precision_labels[i];
+                const henka_ui_rect input=layout->weather_precision_fields[i];
+                if(sandbox3d_utility_settings_rect_visible(layout,label))
+                    (void)henka_ui_label(state->ui,label.x,label.y+2.0f,.85f,sandbox3d_weather_precision_label(i));
+                if(sandbox3d_utility_settings_rect_visible(layout,input))
+                {
+                    bool edited=false;
+                    if(henka_ui_text_field(state->ui,ids[i],input,draft->text[i],
+                        sizeof(draft->text[i]),&edited)!=HENKA_SUCCESS)
+                        field_error=true;
+                }
+            }
+            if(field_error) sandbox3d_set_status(state,true,"Exact weather field input was rejected.");
+            if(!field_error && sandbox3d_utility_settings_rect_visible(layout,layout->weather_precision_apply) &&
+                henka_ui_navigation_button(state->ui,"weather_precision_apply",layout->weather_precision_apply,"Apply exact values"))
+            {
+                const henka_result result=sandbox3d_weather_precision_apply(draft,state->scene);
+                sandbox3d_set_status(state,result!=HENKA_SUCCESS,result==HENKA_SUCCESS?
+                    "Exact weather updated. Save to persist.":result==HENKA_ERROR_INVALID_STATE?
+                    "Weather changed since opening. Cancel and reopen.":"Invalid weather values; nothing changed.");
+                if(sandbox3d_automation_input_is_owned())
+                {
+                    henka_scene_precipitation_desc exact={0};
+                    if(henka_scene_get_precipitation(state->scene,&exact)==HENKA_SUCCESS)
+                        printf("HENKA_AUTOMATION_DIAGNOSTIC weather_precision_applied result=%d rain=%.9g snow=%.9g storm=%.9g wind=%.9g,%.9g phase=%.9g\n",
+                            (int)result,(double)exact.rain,(double)exact.snow,(double)exact.storm_strength,
+                            (double)exact.wind.x,(double)exact.wind.y,(double)exact.storm_phase);
+                    fflush(stdout);
+                }
+            }
+            if(draft->open && sandbox3d_utility_settings_rect_visible(layout,layout->weather_precision_cancel) &&
+                henka_ui_navigation_button(state->ui,"weather_precision_cancel",layout->weather_precision_cancel,"Cancel exact values"))
+                sandbox3d_weather_precision_cancel(draft);
+        }
     }
+    else
+        sandbox3d_weather_precision_cancel(&state->weather_precision);
 }
 
 static bool sandbox3d_utility_settings_toggle(
@@ -5817,6 +5884,24 @@ static void sandbox3d_report_utility_settings_layout(
             rain.x,rain.y,rain.width,rain.height,sandbox3d_utility_settings_rect_visible(layout,rain)?1U:0U,
             clear.x,clear.y,clear.width,clear.height,sandbox3d_utility_settings_rect_visible(layout,clear)?1U:0U,
             (double)weather.rain,(double)weather.snow,(double)weather.storm_strength,(double)weather.wind.x,(double)weather.wind.y);
+    }
+    const henka_ui_rect exact_toggle=layout->weather_precision_toggle;
+    printf("HENKA_AUTOMATION_DIAGNOSTIC weather_precision_toggle rect=%.1f,%.1f,%.1f,%.1f visible=%u open=%u\n",
+        exact_toggle.x,exact_toggle.y,exact_toggle.width,exact_toggle.height,
+        sandbox3d_utility_settings_rect_visible(layout,exact_toggle)?1U:0U,layout->weather_precision_open?1U:0U);
+    if(layout->weather_precision_open)
+    {
+        for(size_t i=0;i<SANDBOX3D_WEATHER_PRECISION_FIELDS;++i)
+        {
+            const henka_ui_rect field=layout->weather_precision_fields[i];
+            printf("HENKA_AUTOMATION_DIAGNOSTIC weather_precision_field index=%zu rect=%.1f,%.1f,%.1f,%.1f visible=%u\n",
+                i,field.x,field.y,field.width,field.height,sandbox3d_utility_settings_rect_visible(layout,field)?1U:0U);
+        }
+        const henka_ui_rect apply=layout->weather_precision_apply;
+        const henka_ui_rect cancel=layout->weather_precision_cancel;
+        printf("HENKA_AUTOMATION_DIAGNOSTIC weather_precision_actions apply=%.1f,%.1f,%.1f,%.1f visible=%u cancel=%.1f,%.1f,%.1f,%.1f visible=%u\n",
+            apply.x,apply.y,apply.width,apply.height,sandbox3d_utility_settings_rect_visible(layout,apply)?1U:0U,
+            cancel.x,cancel.y,cancel.width,cancel.height,sandbox3d_utility_settings_rect_visible(layout,cancel)?1U:0U);
     }
     fflush(stdout);
     state->automation_diagnostic_utility_settings_layout_reported = true;
@@ -6364,6 +6449,7 @@ static henka_result sandbox3d_replace_scene_document(
     }
 
     state->scene = candidate_scene;
+    sandbox3d_weather_precision_cancel(&state->weather_precision);
     henka_ui_reset_navigation_focus(state->ui);
     state->camera = candidate_camera;
     state->actions = candidate_actions;
@@ -13998,6 +14084,7 @@ static void sandbox3d_update_game_authoring(
     }
     if (desired_scene != NULL && state->scene != desired_scene)
     {
+        sandbox3d_weather_precision_cancel(&state->weather_precision);
         state->scene = desired_scene;
         (void)henka_engine_set_scene(engine, desired_scene);
     }
@@ -47127,11 +47214,14 @@ static void sandbox3d_draw_utility_panel(
             size_t compass_index;
             bool compass_control_changed;
             descriptor = sandbox3d_get_selected_descriptor(state);
+            if(state->game_authoring && sandbox3d_game_authoring_is_play_locked(state->game_authoring))
+                sandbox3d_weather_precision_cancel(&state->weather_precision);
 
             settings_layout_result =
                 sandbox3d_utility_settings_layout_build(
                     settings_viewport,
                     false,
+                    state->weather_precision.open,
                     state->editor_ui.utility_settings_scroll_offset,
                     &settings_layout);
             if (settings_layout_result != HENKA_SUCCESS)
@@ -47161,6 +47251,7 @@ static void sandbox3d_draw_utility_panel(
                 sandbox3d_utility_settings_layout_build(
                     settings_viewport,
                     scale_stacked,
+                    state->weather_precision.open,
                     state->editor_ui.utility_settings_scroll_offset,
                     &settings_layout);
             if (settings_layout_result != HENKA_SUCCESS)
@@ -47191,6 +47282,7 @@ static void sandbox3d_draw_utility_panel(
             if (sandbox3d_utility_settings_layout_build(
                     settings_viewport,
                     scale_stacked,
+                    state->weather_precision.open,
                     state->editor_ui.utility_settings_scroll_offset,
                     &settings_layout) != HENKA_SUCCESS)
             {

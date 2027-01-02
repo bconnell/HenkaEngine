@@ -238,6 +238,8 @@ committed topology or selection state.
 - single-face packing helpers;
 - bounded scaling and packing of the complete UV island containing a selected face;
 - deterministic bounded packing of every UV island into the unit square;
+
+Packing uses local chart coordinates and widened intermediates rather than cancellation-prone global scale/offset arithmetic. Native regression cases cover translated and extreme finite charts, requested padding and aspect ratio, and reject a result that collapses previously distinct corners at storage precision without changing the source mesh.
 - deterministic planar-chart unwrap for connected planar UV islands;
 - deterministic spherical unwrap for bounded ellipsoidal or spherical surfaces
   around the selected X, Y, or Z axis, with centered pole UVs and generated
@@ -662,6 +664,8 @@ No partial traversal result is published.
 The same topology layer orders connected selected edge chains and cycles deterministically for Edge Slide.
 
 ### Isolated multi-face Loop Cut
+
+For the isolated quad multi-cut editor operation, the private preview/commit candidate now reserves its checked vertex, edge and face growth before invoking the existing bounded core operator. The authored source is untouched until publication; preview cancellation, allocation failure, and undo/redo preserve the existing ownership and identity contracts. Automatic capacity growth for other operators is not established by this change. Native object-authoring regressions pass; visible operator and exact Windows acceptance remain open.
 
 The core modeling API and Sandbox authoring path support a bounded batch Loop
 Cut for a selected set of vertex-disjoint isolated quad faces. Each source

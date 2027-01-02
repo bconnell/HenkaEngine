@@ -581,43 +581,73 @@ henka_result henka_authoring_mesh_get_uv_bounds(
     return result;
 }
 
+/* Normalize against the original chart minimum before scaling. Direct
+ * scale/offset arithmetic loses padding and detail through cancellation
+ * for translated charts; binary32 extents can also overflow. */
+static henka_result uv_apply_pack(
+    const henka_authoring_mesh* source, henka_authoring_mesh* candidate,
+    const henka_authoring_face_id* ids, size_t count,
+    henka_vec2 minimum, double scale, double origin_x, double origin_y)
+{
+    for (size_t i = 0U; i < count; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(source, ids[i]);
+        if (face == NULL || face->uvs == NULL)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j = 0U; j < face->corner_count; ++j)
+        {
+            const double u = origin_x + ((double)face->uvs[j].x - minimum.x) * scale;
+            const double v = origin_y + ((double)face->uvs[j].y - minimum.y) * scale;
+            if (!isfinite(u) || !isfinite(v) || fabs(u) > FLT_MAX || fabs(v) > FLT_MAX)
+                return HENKA_ERROR_NUMERIC_RANGE;
+            const henka_vec2 packed = {(float)u, (float)v};
+            if (packed.x < 0.0f || packed.y < 0.0f || packed.x > 1.0f || packed.y > 1.0f)
+                return HENKA_ERROR_NUMERIC_RANGE;
+            const henka_result result = henka_authoring_mesh_set_face_corner_uv(
+                candidate, ids[i], j, packed);
+            if (result != HENKA_SUCCESS)
+                return result;
+        }
+        if (!uv_affine_preserves_corners(face,
+                henka_authoring_mesh_get_face(candidate, ids[i]), false))
+            return HENKA_ERROR_NUMERIC_RANGE;
+    }
+    return HENKA_SUCCESS;
+}
+
+static double uv_pack_scale(henka_vec2 minimum, henka_vec2 maximum, double width, double height)
+{
+    const double source_width = (double)maximum.x - minimum.x;
+    const double source_height = (double)maximum.y - minimum.y;
+    if (source_width > 0.0 && source_height > 0.0)
+        return fmin(width / source_width, height / source_height);
+    if (source_width > 0.0) return width / source_width;
+    if (source_height > 0.0) return height / source_height;
+    return 1.0;
+}
+
 henka_result henka_authoring_mesh_pack_face_uv(
     henka_authoring_mesh* mesh,
     henka_authoring_face_id face_id,
     float padding)
 {
     henka_authoring_mesh* candidate = NULL;
-    const henka_authoring_face* source;
     henka_vec2 minimum = {0.0f, 0.0f};
     henka_vec2 maximum = {0.0f, 0.0f};
-    float scale;
-    size_t corner;
     henka_result result;
     if (mesh == NULL || !isfinite(padding) || padding < 0.0f || padding >= 0.5f ||
         !uv_face_valid(mesh, face_id))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    source = henka_authoring_mesh_get_face(mesh, face_id);
     result = uv_measure_faces(mesh, &face_id, 1U, &minimum, &maximum);
     if (result != HENKA_SUCCESS) return result;
-    {
-        const float width = maximum.x - minimum.x;
-        const float height = maximum.y - minimum.y;
-        const float extent = width > height ? width : height;
-        scale = extent > 0.000001f ? (1.0f - 2.0f * padding) / extent : 1.0f;
-    }
+    const double available = 1.0 - 2.0 * padding;
+    const double scale = uv_pack_scale(minimum, maximum, available, available);
     result = henka_authoring_mesh_clone(mesh, &candidate);
     if (result == HENKA_SUCCESS)
     {
-        for (corner = 0U; corner < source->corner_count; ++corner)
-        {
-            const henka_vec2 uv = source->uvs[corner];
-            result = henka_authoring_mesh_set_face_corner_uv(candidate, face_id, corner,
-                (henka_vec2){padding + (uv.x - minimum.x) * scale,
-                    padding + (uv.y - minimum.y) * scale});
-            if (result != HENKA_SUCCESS) break;
-        }
+        result = uv_apply_pack(mesh, candidate, &face_id, 1U, minimum, scale, padding, padding);
     }
     if (result == HENKA_SUCCESS)
     {
@@ -638,7 +668,6 @@ henka_result henka_authoring_mesh_pack_uv_island(
     henka_vec2 minimum = {0.0f, 0.0f};
     henka_vec2 maximum = {0.0f, 0.0f};
     size_t face_count = 0U;
-    float scale;
     henka_result result;
 
     if (mesh == NULL || !isfinite(padding) || padding < 0.0f || padding >= 0.5f)
@@ -650,21 +679,13 @@ henka_result henka_authoring_mesh_pack_uv_island(
         result = uv_measure_faces(mesh, face_ids, face_count, &minimum, &maximum);
     if (result == HENKA_SUCCESS)
     {
-        const float width = maximum.x - minimum.x;
-        const float height = maximum.y - minimum.y;
-        const float extent = width > height ? width : height;
-        scale = extent > 0.000001f ? (1.0f - 2.0f * padding) / extent : 1.0f;
+        const double available = 1.0 - 2.0 * padding;
+        const double scale = uv_pack_scale(minimum, maximum, available, available);
         result = henka_authoring_mesh_clone(mesh, &candidate);
         if (result == HENKA_SUCCESS)
         {
-            result = uv_apply_island_transform(
-                candidate,
-                face_ids,
-                face_count,
-                (henka_vec2){scale, scale},
-                (henka_vec2){
-                    padding - minimum.x * scale,
-                    padding - minimum.y * scale});
+            result = uv_apply_pack(mesh, candidate, face_ids, face_count,
+                minimum, scale, padding, padding);
         }
     }
     if (result == HENKA_SUCCESS)
@@ -717,12 +738,12 @@ henka_result henka_authoring_mesh_pack_uv_islands(
     size_t column_count;
     size_t row_count;
     size_t island_index;
-    float interior_width = 0.0f;
-    float interior_height = 0.0f;
-    float cell_width = 0.0f;
-    float cell_height = 0.0f;
-    float available_width = 0.0f;
-    float available_height = 0.0f;
+    double interior_width = 0.0;
+    double interior_height = 0.0;
+    double cell_width = 0.0;
+    double cell_height = 0.0;
+    double available_width = 0.0;
+    double available_height = 0.0;
     henka_result result = HENKA_SUCCESS;
 
     if (mesh == NULL || !isfinite(padding) || padding < 0.0f || padding >= 0.5f ||
@@ -855,10 +876,10 @@ henka_result henka_authoring_mesh_pack_uv_islands(
     if (result == HENKA_SUCCESS)
     {
         row_count = (island_count + column_count - 1U) / column_count;
-        interior_width = 1.0f - 2.0f * padding * (float)column_count;
-        interior_height = 1.0f - 2.0f * padding * (float)row_count;
-        cell_width = interior_width / (float)column_count;
-        cell_height = interior_height / (float)row_count;
+        interior_width = 1.0 - 2.0 * padding * (double)column_count;
+        interior_height = 1.0 - 2.0 * padding * (double)row_count;
+        cell_width = interior_width / (double)column_count;
+        cell_height = interior_height / (double)row_count;
         available_width = cell_width;
         available_height = cell_height;
         if (!isfinite(cell_width) || !isfinite(cell_height) ||
@@ -875,51 +896,18 @@ henka_result henka_authoring_mesh_pack_uv_islands(
          ++island_index)
     {
         const uv_island_layout* layout = &layouts[island_index];
-        const float width = layout->maximum.x - layout->minimum.x;
-        const float height = layout->maximum.y - layout->minimum.y;
-        float scale = 1.0f;
+        const double width = (double)layout->maximum.x - layout->minimum.x;
+        const double height = (double)layout->maximum.y - layout->minimum.y;
+        const double scale = uv_pack_scale(layout->minimum, layout->maximum,
+            available_width, available_height);
         const size_t column = island_index % column_count;
         const size_t row = island_index / column_count;
-        const float cell_origin_x = padding + (float)column * (cell_width + 2.0f * padding);
-        const float cell_origin_y = padding + (float)row * (cell_height + 2.0f * padding);
-        float packed_width;
-        float packed_height;
-        henka_vec2 offset;
-
-        if (!isfinite(width) || !isfinite(height) || width < 0.0f || height < 0.0f)
-        {
-            result = HENKA_ERROR_NUMERIC_RANGE;
-            break;
-        }
-        if (width > 0.000001f)
-        {
-            scale = available_width / width;
-        }
-        if (height > 0.000001f && available_height / height < scale)
-        {
-            scale = available_height / height;
-        }
-        if (!isfinite(scale) || scale <= 0.0f)
-        {
-            result = HENKA_ERROR_NUMERIC_RANGE;
-            break;
-        }
-        packed_width = width * scale;
-        packed_height = height * scale;
-        offset = (henka_vec2){
-            cell_origin_x + (available_width - packed_width) * 0.5f -
-                layout->minimum.x * scale,
-            cell_origin_y + (available_height - packed_height) * 0.5f -
-                layout->minimum.y * scale};
-        if (!uv_finite_vec2(offset) ||
-            !uv_finite_vec2((henka_vec2){scale, scale}))
-        {
-            result = HENKA_ERROR_NUMERIC_RANGE;
-            break;
-        }
-        result = uv_apply_island_transform(
-            candidate, layout->face_ids, layout->face_count,
-            (henka_vec2){scale, scale}, offset);
+        const double cell_origin_x = padding + (double)column * (cell_width + 2.0 * padding);
+        const double cell_origin_y = padding + (double)row * (cell_height + 2.0 * padding);
+        const double origin_x = cell_origin_x + fmax(0.0, available_width - width * scale) * 0.5;
+        const double origin_y = cell_origin_y + fmax(0.0, available_height - height * scale) * 0.5;
+        result = uv_apply_pack(mesh, candidate, layout->face_ids, layout->face_count,
+            layout->minimum, scale, origin_x, origin_y);
     }
     if (result == HENKA_SUCCESS)
     {
