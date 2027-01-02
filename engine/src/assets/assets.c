@@ -4593,6 +4593,36 @@ static bool henka_assets_resolved_paths_equal(
 #endif
 }
 
+bool henka_assets_is_builtin_neutral_thin_glass_shader(
+    const henka_asset_manager* manager, const henka_shader* shader)
+{
+    if (!manager || !shader) return false;
+    for (size_t i=0U;i<manager->shader_count;++i)
+    {
+        const henka_asset_shader_entry* entry=&manager->shader_entries[i];
+        if (entry->shader==shader && entry->contract_type==HENKA_SHADER_CONTRACT_MATERIAL &&
+            entry->contract_version==3U && entry->metadata.loaded && !entry->metadata.fallback &&
+            entry->source_path && !strcmp(entry->source_path,
+                "assets/shaders/basic_lit.vert + assets/shaders/basic_lit.frag"))
+            return true;
+    }
+    return false;
+}
+
+henka_result henka_assets_load_builtin_native_material_template(
+    henka_asset_manager* manager, henka_material_type type, henka_material* out_material)
+{
+    if (!manager || !out_material) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_material candidate=type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS
+        ? henka_material_neutral_thin_glass_default() : henka_material_default();
+    henka_shader_contract_desc contract=henka_shader_contract_desc_default(HENKA_SHADER_CONTRACT_MATERIAL);
+    if (type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS) contract.version=3U;
+    henka_result r=henka_assets_load_shader_with_contract(manager,
+        "assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&contract,&candidate.shader);
+    if (r==HENKA_SUCCESS) *out_material=candidate;
+    return r;
+}
+
 henka_result henka_assets_decode_native_material_settings_in_root(
     henka_asset_manager* manager,const char* root,const henka_settings* settings,
     const henka_material* material_template,henka_material* out_material)
@@ -4655,7 +4685,7 @@ henka_result henka_assets_save_native_material_file(
     return result;
 }
 
-henka_result henka_assets_load_native_material_asset(
+static henka_result henka_assets_load_native_material_asset_internal(
     henka_asset_manager* manager,
     const char* root_path,
     const char* path,
@@ -4674,8 +4704,8 @@ henka_result henka_assets_load_native_material_asset(
     uint64_t initial_uploaded_bytes;
 
     if (manager == NULL || manager->engine == NULL || root_path == NULL ||
-        path == NULL || material_template == NULL ||
-        material_template->shader == NULL || out_asset == NULL || *out_asset != NULL)
+        path == NULL || (material_template != NULL &&
+        material_template->shader == NULL) || out_asset == NULL || *out_asset != NULL)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -4708,16 +4738,26 @@ henka_result henka_assets_load_native_material_asset(
     asset = henka_asset_manager_find_material_entry(manager, key);
     if (asset != NULL)
     {
+        henka_material builtin_template;
+        henka_result template_result = HENKA_SUCCESS;
+        if (material_template == NULL)
+        {
+            template_result = henka_assets_load_builtin_native_material_template(
+                manager, asset->material.type, &builtin_template);
+            material_template = &builtin_template;
+        }
         const bool same_native_source =
+            template_result == HENKA_SUCCESS &&
             asset->source_kind == HENKA_MATERIAL_ASSET_SOURCE_NATIVE &&
             asset->material.shader == material_template->shader &&
-            henka_assets_resolved_paths_equal(asset->resolved_path, resolved_path);
+            (henka_assets_resolved_paths_equal(asset->resolved_path, resolved_path) ||
+             henka_assets_same_source_directory(asset->source_root, root_path));
         henka_free(key);
         henka_free(source_path);
         henka_free(resolved_path);
         if (!same_native_source)
         {
-            return HENKA_ERROR_INVALID_ARGUMENT;
+            return template_result==HENKA_SUCCESS ? HENKA_ERROR_INVALID_ARGUMENT : template_result;
         }
         *out_asset = asset;
         return HENKA_SUCCESS;
@@ -4817,6 +4857,23 @@ henka_result henka_assets_load_native_material_asset(
     manager->material_entries[manager->material_count++] = asset;
     *out_asset = asset;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_assets_load_native_material_asset(
+    henka_asset_manager* manager, const char* root_path, const char* path,
+    const henka_material* material_template, henka_material_asset** out_asset)
+{
+    if (!material_template) return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_assets_load_native_material_asset_internal(
+        manager,root_path,path,material_template,out_asset);
+}
+
+henka_result henka_assets_load_native_material_asset_builtin(
+    henka_asset_manager* manager, const char* root_path, const char* path,
+    henka_material_asset** out_asset)
+{
+    return henka_assets_load_native_material_asset_internal(
+        manager,root_path,path,NULL,out_asset);
 }
 
 henka_result henka_assets_adopt_runtime_material(
@@ -5163,22 +5220,15 @@ henka_result henka_assets_create_material_instance(
     return HENKA_SUCCESS;
 }
 
-henka_result henka_assets_capture_material_instance(
-    const henka_scene* scene,henka_entity entity,henka_material_instance* out_instance)
+henka_result henka_assets_material_instance_from_effective(
+    const henka_material_asset* asset, const henka_material* effective,
+    henka_material_instance* out_instance)
 {
-    const henka_material_asset* asset=NULL;
-    henka_material current;
-    uint64_t revision=0U;
-    bool overridden=false;
+    if (!asset || !effective || !out_instance) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_material current=*effective;
     henka_material_instance candidate;
-    if (!scene || !out_instance ||
-        henka_scene_get_entity_material_asset(scene,entity,&asset)!=HENKA_SUCCESS || !asset ||
-        henka_scene_get_entity_material_asset_state(scene,entity,&revision,&overridden)!=HENKA_SUCCESS ||
-        henka_scene_get_entity_material(scene,entity,&current)!=HENKA_SUCCESS)
-        return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result r=henka_assets_create_material_instance(asset,&candidate);
     if (r!=HENKA_SUCCESS) return r;
-    if (!overridden) { *out_instance=candidate; return HENKA_SUCCESS; }
     const henka_material* base=&asset->material;
     /* These fields do not have an instance override bit. Never silently
      * substitute the base for a scene that uses a distinct authority. */
@@ -5252,6 +5302,25 @@ henka_result henka_assets_capture_material_instance(
     if (henka_material_validate(&candidate.material)!=HENKA_SUCCESS) return HENKA_ERROR_ASSET_SOURCE;
     *out_instance=candidate;
     return HENKA_SUCCESS;
+}
+
+henka_result henka_assets_capture_material_instance(
+    const henka_scene* scene,henka_entity entity,henka_material_instance* out_instance)
+{
+    const henka_material_asset* asset=NULL;
+    henka_material current;
+    uint64_t revision=0U;
+    bool overridden=false;
+    henka_material_instance candidate;
+    if (!scene || !out_instance ||
+        henka_scene_get_entity_material_asset(scene,entity,&asset)!=HENKA_SUCCESS || !asset ||
+        henka_scene_get_entity_material_asset_state(scene,entity,&revision,&overridden)!=HENKA_SUCCESS ||
+        henka_scene_get_entity_material(scene,entity,&current)!=HENKA_SUCCESS)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=henka_assets_create_material_instance(asset,&candidate);
+    if (r!=HENKA_SUCCESS) return r;
+    if (!overridden) { *out_instance=candidate; return HENKA_SUCCESS; }
+    return henka_assets_material_instance_from_effective(asset,&current,out_instance);
 }
 
 henka_result henka_assets_refresh_material_instance(

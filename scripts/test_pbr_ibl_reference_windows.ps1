@@ -9,6 +9,7 @@ $captureOptionTypes = Get-Content (Join-Path $repoRoot 'examples/sandbox3d/captu
 $capture = Get-Content (Join-Path $repoRoot 'scripts/capture_visual_evidence_windows.ps1') -Raw
 $shader = Get-Content (Join-Path $repoRoot 'assets/shaders/basic_lit.frag') -Raw
 $renderer = Get-Content (Join-Path $repoRoot 'engine/src/renderer/renderer_opengl.c') -Raw
+$presentation = Get-Content (Join-Path $repoRoot 'engine/src/renderer/renderer_presentation_shader.h') -Raw
 $rendererCore = Get-Content (Join-Path $repoRoot 'engine/src/renderer/renderer.c') -Raw
 $mesh = Get-Content (Join-Path $repoRoot 'engine/src/renderer/mesh.c') -Raw
 $checkerPath = Join-Path $repoRoot 'scripts/check_pbr_ibl_reference_windows.ps1'
@@ -129,7 +130,10 @@ if ($renderer -notmatch 'HENKA_IBL_ENVIRONMENT_RESOLUTION 128' -or
     $renderer -notmatch 'GL_RGBA16F, HENKA_IBL_BRDF_RESOLUTION' -or
     $renderer -notmatch 'BRDF LUT validation' -or
     $renderer -notmatch 'const uint sampleCount=128u' -or
-    $renderer -notmatch 'reflect\(normalize\(position\),normal\)' -or
+    $renderer -notmatch '#include "renderer_presentation_shader\.h"' -or
+    $renderer -notmatch 'henka_compile_program_from_source_parts\(henka_presentation_tone_vertex,\s*henka_presentation_tone_fragment' -or
+    $presentation -notmatch 'reflect\(normalize\(position\),normal\)' -or
+    $presentation -match 'reflect\(normalize\(-position\),normal\)' -or
     $renderer -match 'reflect\(normalize\(-position\),normal\)') {
     $missing += 'validated IBL integration resources and non-self-intersecting SSR ray direction'
 }

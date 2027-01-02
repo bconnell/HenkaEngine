@@ -65,10 +65,10 @@ static bool sandbox3d_utility_settings_layout_values_are_valid(
         viewport.height > 0.0f && scroll_offset >= 0.0f;
 }
 
-henka_result sandbox3d_utility_settings_layout_build(
+static henka_result layout_build(
     henka_ui_rect viewport,
     bool scale_stacked,
-    bool weather_precision_open,
+    bool weather_precision_open,bool track_toggle,bool track_open,
     float scroll_offset,
     sandbox3d_utility_settings_layout* out_layout)
 {
@@ -120,7 +120,7 @@ henka_result sandbox3d_utility_settings_layout_build(
     const float precision_row_height=viewport.width>=240.0f?30.0f:50.0f;
     const float precision_extra=weather_precision_open?
         precision_row_height*(float)SANDBOX3D_WEATHER_PRECISION_FIELDS+56.0f:0.0f;
-    compass_y=weather_y+22.0f+5.0f*weather_row_height+84.0f+precision_extra+10.0f;
+    compass_y=weather_y+22.0f+5.0f*weather_row_height+84.0f+precision_extra+10.0f+(track_toggle?28.0f:0.0f)+(track_open?448.0f:0.0f);
     content_height = scale_advance +
         (compass_y - rows_y) + 186.0f + 12.0f;
     if (!isfinite(content_height) || content_height <= 0.0f ||
@@ -306,6 +306,12 @@ henka_result sandbox3d_utility_settings_layout_build(
         out_layout->weather_precision_cancel=sandbox3d_utility_settings_rect(left,actions_y+28.0f,viewport.width,24.0f);
     }
 
+    const float track_y=reset_y+84.0f+precision_extra+4.0f;
+    if(track_toggle) out_layout->weather_track_toggle=sandbox3d_utility_settings_rect(left,track_y,viewport.width,24.0f);
+    if(track_open)
+        for(size_t i=0U;i<16U;++i)
+            out_layout->weather_track_rows[i]=sandbox3d_utility_settings_rect(
+                left,track_y+28.0f*(float)(i+1U),viewport.width,24.0f);
     out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_COMPASS_VISIBLE] =
         sandbox3d_utility_settings_rect(left, compass_y + 22.0f, viewport.width, 24.0f);
     out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_COMPASS_SIDE] =
@@ -430,4 +436,17 @@ henka_result sandbox3d_utility_control_grid_build(
     }
     *out_bottom = row_top + row_height;
     return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_utility_settings_layout_build(
+    henka_ui_rect viewport,bool scale_stacked,bool weather_precision_open,
+    float scroll_offset,sandbox3d_utility_settings_layout* out_layout)
+{
+    return layout_build(viewport,scale_stacked,weather_precision_open,false,false,scroll_offset,out_layout);
+}
+henka_result sandbox3d_utility_settings_layout_build_with_track(
+    henka_ui_rect viewport,bool scale_stacked,bool weather_precision_open,
+    bool track_open,float scroll_offset,sandbox3d_utility_settings_layout* out_layout)
+{
+    return layout_build(viewport,scale_stacked,weather_precision_open,true,track_open,scroll_offset,out_layout);
 }

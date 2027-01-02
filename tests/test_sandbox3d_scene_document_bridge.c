@@ -59,6 +59,67 @@ static bool test_material_scalars_equal(
         left->emissive_strength == right->emissive_strength;
 }
 
+/* Reapplying an already-canonical parent link must not invert a rotated
+ * parent and round its child's authoritative local pose or consume revision. */
+static bool test_same_parent_projection_is_pose_invariant(void)
+{
+    const size_t baseline = henka_memory_get_allocation_count();
+    henka_scene_document* document = NULL;
+    sandbox3d_scene_document_bridge* bridge = NULL;
+    henka_scene* scene = NULL;
+    henka_scene_document_object root_object = henka_scene_document_object_default();
+    henka_scene_document_object child_object = henka_scene_document_object_default();
+    henka_scene_document_id root_id, child_id;
+    henka_entity parent, child, actual_parent;
+    henka_transform root_pose = henka_transform_identity();
+    henka_transform child_pose = henka_transform_identity();
+    henka_transform local_before, local_after, world_before, world_after;
+    bool success = false;
+    child_pose.position.x = 2.0f;
+    if (henka_scene_document_create(&document) != HENKA_SUCCESS ||
+        henka_scene_create(&scene) != HENKA_SUCCESS ||
+        henka_scene_document_add_object(document, &root_object, &root_id) != HENKA_SUCCESS)
+        goto cleanup;
+    child_object.parent_id = root_id;
+    child_object.transform = child_pose;
+    if (henka_scene_document_add_object(document, &child_object, &child_id) != HENKA_SUCCESS ||
+        sandbox3d_scene_document_bridge_create(document, scene, &bridge) != HENKA_SUCCESS)
+        goto cleanup;
+    parent = henka_scene_create_entity_named(scene, "Parent");
+    child = henka_scene_create_entity_named(scene, "Child");
+    if (parent == HENKA_INVALID_ENTITY || child == HENKA_INVALID_ENTITY ||
+        henka_scene_set_entity_transform(scene, child, child_pose) != HENKA_SUCCESS ||
+        henka_scene_set_entity_parent(scene, child, parent, HENKA_SCENE_PARENT_KEEP_LOCAL) != HENKA_SUCCESS ||
+        sandbox3d_scene_document_bridge_bind(bridge, root_id, parent) != HENKA_SUCCESS ||
+        sandbox3d_scene_document_bridge_bind(bridge, child_id, child) != HENKA_SUCCESS ||
+        henka_scene_get_entity_local_transform(scene, child, &local_before) != HENKA_SUCCESS)
+        goto cleanup;
+    root_pose.rotation = henka_quat_from_euler(0.0f, HENKA_PI * 0.5f, 0.0f);
+    root_pose.scale = (henka_vec3){1.5f, 1.5f, 1.5f};
+    if (henka_scene_set_entity_transform(scene, parent, root_pose) != HENKA_SUCCESS ||
+        henka_scene_get_entity_world_transform(scene, child, &world_before) != HENKA_SUCCESS)
+        goto cleanup;
+    const uint64_t revision = henka_scene_get_render_revision(scene);
+    for (size_t i = 0U; i < 32U; ++i)
+    {
+        if (sandbox3d_scene_document_bridge_apply_hierarchy(bridge) != HENKA_SUCCESS ||
+            henka_scene_get_entity_parent(scene, child, &actual_parent) != HENKA_SUCCESS ||
+            actual_parent != parent ||
+            henka_scene_get_entity_local_transform(scene, child, &local_after) != HENKA_SUCCESS ||
+            henka_scene_get_entity_world_transform(scene, child, &world_after) != HENKA_SUCCESS ||
+            !test_transform_equal(&local_before, &local_after) ||
+            !test_transform_equal(&world_before, &world_after) ||
+            henka_scene_get_render_revision(scene) != revision)
+            goto cleanup;
+    }
+    success = true;
+cleanup:
+    sandbox3d_scene_document_bridge_destroy(bridge);
+    henka_scene_destroy(scene);
+    henka_scene_document_destroy(document);
+    return success && henka_memory_get_allocation_count() == baseline;
+}
+
 static bool test_hierarchy_capacity_failure_is_transactional(void)
 {
     henka_scene_document* document = NULL;
@@ -528,6 +589,11 @@ done_native_mesh:
 }
 int main(void)
 {
+    if (!test_same_parent_projection_is_pose_invariant())
+    {
+        fprintf(stderr, "unchanged parent link rounded the authoritative local pose or revision\n");
+        return 1;
+    }
     if (!test_physics2d_document_identity()) return 1;
     if (!test_native_static_mesh_bridge()) return 1;
     henka_scene_document* document = NULL;

@@ -66,6 +66,11 @@ The Rendered path currently supports glTF-oriented material inputs for:
 
 ### Transmission and volume
 
+Non-terrain transmission and thickness maps retain their own native texture
+units. Terrain layer bindings are only populated on terrain materials. The
+native optical-map regression compares black, midpoint and white map samples
+against equivalent scalar material controls for each field.
+
 Transmission uses the authored IOR for a bounded environment-refraction direction and authored volume attenuation. The transmitted radiance is restricted to the post-texture dielectric material fraction; fully metallic texels transmit no directional, local or environment light and no longer request transmission-based temporal reactivity. Diffuse energy partitioning retains the existing independent metallic and transmission factors. This follows the [glTF transmission extension material model](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md) without claiming full screen-space refraction.
 
 Manager-owned linear texture data supports:
@@ -73,7 +78,26 @@ Manager-owned linear texture data supports:
 - `KHR_materials_transmission` scalar textures;
 - `KHR_materials_volume` thickness textures.
 
-These textures modulate the corresponding renderer response. Screen-space refraction, layered volumes, and production glass remain unfinished.
+These textures modulate the corresponding renderer response. Screen-space refraction and layered volumes remain unfinished.
+
+The distinct native Neutral Thin Glass material models a smooth, lossless
+parallel pane. It uses exact dielectric Fresnel reflection with incoherent
+internal interface bounces, and source-over premultiplied transport of the
+actual scene behind the pane. The index follows the authored interval 1–3;
+coverage is independent of the index. Existing foreground fog and aerial
+transport apply to the reflected radiance before composition, and the
+reactive buffer receives its coverage while preserving the depth-writing
+surface's motion and roughness. This first optical material reflects the
+existing environment/probe radiance. It does not model tinted or rough glass,
+volume refraction, direct finite local-emitter reflection, or layered panes.
+For this optical material, model each physical pane as one curved or planar
+surface, not a closed shell with two separately shaded layers: the slab
+response already counts both interfaces. In the native Materials disclosure,
+explicitly Own Material first, then create a New Neutral Thin Glass definition;
+its IOR and coverage controls and material Undo/Redo preserve the prior
+portable material. The ordinary alpha, metallic/roughness and particle material paths remain
+independent. Native regressions compare exact HDR attachment values and
+actual rendered scene composition against independent controls.
 
 ### Subsurface response
 
@@ -160,6 +184,14 @@ Current shadow foundations include:
 - spot shadows;
 - point shadows.
 
+Directional cascade selection considers actual projected receiver coverage,
+not just camera depth. Missing projection data is not treated as lit when
+another cascade contains the receiver. At a PCF footprint edge an alternate
+covered cascade can supply the missing visibility, while fully covered
+interior samples retain the existing depth split and bias. Native coverage
+and matched real caster fixtures exercise the fallback. This does not claim
+physically calibrated area-light penumbrae or screen-space contact rays.
+
 ### Ambient occlusion
 
 The current renderer provides depth-derived ambient occlusion.
@@ -198,10 +230,39 @@ The current presentation path provides:
 - reactive-mask safeguards;
 - history clamping.
 
+Blended basic-lit surfaces and lit particles contribute reactive coverage
+through the existing source-over blend. Zero coverage leaves all scene
+attachments unchanged; overlapping partial coverage accumulates rather
+than silently vanishing from temporal history rejection. Motion and
+roughness retain the depth-writing surface's values for blended draws.
+The native attachment regression reads the actual RGBA16F, RG16F, R8,
+and depth outputs and checks opaque, masked, particle, texture-alpha,
+and ordinary transparent controls. This is not transparent-object motion
+vector reconstruction.
+
+Bloom extraction applies a hue-preserving soft knee to nonnegative linear
+HDR radiance before integrating each source texel over the half-resolution
+target's pixel footprint. The knee spans half the threshold on either side
+of the existing extraction level: dim-to-bright radiance enters gradually
+instead of changing slope abruptly at the threshold. Exact area weighting
+retains the contribution from tiny highlights and includes all texels at
+odd or one-pixel dimensions. The existing separable Gaussian halo and
+presentation strength are unchanged; this does not claim a multi-scale
+glare chain, optical point-spread calibration, or eye adaptation. A retained
+bloom target whose dimensions no longer match current HDR is not drawn or
+sampled until synchronization succeeds. The native HDR extraction oracle and
+the native small-highlight scene regression exercise the extraction and
+presentation paths independently.
+
 Perspective surface history uses a separate jitter delta when mapping the
 presentation history to a current sample. Physical screen-space motion
 reduces history weight, and samples outside the reprojected image are
-rejected. Authored scene changes still invalidate history. The native
+rejected. Temporal reprojection and its color/depth neighborhoods use actual
+texel-center bounds instead of a fixed normalized inset; the outermost
+texels remain eligible at any supported render-target size. The native
+presentation shader regression checks both axes, invalid prior depth,
+out-of-domain motion, disabled history, sharpening, and one-texel axes.
+Authored scene changes still invalidate history. The native
 temporal edge quality test compares a fixed thin-geometry fixture's
 current-only and settled frames to an independently rendered higher-resolution
 reference; it requires the settled result to improve the measured image error.
@@ -213,6 +274,35 @@ Screen-space indirect diffuse, ambient occlusion, and SSR remain in the linear H
 Bloom extraction keeps the nonnegative linear HDR color ratios of an above-threshold highlight. The native colored-emitter regression compares the same neutral surface against a zero-emission control; red halo radiance must not subtract green or blue from surrounding pixels. This does not establish multi-scale glare or automatic exposure.
 
 Reflection falls back to environment, probe, or analytical lighting when a valid roughness attachment is unavailable.
+
+### Exposure adaptation foundation
+
+Manual viewport exposure remains the authored, persisted stop value. The
+temporal color history currently stores tone-mapped/graded pixels; changing
+manual exposure invalidates that incompatible color history once, without
+discarding the preceding camera and motion state. Identical or rejected
+manual values do not invalidate it. A settled native transition test proves
+the first changed-exposure frame does not reuse prior-EV color, and the next
+eligible frame resumes history.
+
+An internal measurement/adaptation foundation now has a deterministic
+linear Rec.709 log-luminance meter, with the black floor derived from the
+key luminance and maximum permitted gain. The GPU shader reduces every HDR
+texel to a geometric mean with exact equal-area footprints at odd and small
+dimensions. A separate GPU 1x1 ping-pong stop update uses caller-supplied
+elapsed time and asymmetric half-lives; the independently tested CPU policy
+defines manual compensation and exact disabled behavior. The native GPU
+fixture exercises extreme moving highlights and bright/dim transitions.
+Its 4x4 base reduction was compared to a 2x2 all-texel chain; there is no
+fixed number of levels or omitted texel quality shortcut.
+
+This is **not automatic viewport exposure**. The shaders are verified in
+native GPU fixtures, not admitted into the renderer's frame graph. No
+automatic state changes camera, manual stops, viewport appearance, project
+settings, or persistence. Applying auto exposure awaits exposure-aware
+temporal reconstruction (including the separate clean weather presentation),
+resource admission and resize/scene-cut lifecycle, explicit authoring controls
+and persisted opt-in, representative hardware timing, and package acceptance.
 
 ### Fullscreen presentation geometry
 

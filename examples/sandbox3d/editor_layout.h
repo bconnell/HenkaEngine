@@ -260,6 +260,12 @@ bool sandbox3d_editor_layout_modeling_toolbar_contains_interactive_point(
 
 /* Return the scene viewport region reserved for navigation overlays. This is
  * editor presentation geometry; it does not change the renderer viewport. */
+/* The renderer maintains a valid full-size backing viewport under a
+ * maximized dock, but that backing is not an interactive Scene View.
+ * Hidden editor chrome still permits the dedicated fullscreen scene. */
+bool sandbox3d_editor_frame_layout_scene_input_available(
+    const sandbox3d_editor_frame_layout* layout, bool editor_visible);
+
 henka_viewport sandbox3d_editor_frame_layout_navigation_viewport(
     const henka_ui_context* ui_context,
     const sandbox3d_editor_frame_layout* layout,

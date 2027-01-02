@@ -1,8 +1,10 @@
 #include <henka/scene_document.h>
+#include <henka/weather_track.h>
 #include <henka/scene2d_runtime.h>
 
 #include "../scene/scene_internal.h"
 #include "checked.h"
+#include "persistence_stream.h"
 
 #include <errno.h>
 #include <float.h>
@@ -119,6 +121,7 @@ typedef struct henka_scene_document_storage
     henka_audio_listener audio_listener;
     henka_scene_document_environment_value environment;
     henka_scene_precipitation_desc precipitation;
+    henka_scene_document_weather_binding weather_binding;
     henka_scene_render_settings render_settings;
     henka_scene_render_resources render_resources;
     henka_local_light_extension extended_lights;
@@ -182,6 +185,7 @@ static size_t henka_scene_document_spot_cutoff_count(const henka_scene_document_
 }
 static uint32_t henka_scene_document_writer_version(const henka_scene_document_storage* storage)
 {
+    if(storage->weather_binding.relative_path[0]) return HENKA_SCENE_DOCUMENT_WEATHER_BINDING_FORMAT_VERSION;
     for (size_t i=0U;i<storage->object_count;++i)
         if (storage->objects[i].physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
             storage->objects[i].source.native_metadata_path[0])
@@ -383,6 +387,82 @@ static bool henka_scene_document_string_has_suffix(
     const size_t suffix_length = suffix == NULL ? 0U : strlen(suffix);
     return suffix_length > 0U && value_length >= suffix_length &&
         strcmp(value + value_length - suffix_length, suffix) == 0;
+}
+
+static henka_result weather_binding_validate(const henka_scene_document_weather_binding* binding)
+{
+    if(!binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_result r=henka_scene_document_validate_path(binding->relative_path,true);
+    if(r!=HENKA_SUCCESS) return r;
+    if(!binding->relative_path[0])
+        return binding->initial_tick==0U?HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_scene_document_string_has_suffix(binding->relative_path,".hwtk")?
+        HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
+static bool weather_binding_matches(const henka_scene_document_storage* storage,
+    const henka_scene_weather_state* sampled)
+{
+    const henka_scene_cloud_desc* a=&storage->environment.clouds,*b=&sampled->clouds;
+    const henka_scene_precipitation_desc* p=&storage->precipitation,*q=&sampled->precipitation;
+    /* Compare semantic fields, not struct padding or unrelated environment values. */
+    return a->enabled==b->enabled&&a->coverage==b->coverage&&a->density==b->density&&
+        a->base_height==b->base_height&&a->thickness==b->thickness&&a->horizontal_scale==b->horizontal_scale&&
+        a->wind.x==b->wind.x&&a->wind.y==b->wind.y&&a->offset.x==b->offset.x&&a->offset.y==b->offset.y&&
+        a->shadow_strength==b->shadow_strength&&storage->environment.aerial_perspective_density==sampled->aerial_perspective_density&&
+        p->rain==q->rain&&p->snow==q->snow&&p->wind.x==q->wind.x&&p->wind.y==q->wind.y&&
+        p->rain_offset.x==q->rain_offset.x&&p->rain_offset.y==q->rain_offset.y&&p->rain_offset.z==q->rain_offset.z&&
+        p->snow_offset.x==q->snow_offset.x&&p->snow_offset.y==q->snow_offset.y&&p->snow_offset.z==q->snow_offset.z&&
+        p->storm_strength==q->storm_strength&&p->storm_phase==q->storm_phase;
+}
+
+static henka_result weather_binding_sample(const henka_scene_document_weather_binding* binding,
+    const char* root,henka_scene_weather_state* out,
+    const henka_scene_document_storage* expected,henka_weather_track* out_track)
+{
+    henka_result r=weather_binding_validate(binding);
+    if(r!=HENKA_SUCCESS) return r;
+    if(!root||!out||!binding->relative_path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_weather_track* tracks=henka_calloc(2U,sizeof(*tracks));
+    unsigned char* bytes=henka_malloc(HENKA_WEATHER_TRACK_MAX_BYTES);
+    if(!tracks||!bytes) r=HENKA_ERROR_OUT_OF_MEMORY;
+    else
+    {
+        size_t size=0U;
+        r=henka_persistence_read_confined_bytes(root,binding->relative_path,bytes,HENKA_WEATHER_TRACK_MAX_BYTES,&size);
+        if(r==HENKA_SUCCESS) r=henka_weather_track_decode(bytes,size,&tracks[0],&tracks[1]);
+        if(r==HENKA_SUCCESS)
+        {
+            const henka_weather_track* t=&tracks[0];
+            /* Binding stores an exact cursor, not a silently clamped/wrapped request. */
+            if(t->loop_period?binding->initial_tick>=t->loop_period:
+                binding->initial_tick>t->keys[t->count-1U].tick)
+                r=HENKA_ERROR_INVALID_ARGUMENT;
+            else
+            {
+                henka_scene_weather_state sampled;
+                r=henka_scene_weather_sample(t->keys,t->count,t->loop_period,binding->initial_tick,&sampled);
+                if(r==HENKA_SUCCESS&&expected&&!weather_binding_matches(expected,&sampled))
+                    r=HENKA_ERROR_INVALID_STATE;
+                if(r==HENKA_SUCCESS)
+                {
+                    *out=sampled;
+                    if(out_track) *out_track=*t;
+                }
+            }
+        }
+    }
+    henka_free(bytes); henka_free(tracks);
+    return r;
+}
+static henka_result weather_binding_verify(const henka_scene_document_storage* storage,const char* root,
+    henka_weather_track* out_track)
+{
+    if(!storage->weather_binding.relative_path[0])
+        return out_track?HENKA_ERROR_INVALID_STATE:HENKA_SUCCESS;
+    if(storage->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL||
+        storage->environment.time_of_day_enabled) return HENKA_ERROR_INVALID_STATE;
+    henka_scene_weather_state sampled;
+    return weather_binding_sample(&storage->weather_binding,root,&sampled,storage,out_track);
 }
 
 static henka_result henka_scene_document_validate_behavior(
@@ -958,7 +1038,8 @@ static henka_result henka_scene_document_validate_object(
     if (henka_scene_document_validate_path(renderer->material_path, true) != HENKA_SUCCESS ||
         renderer->material_type < HENKA_MATERIAL_TYPE_LIT ||
         (renderer->material_type > HENKA_MATERIAL_TYPE_VERTEX_COLOR &&
-            renderer->material_type != HENKA_MATERIAL_TYPE_PARTICLE_SCATTER) ||
+            renderer->material_type != HENKA_MATERIAL_TYPE_PARTICLE_SCATTER &&
+            renderer->material_type != HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS) ||
         renderer->base_color_uv_set < 0 || renderer->base_color_uv_set > 1 ||
         renderer->normal_uv_set < 0 || renderer->normal_uv_set > 1 ||
         renderer->metallic_roughness_uv_set < 0 ||
@@ -1021,13 +1102,21 @@ static henka_result henka_scene_document_validate_object(
     /* An explicit scalar override must be admissible by the runtime which
      * consumes it. Keep resource/identity checks separate and preserve
      * inactive legacy scalar snapshots without treating them as overrides. */
-    if (renderer->material_override)
+    if (renderer->material_override || renderer->material_type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS)
     {
         henka_material projected=henka_material_default();
         if (henka_scene_document_overlay_material_values(renderer,&projected)!=HENKA_SUCCESS ||
             henka_material_validate_values(&projected)!=HENKA_SUCCESS)
             return HENKA_ERROR_INVALID_ARGUMENT;
     }
+
+    if (renderer->material_type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS &&
+        ((!renderer->material_override && renderer->material_path[0]=='\0') ||
+         renderer->base_color_texture_path[0] || renderer->normal_texture_path[0] ||
+         renderer->metallic_roughness_texture_path[0] || renderer->occlusion_texture_path[0] ||
+         renderer->emissive_texture_path[0] || renderer->transmission_texture_path[0] ||
+         renderer->thickness_texture_path[0]))
+        return HENKA_ERROR_INVALID_ARGUMENT;
 
     if(renderer->material_type==HENKA_MATERIAL_TYPE_PARTICLE_SCATTER &&
         (!renderer->use_lighting || !renderer->depth_test || !renderer->double_sided ||
@@ -1267,6 +1356,7 @@ static henka_result henka_scene_document_validate_storage(
         !henka_scene_document_valid_audio_listener(storage->audio_listener) ||
         !henka_scene_document_validate_environment_value(&storage->environment) ||
         !henka_scene_precipitation_is_valid(&storage->precipitation) ||
+        weather_binding_validate(&storage->weather_binding)!=HENKA_SUCCESS ||
         henka_scene_render_settings_validate(&storage->render_settings) != HENKA_SUCCESS ||
         henka_scene_render_resources_validate(&storage->render_resources) != HENKA_SUCCESS ||
         henka_local_light_validate_extension(storage->extended_lights.entries,storage->extended_lights.count)!=HENKA_SUCCESS ||
@@ -2348,6 +2438,46 @@ henka_result henka_scene_document_get_precipitation(const henka_scene_document* 
     return HENKA_SUCCESS;
 }
 
+henka_result henka_scene_document_bind_weather(henka_scene_document* document,
+    const char* project_root,const char* relative_path,uint64_t tick)
+{
+    if(!document||!document->storage||!relative_path) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_scene_document_weather_binding binding={0};
+    const size_t length=strlen(relative_path);
+    if(length>=sizeof(binding.relative_path)) return HENKA_ERROR_LIMIT;
+    memcpy(binding.relative_path,relative_path,length+1U);
+    binding.initial_tick=tick;
+    henka_result r=weather_binding_validate(&binding);
+    if(r!=HENKA_SUCCESS) return r;
+    if(length)
+    {
+        henka_scene_weather_state sample;
+        if(document->storage->environment.mode!=HENKA_SCENE_ENVIRONMENT_PROCEDURAL||
+            document->storage->environment.time_of_day_enabled) return HENKA_ERROR_INVALID_STATE;
+        r=weather_binding_sample(&binding,project_root,&sample,NULL,NULL);
+        if(r!=HENKA_SUCCESS) return r;
+        document->storage->environment.clouds=sample.clouds;
+        document->storage->environment.aerial_perspective_density=sample.aerial_perspective_density;
+        document->storage->precipitation=sample.precipitation;
+    }
+    document->storage->weather_binding=binding;
+    return HENKA_SUCCESS;
+}
+henka_result henka_scene_document_get_weather_binding(const henka_scene_document* document,
+    henka_scene_document_weather_binding* out_binding)
+{
+    if(!document||!document->storage||!out_binding) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_binding=document->storage->weather_binding;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_scene_document_load_bound_weather_track(const henka_scene_document* document,
+    const char* project_root,henka_weather_track* out_track)
+{
+    if(!document||!document->storage||!project_root||!out_track) return HENKA_ERROR_INVALID_ARGUMENT;
+    return weather_binding_verify(document->storage,project_root,out_track);
+}
+
 henka_result henka_scene_document_set_render_settings(
     henka_scene_document* document,
     henka_scene_render_settings settings)
@@ -2771,6 +2901,8 @@ static bool henka_scene_document_payload_size(
         (profiles>UINT32_MAX || profiles>SIZE_MAX/HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES ||
         !henka_scene_document_size_add(&size,sizeof(uint32_t)) ||
         !henka_scene_document_size_add(&size,profiles*HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_RECORD_BYTES)))return false;
+    if(storage->weather_binding.relative_path[0] &&
+        !henka_scene_document_size_add(&size,sizeof(uint16_t)+strlen(storage->weather_binding.relative_path)+sizeof(uint64_t)))return false;
     *out_size = size;
     return size <= HENKA_SCENE_DOCUMENT_MAX_FILE_BYTES - HENKA_SCENE_DOCUMENT_HEADER_BYTES;
 }
@@ -4373,6 +4505,11 @@ static bool henka_scene_document_make_payload(
                 henka_scene_document_encode_spot_cutoff(&writer,e->index,&e->light.upper_cutoff);
         }
     }
+    if(storage->weather_binding.relative_path[0])
+    {
+        henka_scene_document_writer_string(&writer,storage->weather_binding.relative_path);
+        henka_scene_document_writer_u64(&writer,storage->weather_binding.initial_tick);
+    }
     if (writer.failed || writer.position != payload_size)
     {
         henka_free(payload);
@@ -4472,6 +4609,8 @@ henka_result henka_scene_document_save_file(
         henka_free(path);
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    result=weather_binding_verify(document->storage,project_root,NULL);
+    if(result!=HENKA_SUCCESS) return result;
     /* Historical structural files remain readable for repair; do not
      * publish a new scene that runtime presentation is guaranteed to reject. */
     for (size_t index = 0U; index < document->storage->object_count; ++index)
@@ -4492,6 +4631,25 @@ henka_result henka_scene_document_save_file(
     {
         henka_free(path);
         return result;
+    }
+    if(document->storage->weather_binding.relative_path[0])
+    {
+        char* dependency_path=NULL;
+        result=henka_path_resolve_confined(project_root,document->storage->weather_binding.relative_path,&dependency_path);
+        if(result!=HENKA_SUCCESS) { henka_free(path); return result; }
+        /* Compare normalized paths case-insensitively for portability. Do not
+         * let an HSCN save atomically replace its own HWTK dependency. */
+        size_t i=0U;
+        for(;;++i)
+        {
+            unsigned char a=(unsigned char)path[i],b=(unsigned char)dependency_path[i];
+            if(a>='A'&&a<='Z') a=(unsigned char)(a-'A'+'a');
+            if(b>='A'&&b<='Z') b=(unsigned char)(b-'A'+'a');
+            if(a!=b||!a) break;
+        }
+        const bool same=path[i]=='\0'&&dependency_path[i]=='\0';
+        henka_free(dependency_path);
+        if(same) { henka_free(path); return HENKA_ERROR_INVALID_ARGUMENT; }
     }
     if (!henka_scene_document_make_payload(document->storage, &payload, &payload_size))
     {
@@ -4691,6 +4849,7 @@ henka_result henka_scene_document_load_file(
             format_version != HENKA_SCENE_DOCUMENT_DESCRIPTOR_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION &&
+            format_version != HENKA_SCENE_DOCUMENT_MATERIAL_TRIANGLE_FORMAT_VERSION &&
             format_version != HENKA_SCENE_DOCUMENT_FORMAT_VERSION) ||
         henka_scene_document_read_u32(data + 8U) != HENKA_SCENE_DOCUMENT_HEADER_BYTES ||
         henka_scene_document_read_u32(data + 36U) != 0U)
@@ -4891,7 +5050,8 @@ henka_result henka_scene_document_load_file(
         if(!henka_scene_document_reader_u32(&reader,&count) ||
             (!count && format_version==HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION) ||
             (size_t)count> (reader.size-reader.position)/stride ||
-            (size_t)count*stride!=reader.size-reader.position ||
+            (format_version<HENKA_SCENE_DOCUMENT_WEATHER_BINDING_FORMAT_VERSION &&
+                (size_t)count*stride!=reader.size-reader.position) ||
             henka_local_light_validate_extension(candidate->extended_lights.entries,
                 candidate->extended_lights.count)!=HENKA_SUCCESS)
         {
@@ -4932,6 +5092,18 @@ henka_result henka_scene_document_load_file(
             previous=id;
         }
     }
+    if(format_version>=HENKA_SCENE_DOCUMENT_WEATHER_BINDING_FORMAT_VERSION)
+    {
+        const size_t before=reader.position;
+        if(!henka_scene_document_reader_string(&reader,candidate->weather_binding.relative_path,
+                sizeof(candidate->weather_binding.relative_path))||
+            !candidate->weather_binding.relative_path[0]||
+            reader.position-before!=sizeof(uint16_t)+strlen(candidate->weather_binding.relative_path)||
+            !henka_scene_document_reader_u64(&reader,&candidate->weather_binding.initial_tick))
+        {
+            result=HENKA_ERROR_INVALID_ARGUMENT;goto load_cleanup;
+        }
+    }
     if (reader.failed || reader.position != reader.size ||
         (format_version>=HENKA_SCENE_DOCUMENT_INTERACTION_PROXY_FORMAT_VERSION &&
          henka_scene_document_writer_version(candidate)!=format_version) ||
@@ -4940,6 +5112,8 @@ henka_result henka_scene_document_load_file(
         result = HENKA_ERROR_INVALID_ARGUMENT;
         goto load_cleanup;
     }
+    result=weather_binding_verify(candidate,project_root,NULL);
+    if(result!=HENKA_SUCCESS) goto load_cleanup;
     {
         henka_scene_document_storage* previous = document->storage;
         document->storage = candidate;

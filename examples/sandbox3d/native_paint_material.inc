@@ -6,12 +6,17 @@
 
 static henka_result sandbox3d_apply_paint_material(sandbox3d_state* state)
 {
+    if (!sandbox3d_authoring_paint_uses_default_uv0(state->authoring_object))
+        return HENKA_ERROR_INVALID_STATE;
     const henka_entity entity = sandbox3d_authoring_object_get_entity(state->authoring_object);
     sandbox3d_material_editor_binding* binding = sandbox3d_find_material_binding(state,entity);
     if (!binding || !binding->instance || !binding->asset || binding->instance->definition != binding->asset ||
         entity != state->native_authoring_material_entity || !state->native_authoring_material_asset ||
         sandbox3d_authoring_object_has_preview(state->authoring_object))
         return HENKA_ERROR_INVALID_STATE;
+    henka_material effective;
+    if (henka_assets_get_material_instance_material(binding->instance,&effective) != HENKA_SUCCESS ||
+        effective.base_color_uv_set != 0) return HENKA_ERROR_INVALID_STATE;
     sandbox3d_tile image;
     sandbox3d_paint_composite(sandbox3d_authoring_paint(state->authoring_object),NULL,&image);
     henka_texture* texture = NULL;

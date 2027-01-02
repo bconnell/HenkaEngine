@@ -84,3 +84,23 @@ function Get-HenkaPreparedValidationSnapshot {
         })
     }
 }
+
+# Preserve the actual CTest attempt, including an unfinished LastTest.log.tmp
+# if the outer process budget terminates CTest before it renames the log.
+# Do not copy stale logs from a previously prepared build.
+function Copy-HenkaCTestAttemptEvidence {
+    param([Parameter(Mandatory=$true)][string]$BuildRoot,
+          [Parameter(Mandatory=$true)][string]$EvidenceDirectory,
+          [Parameter(Mandatory=$true)][datetime]$StartedUtc)
+    $temporary = Join-Path $BuildRoot 'Testing/Temporary'
+    foreach ($name in 'LastTest.log','LastTest.log.tmp','LastTestsFailed.log','CTestCostData.txt','CTestCheckpoint.txt') {
+        $path = Join-Path $temporary $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $file = Get-Item -LiteralPath $path
+            if ($file.LastWriteTimeUtc -ge $StartedUtc) {
+                Copy-Item -LiteralPath $path -Destination (Join-Path $EvidenceDirectory $name)
+                Write-Output $name
+            }
+        }
+    }
+}

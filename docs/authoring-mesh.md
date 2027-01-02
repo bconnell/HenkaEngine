@@ -623,6 +623,40 @@ exposes the operation through the Edge-mode
 Preview/Apply/Cancel path and the authoritative source/render/history
 transaction, with Undo and Redo for the applied edit.
 
+### Exact Coincident Interface Stitch (native mesh API)
+
+Two already-open, explicitly matched boundary loops within one mesh can be
+stitched on an axis-aligned common plane. The loops must contain distinct
+paired vertex IDs at exactly equal positions, with opposite incident winding
+and geometry on opposite half-spaces. The first interface retains its vertex
+identities; the original face loops, corner UVs, smoothing, material regions
+and mapped hard/seam edge attributes are retained. No joining quads are inserted
+between coincident edges. The operation rejects unmatched vertices, crossing
+faces, overlapping same-side inputs and closed caps before publication, and
+allocation failure leaves the source unchanged. Native tests verify a welded
+closed quad result and exact HAMS cold readback. This is an underlying mesh
+operation, not yet a cross-object or arbitrary-intersection join, closed-cap
+removal, interface snapping workflow, or non-destructive editor modifier.
+
+### Exact Planar Closed Module Join (native evaluation API)
+
+Two closed single-component meshes can be evaluated in a common first-local
+coordinate frame when an explicitly translated second module has the exact
+opposing planar cap boundary. The axis and plane, translation, and any
+second-operand material-region remapping are explicit. The evaluator removes
+both internal cap sets and stitches the matching exterior boundary without
+adding coincident faces. First-operand surviving IDs remain stable; the
+second operand receives new IDs in the result, with its corner UVs and
+material identities remapped. Source operands remain unchanged; the same
+validated candidate can be copied for permanent mesh publication or used by
+an eventual non-destructive assembly owner. Native wall and curbside fixtures
+verify closed exterior topology, per-face metadata, material remapping,
+allocation rollback, HAMS readback and mesh-history undo/redo. Translation
+must be exactly representable; arbitrary rotations, scaling, approximate
+booleans and inferred matches are not provided by this operation. Scene entity
+ownership/retirement, parented assemblies, manual editor joining and persisted
+non-destructive recipes remain separate integration work.
+
 ### Boundary Loop Fill
 
 Edge mode can fill one or more independent selected closed boundary edge loops
@@ -956,7 +990,9 @@ A legacy v4 file containing a loose edge is rejected. Legacy files are validated
 
 ## Material-region behavior
 
-Material regions are stable authored surface identities, separate from material identity. Each authoring mesh owns a material-slot table; region-to-slot bindings refer to relative material asset paths, while unbound regions use the implicit default slot. Runtime materialization resolves those paths through the asset manager and derives deterministic renderer draw sections from the mesh bindings. A missing non-default material fails materialization without erasing the saved region or binding.
+Material regions are stable authored surface identities, separate from material identity. Each authoring mesh owns a material-slot table; region-to-slot bindings refer to relative material asset paths, while unbound regions use the implicit default slot. Runtime materialization resolves those paths through the asset manager and derives deterministic renderer draw sections from the mesh bindings. A missing non-default material fails materialization without erasing the saved region or binding. Native project scene and editable asset reopen hydrate referenced file-backed `.material` definitions from the explicit project root before render construction. Legacy object Reload Project and startup restore also supply the engine user-data material root before replacing the authored source; existing manifest source-path semantics are unchanged. A warm definition is reused only through the existing canonical loader identity check; missing or conflicting sources fail closed. Unused historical slots do not block reopening. Other source kinds still require their owning loader to register the material identity.
+
+The legacy startup project owner is isolated from editor layout and selection in the native authoring project module. It stages the default material instance before the rooted geometry transaction and updates the reserved material-editor binding only after success. The native geometry regression exercises cold valid and incompatible default-material records with the checked-in marker glTF import, saved editable geometry, and a file-backed section material. Invalid material records retain the imported geometry and original material; successful records restore the editable geometry and native material instance together.
 
 Object Details can bind the selected face's existing region to a material asset. HAMS v8 persists slots and bindings; HAMS v2-v7 load with the default slot and retain their existing region metadata. The assignment survives save/reopen and continued editing. An entity-level material override remains separate and takes precedence over mesh sections while active. OBJ export retains its documented HAMS-only limitation for these assignments.
 
@@ -1016,7 +1052,7 @@ The public modifier evaluator processes a caller supplied descriptor span agains
 
 ### Staged surface modifier expansion
 
-The ordered native modifier evaluator now includes whole-mesh triangulation, one-level Catmull-Clark subdivision with adjustable linear-to-smooth interpolation, and positive thickness generation for valid coplanar open manifold sheets. Subdivision creates shared face/edge points, retains original vertex identities, generates fresh edge/face identities, respects explicit hard creases and boundary rules, interpolates face-corner UVs, and preserves material regions and split-edge seam flags. A union-find over face corners verifies connected vertex fans, reciprocal edge incidence and consistent winding before topology-changing surface operations. Solidify generates an oppositely wound back surface and bridges all real boundary loops, including holes, with hard side walls and corner UVs. Closed or noncoplanar shells, loose components, disconnected vertex fans and capacity-invalid outputs fail without source publication. The algorithm assumes geometrically valid, non-self-intersecting source polygons and does not certify arbitrary global self-intersection or curved-shell offsets. The existing editor modifier panel exposes all three additions; triangulation can precede nonlinear deformation in one stack. Regression sources cover cube counts and analytic vertex positions, hard creases, open-grid boundary rules, bow-tie rejection, a sheet with a hole, closed shell rejection and triangulate/twist composition. Native surface modifier runtime regressions pass in Windows Debug and Release; representative performance, graphical acceptance and a continuously evaluated dependency graph remain outstanding.
+The ordered native modifier evaluator now includes whole-mesh triangulation, one-level Catmull-Clark subdivision with adjustable linear-to-smooth interpolation, and positive thickness generation for valid coplanar open manifold sheets. Subdivision creates shared face/edge points, retains original vertex identities, generates fresh edge/face identities, respects explicit hard creases and boundary rules, interpolates face-corner UVs, and preserves material regions and split-edge seam flags. A union-find over face corners verifies connected vertex fans, reciprocal edge incidence and consistent winding before topology-changing surface operations. Solidify generates an oppositely wound back surface and bridges all real boundary loops, including holes, with hard side walls. The side UVs extend the original boundary edge chart at its physical texel density and thickness using the shared extrusion wall mapping; a coincident source UV pair receives an independent metre-space wall chart. Source and back-cap UVs are retained; an unrepresentable generated chart fails without source publication. Closed or noncoplanar shells, loose components, disconnected vertex fans and capacity-invalid outputs fail without source publication. The algorithm assumes geometrically valid, non-self-intersecting source polygons and does not certify arbitrary global self-intersection or curved-shell offsets. The existing editor modifier panel exposes all three additions; triangulation can precede nonlinear deformation in one stack. Regression sources cover cube counts and analytic vertex positions, hard creases, open-grid boundary rules, bow-tie rejection, a sheet with a hole, closed shell rejection and triangulate/twist composition. Native surface modifier runtime regressions pass in Windows Debug and Release; representative performance, graphical acceptance and a continuously evaluated dependency graph remain outstanding.
 
 ### Staged orthogonal Boolean modeling
 
@@ -1118,7 +1154,7 @@ These operations retain vertex positions. They do not generate a new cage for ar
 
 The Layer button cycles from the base through overlays in order. Add inserts above the selected layer. Hide and Show affect compositing and hidden layers reject edits. Raise and Lower move overlays relative to one another. Delete removes the selected overlay. The base stays at the bottom. Undo and Redo include layer operations and restore the corresponding layer for a stroke. Transparent ink exposes lower layers. The canvas and TGA export use the same visible composite. A flat visible base still saves as project v3. Layered projects use v4 and require a v4 reader.
 
-With Paint on in the UV Atlas, choose Project Next Stroke on Object and drag on the selected object in Select mode. Escape cancels. The nearest triangle of that object supplies interpolated corner UVs. The brush traces one ray per pixel along the longer screen axis between input events and connects hits within one face and tile. Misses, face changes and tile boundaries break interpolation. Fill uses the first hit. The atlas previews the candidate until release. Coordinates repeat outside the unit tile. Projection targets the selected mesh in isolation and does not test other objects for occlusion. Use paint undo to reverse the entire stroke. Apply Paint to Base Color transfers a snapshot to an owned material. Further layer changes require another Apply. Save Asset preserves both states.
+With Paint on in the UV Atlas, choose Project Next Stroke on Object and drag on the selected object in Select mode. Escape cancels. The nearest triangle of that object supplies interpolated corner UVs. The brush traces one ray per pixel along the longer screen axis between input events and connects hits within one face and tile. Misses, face changes and tile boundaries break interpolation. Fill uses the first hit. The atlas previews the candidate until release. Coordinates repeat outside the unit tile. Projection respects other objects that obscure the selected surface. The single native atlas targets the default material base-color UV0 only. A face with a separate material binding cannot start a stroke; crossing one breaks the stroke without painting that region. UV1 base-color materials are unsupported for this atlas and applying paint to them is rejected. Separate per-slot paint atlases are not yet available. Use paint undo to reverse the entire stroke. Apply Paint to Base Color transfers a snapshot to an owned material. Further layer changes require another Apply. Save Asset preserves both states.
 
 ### Reopening a rigged scene
 
@@ -1136,6 +1172,8 @@ In UV Atlas Paint, Duplicate inserts an independent copy above the active layer 
 
 In Brush mode use Smaller and Larger to adjust radius in texels. Click the radius value to reset to one pixel. Atlas and projected strokes use the same filled disk for ink and erasing. The footprint clips at tile edges and may touch neighboring UV islands within its radius. A radius reaching the opposite corner covers the tile. Brush radius is an object session preference, like Fill mode. Saved pixels retain the result.
 
+Dense geometry can reduce atlas UV wire guides to the selected face to keep the panel responsive; manual texture painting remains available because it edits the atlas rather than selecting unseen geometry. Finish active geometry previews before painting.
+
 Flip Horizontal and Flip Vertical reflect the active visible paint layer across the tile center. Rotate Left and Rotate Right turn it by 90 degrees in the atlas. These actions preserve palette indices and transparency and use paint history. Mesh UVs and the applied material stay unchanged until their own editing or application commands.
 
 Retriangulate and Curved Retopo can flip separate face pairs whose new diagonals meet at a vertex. A diagonal already present in the input remains protected. If multiple patches propose the same unordered vertex pair, only the first eligible proposal in edge traversal order is applied. Shared-face exclusion, seam, material, UV, winding and quality checks remain in force.
@@ -1151,6 +1189,24 @@ Choose Vessel in Scene Objects to start an editable tapered container. The defau
 ### Authored radial profiles
 
 The native `henka_authoring_mesh_create_revolved_profile` constructor accepts a caller-authored sequence of positive radius and height pairs in local Y, with no repeated endpoint. Closed contours wrap into a hollow or toroidal solid; open contours close to the axis at both endpoint heights with the same planar cap topology as Vessel. Either input orientation is accepted and corrected to outward winding. Non-simple contours, touching/overlapping edges, zero-length segments, insufficient caller capacity or edge-pair validation budget, and precision-collapsed triangles fail without publishing a mesh. Corner UVs follow normalized section arc length and an explicit circumferential seam. Side smoothing is a caller choice; flat caps retain independent charts. The resulting HAMS is ordinary editable geometry. Choose **Revolve Profile** in the measured Scene Objects primitive grid to open a transient, scrollable point draft. The closed entry shares the existing primitive rows when space permits; expanded controls use the action viewport without replacing the hierarchy. Radius and height are in metres; Previous/Next and Add/Remove Point edit the ordered section, Segments controls angular resolution, and Axis Caps/Closed and Smooth/Flat are explicit choices. Create Profile validates the entire section and publishes through the existing native asset controller, editor registry, Scene Document and selection; Cancel Profile never publishes geometry. The section draft and other runtime UI state are not yet a persistent parametric recipe; saving and reopening retains the editable HAMS mesh and profile part kind, not the original parameter list. The editor obtains the exact geometry requirements, checks measured available working bytes and retains its ordinary editable reserve when larger than the minimum. The allocation estimate accounts for source and cloned editable owners and face payloads, not total renderer/allocator overhead; actual allocation failure remains transactional.
+
+### Authored profile sweep
+
+The native `henka_authoring_mesh_create_profile_sweep` API accepts a caller-authored
+closed XY contour and an open object-local 3D polyline. It supports concave simple
+profiles and either winding, with a nonparallel guide defining the initial
+profile orientation. Corner rings follow the tangent bisector with minimal-rotation
+frame transport; shared native side quads retain independent corner UVs based on
+profile perimeter and path arc length. Optional end caps are native polygons,
+with separate aspect-preserving planar UVs and hard boundaries. Requirements
+report exact topology capacities and conservative contour edge-pair admission
+work before allocation, rather than imposing a profile segment ceiling. Invalid
+or degenerate contours, zero or reversing path spans, locally folded or collapsed
+stored faces, insufficient capacity or failed allocations cannot publish a mesh.
+The result is normal editable Henka geometry. This initial constructor does not
+guarantee global separation of distant sweep segments, closed paths, adaptive
+curve sampling, or varying profiles along a path; manual editor authoring
+integration and packaged acceptance are separate gates.
 
 ### Polygon validation during a sculpt stroke
 

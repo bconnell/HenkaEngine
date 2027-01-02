@@ -114,6 +114,9 @@ static void sandbox3d_paint_controls(sandbox3d_state* state,henka_ui_rect viewpo
         const henka_result result = sandbox3d_apply_paint_material(state);
         if (result == HENKA_SUCCESS)
             sandbox3d_set_status(state,false,"Paint applied to base color. Save Asset to persist.");
+        else if (result == HENKA_ERROR_INVALID_STATE &&
+            !sandbox3d_authoring_paint_uses_default_uv0(state->authoring_object))
+            sandbox3d_set_status(state,true,"Atlas paint requires the default material base color to use UV0.");
         else if (result == HENKA_ERROR_INVALID_STATE)
             sandbox3d_set_status(state,true,"Finish previews and use Own Material before applying paint.");
         else sandbox3d_set_statusf(state,true,false,"Paint assignment failed: %s",henka_result_to_string(result));

@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <henka/math.h>
+#include <henka/weather_track.h>
 #include <henka/audio.h>
 #include <henka/camera.h>
 #include <henka/physics.h>
@@ -15,7 +16,8 @@
 #include <henka/scene.h>
 #include <henka/script.h>
 
-#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(37)
+#define HENKA_SCENE_DOCUMENT_FORMAT_VERSION UINT32_C(38)
+#define HENKA_SCENE_DOCUMENT_WEATHER_BINDING_FORMAT_VERSION UINT32_C(38)
 #define HENKA_SCENE_DOCUMENT_MATERIAL_TRIANGLE_FORMAT_VERSION UINT32_C(37)
 #define HENKA_SCENE_DOCUMENT_SPOT_CUTOFF_FORMAT_VERSION UINT32_C(36)
 #define HENKA_SCENE_DOCUMENT_NATIVE_TRIANGLE_FORMAT_VERSION UINT32_C(35)
@@ -508,6 +510,26 @@ henka_result henka_scene_document_set_precipitation(henka_scene_document* docume
     henka_scene_precipitation_desc precipitation);
 henka_result henka_scene_document_get_precipitation(const henka_scene_document* document,
     henka_scene_precipitation_desc* out_precipitation);
+/* Optional project-relative HWTK initial sample. Bind loads and samples
+ * the saved asset at an admitted tick, replacing only authored weather and
+ * the reference, with no implicit clock. Empty path unbinds and keeps weather.
+ * Bound saves/loads require the exact initial weather sample and paused
+ * procedural sky; missing, changed-at-that-tick or invalid assets fail closed. */
+typedef struct henka_scene_document_weather_binding {
+    char relative_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    uint64_t initial_tick;
+} henka_scene_document_weather_binding;
+henka_result henka_scene_document_bind_weather(henka_scene_document* document,
+    const char* project_root,const char* relative_path,uint64_t tick);
+henka_result henka_scene_document_get_weather_binding(const henka_scene_document* document,
+    henka_scene_document_weather_binding* out_binding);
+/* Read a session-owned HWTK snapshot using the same dependency/initial
+ * sample verification as HSCN save/load. No binding or invalid dependency
+ * rejects without touching output. No implicit scene mutation. */
+henka_result henka_scene_document_load_bound_weather_track(const henka_scene_document* document,
+    const char* project_root,henka_weather_track* out_track);
+
+
 /* The authored render settings contain direct lighting and fog values.
  * Value-owned local lights and probe volumes are stored separately; renderer
  * owned textures, shaders, and captured probe resources are not serialized.

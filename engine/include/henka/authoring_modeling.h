@@ -326,6 +326,19 @@ henka_result henka_authoring_mesh_merge_vertices_by_distance(
     size_t* out_survivor_count,
     henka_authoring_modeling_report* out_report);
 
+/* Weld one exact coincident, opposite-wound pair of simple open boundary
+ * loops in a common mesh coordinate frame. Vertex arrays give corresponding
+ * cyclic order; the first side retains its IDs. All interface vertices must
+ * lie on one axis-aligned plane and no other vertex or edge may lie on that
+ * plane; faces must stay on one of the opposite half-spaces. No cap removal,
+ * solid boolean, near-distance snapping, or cross-object append is implied.
+ * Preserves existing face loops, corner UVs, material assignments and mapped
+ * edge hardness/seams; invalid geometry/allocation failure changes nothing. */
+henka_result henka_authoring_mesh_stitch_coincident_boundary_loops(
+    henka_authoring_mesh* mesh,const henka_authoring_vertex_id* first,
+    const henka_authoring_vertex_id* second,size_t count,unsigned int axis,
+    henka_authoring_modeling_report* out_report);
+
 /* Smooths selected vertices toward the average position of their current
  * topological neighbors. All targets are calculated from the source before
  * any position is changed, so a multi-vertex selection is deterministic.

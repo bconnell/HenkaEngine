@@ -471,6 +471,25 @@ try {
     Write-Host "[pass] Documentation truth regression rejected stale HSCN writer version v$staleSceneVersionNumber."
     [System.IO.File]::WriteAllText($sceneArchitecturePath, $sceneArchitectureSource)
 
+    # A newly added conditional format must not share its predecessor's ID.
+    $weatherBindingVersionMatch = [regex]::Match($sceneDocumentHeader,
+        '(?m)^#define\s+HENKA_SCENE_DOCUMENT_WEATHER_BINDING_FORMAT_VERSION\s+UINT32_C\((\d+)\)')
+    if (-not $weatherBindingVersionMatch.Success) {
+        throw "Documentation truth regression could not locate the weather binding format."
+    }
+    $weatherBindingNumber = $weatherBindingVersionMatch.Groups[1]
+    $collisionSceneHeader = $sceneDocumentHeader.Remove($weatherBindingNumber.Index, $weatherBindingNumber.Length).Insert(
+        $weatherBindingNumber.Index, ([int]$weatherBindingNumber.Value - 1).ToString())
+    [System.IO.File]::WriteAllText($sceneDocumentHeaderPath, $collisionSceneHeader)
+    try {
+        if ((Invoke-TruthCheck) -eq 0) {
+            throw "Documentation truth accepted a colliding conditional weather binding format."
+        }
+        Write-Host "[pass] Documentation truth rejected a colliding conditional weather binding format."
+    } finally {
+        [System.IO.File]::WriteAllText($sceneDocumentHeaderPath, $sceneDocumentHeader)
+    }
+
     $platformSupportPath = Join-Path $probeRoot "docs\platform-support.md"
     $platformSupportSource = [System.IO.File]::ReadAllText($platformSupportPath)
     [System.IO.File]::AppendAllText(

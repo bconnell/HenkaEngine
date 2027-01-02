@@ -331,6 +331,28 @@ function Test-ProductInputFrameReady {
         "(?m)^HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=$Record frame=\d+\s*$")
 }
 
+# The requested face projection must belong to the exact F key-down update
+# which successfully rendered, not an earlier queued F or a later heartbeat.
+function Get-ProductFramedProjection {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$LogText,
+        [Parameter(Mandatory = $true)][UInt64]$Record,
+        [Parameter(Mandatory = $true)][string]$ProjectionPattern
+    )
+    $begin = [Regex]::Match($LogText,
+        "(?m)^HENKA_AUTOMATION_DIAGNOSTIC input record=$Record type=key-down button=none release_consumed=0\s*$")
+    $complete = [Regex]::Match($LogText,
+        "(?m)^HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=$Record frame=\d+\s*$")
+    if (-not $begin.Success -or -not $complete.Success -or $complete.Index -lt ($begin.Index + $begin.Length)) {
+        return $null
+    }
+    $frameText = $LogText.Substring($begin.Index + $begin.Length,
+        $complete.Index - $begin.Index - $begin.Length)
+    $matches = [Regex]::Matches($frameText, $ProjectionPattern)
+    if ($matches.Count -ne 1) { return $null }
+    return $matches[0]
+}
+
 function Wait-ProductInputFrameReady {
     param(
         [Parameter(Mandatory = $true)][string]$LogPath,
@@ -944,6 +966,32 @@ try {
         -not (Test-ProductInputFrameReady -LogText $actualInputFrame -Record 181 -ProcessAlive:$true)) {
         throw 'Input-frame admission must require the exact completed product render, not input consumption, unrelated heartbeat, record prefix, other record, or exited process.'
     }
+
+
+    # A slow product may publish the first F projection after the old fixed
+    # 450ms delay, even though F #2 has not begun. Old count-only admission
+    # accepts this while the exact F #2 frame must still reject it.
+    $framedProjectionPattern = 'HENKA_AUTOMATION_DIAGNOSTIC face_projection id=394 status=projected framebuffer_x=(?<x>\d+)'
+    $firstProjection = 'HENKA_AUTOMATION_DIAGNOSTIC face_projection id=394 status=projected framebuffer_x=100'
+    $secondProjection = 'HENKA_AUTOMATION_DIAGNOSTIC face_projection id=394 status=projected framebuffer_x=200'
+    $slowFirstFrame = @(
+        'HENKA_AUTOMATION_DIAGNOSTIC input record=180 type=key-down button=none release_consumed=0'
+        $firstProjection
+        'HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=180 frame=7700'
+    ) -join "`n"
+    $secondPendingFrame = $slowFirstFrame + "`n" +
+        'HENKA_AUTOMATION_DIAGNOSTIC input record=182 type=key-down button=none release_consumed=0' + "`n" +
+        $secondProjection
+    $completedSecondFrame = $secondPendingFrame + "`n" +
+        'HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record=182 frame=7702'
+    $framedMatch = Get-ProductFramedProjection -LogText $completedSecondFrame -Record 182 -ProjectionPattern $framedProjectionPattern
+    if ([Regex]::Matches($slowFirstFrame, $framedProjectionPattern).Count -ne 1 -or
+        $null -ne (Get-ProductFramedProjection -LogText $slowFirstFrame -Record 182 -ProjectionPattern $framedProjectionPattern) -or
+        $null -ne (Get-ProductFramedProjection -LogText $secondPendingFrame -Record 182 -ProjectionPattern $framedProjectionPattern) -or
+        $null -eq $framedMatch -or $framedMatch.Groups['x'].Value -ne '200') {
+        throw 'Reopened face projection must reject the preceding F and the pending F update, and accept only the exact completed target F frame.'
+    }
+    Write-Output '[pass] Reopened-face projection rejects slow prior F and pending target F, accepting only the completed exact target frame.'
 
     Write-Output "[pass] Progress-aware UI waits accept consumed input progress, reject unrelated frame heartbeats, detect stalls, and enforce the hard limit."
     Write-Output "[pass] Startup readiness requires the actual first completed product render; UI setup and unrelated later frames do not satisfy it."
@@ -2721,28 +2769,86 @@ try {
         -Path $stdoutPath -Id "open_asset" -ExpectedAssetOpen $false `
         -SceneObjects $sceneObjectsPanel `
         -FramebufferWidth $framebufferWidth -FramebufferHeight $framebufferHeight
+    $reopenedOffset = Get-FileLengthSafe -Path $stdoutPath
+    $reopenedOpenRelease = [UInt64]([IO.File]::ReadAllLines($automationInputPath).Length + 3)
     Send-HenkaAutomationClick -EventPath $automationInputPath -X $openAssetTarget.X -Y $openAssetTarget.Y
-    if (-not (Wait-FileContains -Path $stdoutPath -Pattern "Native asset document: name=.* action=opened parts=1" -TimeoutMilliseconds 8000)) {
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $reopenedOpenRelease `
+        -Process $capturedProcess.Process -MaximumSeconds 75
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern "Native asset document: name=.* action=opened parts=1" -StartingOffset $reopenedOffset -TimeoutMilliseconds 8000)) {
         throw "The visible native asset reopen did not complete."
     }
-    $reopenedDisclosure = Get-LastMatch `
-        -Path $stdoutPath `
-        -Pattern ("Native authoring disclosure: name=" + [Regex]::Escape($authoringName) + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=28.0 expanded=0\.')
+    $reopenedDisclosurePattern = "Native authoring disclosure: name=" + [Regex]::Escape($authoringName) + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=28.0 expanded=0\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $reopenedDisclosurePattern -StartingOffset $reopenedOffset -TimeoutMilliseconds 5000)) {
+        throw "The reopened native asset did not report its current collapsed authoring disclosure."
+    }
+    # The inspector can have a shorter viewport and a different scroll offset
+    # after reopen. A historical face-control rectangle is not a current target.
+    $reopenedFaceModeInitialMatchCount = Get-LogMatchCount -Path $stdoutPath -Pattern $faceModePattern
+    $reopenedDisclosureOffset = Get-FileLengthSafe -Path $stdoutPath
+    $reopenedDisclosureRelease = [UInt64]([IO.File]::ReadAllLines($automationInputPath).Length + 3)
     Click-LoggedControl `
         -LogPath $stdoutPath `
         -EventPath $automationInputPath `
-        -Pattern ("Native authoring disclosure: name=" + [Regex]::Escape($authoringName) + ' x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=28.0 expanded=0\.') `
+        -Pattern $reopenedDisclosurePattern `
         -XGroup "x" -YGroup "y" -XOffset 100.0 -YOffset 14.0
-    if (-not (Wait-FileContains -Path $stdoutPath -Pattern ("Native authoring disclosure: name=" + [Regex]::Escape($authoringName) + ' .* expanded=1\.') -TimeoutMilliseconds 5000)) {
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $reopenedDisclosureRelease `
+        -Process $capturedProcess.Process -MaximumSeconds 75
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern ("Native authoring disclosure: name=" + [Regex]::Escape($authoringName) + ' .* expanded=1\.') -StartingOffset $reopenedDisclosureOffset -TimeoutMilliseconds 5000)) {
         throw "The visible native authoring disclosure did not expand after reopen."
     }
-    Click-LoggedControl `
-        -LogPath $stdoutPath `
-        -EventPath $automationInputPath `
-        -Pattern ("Native authoring face controls: name=" + [Regex]::Escape($authoringName) + ' face_x=(?<x>[-0-9.]+) face_y=(?<y>[-0-9.]+) width=88.0 height=24.0\.') `
-        -XGroup "x" -YGroup "y"
+    $reopenedFaceMode = Ensure-VisibleDetailsAuthoringControl `
+        -ObjectName $authoringName `
+        -ControlPattern $faceModePattern `
+        -ControlDescription "reopened Face selection controls" `
+        -InitialMatchCount $reopenedFaceModeInitialMatchCount
+    $reopenedModeOffset = Get-FileLengthSafe -Path $stdoutPath
+    $reopenedModeRelease = [UInt64]([IO.File]::ReadAllLines($automationInputPath).Length + 3)
+    Send-HenkaAutomationClick -EventPath $automationInputPath `
+        -X ([double]$reopenedFaceMode.Groups['x'].Value + 12.0) `
+        -Y ([double]$reopenedFaceMode.Groups['y'].Value + 12.0)
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $reopenedModeRelease `
+        -Process $capturedProcess.Process -MaximumSeconds 75
+    $reopenedFaceModeActionPattern = 'Native authoring topology mode: name=' + [Regex]::Escape($authoringName) + ' mode=Face source_state=HENKA_NATIVE_EDITABLE_SOURCE\.'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $reopenedFaceModeActionPattern -StartingOffset $reopenedModeOffset -TimeoutMilliseconds 5000) -or
+        -not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern 'Native authoring edit presentation: entity=\d+ mode=2 ' -StartingOffset $reopenedOffset -TimeoutMilliseconds 5000)) {
+        throw "The current reopened Face mode control did not activate actual native face selection."
+    }
+    # M and other transform operators intentionally retain the active
+    # viewport tool. A direct component pick must use the Select tool rather
+    # than accidentally click a retained Move/Scale/Rotate gizmo or dead zone.
+    $reopenedToolbarPattern = 'HENKA_AUTOMATION_DIAGNOSTIC modeling_toolbar [^\r\n]*? authoring=1 [^\r\n]*? select=(?<x>[-0-9.]+),(?<y>[-0-9.]+),(?<width>[-0-9.]+),(?<height>[-0-9.]+) [^\r\n]*? mode=Face transform=(?<tool>Select|Move|Rotate|Scale)\b'
+    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $reopenedToolbarPattern -StartingOffset $reopenedOffset -TimeoutMilliseconds 5000)) {
+        throw 'The reopened Face editor did not report a current modeling Select tool rectangle.'
+    }
+    $reopenedToolbar = Get-LastMatch -Path $stdoutPath -Pattern $reopenedToolbarPattern
+    $selectX = [double]$reopenedToolbar.Groups['x'].Value
+    $selectY = [double]$reopenedToolbar.Groups['y'].Value
+    $selectWidth = [double]$reopenedToolbar.Groups['width'].Value
+    $selectHeight = [double]$reopenedToolbar.Groups['height'].Value
+    if ($selectWidth -le 0.0 -or $selectHeight -le 0.0 -or $selectX -lt 0.0 -or $selectY -lt 0.0 -or
+        $selectX + $selectWidth -gt $framebufferWidth -or $selectY + $selectHeight -gt $framebufferHeight) {
+        throw 'The current modeling Select tool rectangle is not inside the framebuffer.'
+    }
+    $reopenedSelectOffset = Get-FileLengthSafe -Path $stdoutPath
+    $reopenedSelectRelease = [UInt64]([IO.File]::ReadAllLines($automationInputPath).Length + 3)
+    Send-HenkaAutomationClick -EventPath $automationInputPath `
+        -X ($selectX + $selectWidth * 0.5) -Y ($selectY + $selectHeight * 0.5)
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $reopenedSelectRelease `
+        -Process $capturedProcess.Process -MaximumSeconds 75
+    if ($reopenedToolbar.Groups['tool'].Value -ne 'Select' -and
+        -not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern ($reopenedToolbarPattern -replace 'Select\|Move\|Rotate\|Scale', 'Select') -StartingOffset $reopenedSelectOffset -TimeoutMilliseconds 5000)) {
+        throw 'The actual reopened modeling Select tool click did not leave the previous transform tool.'
+    }
+    $reopenedToolbarAfterSelect = Get-LastMatch -Path $stdoutPath -Pattern $reopenedToolbarPattern
+    if ($reopenedToolbarAfterSelect.Groups['tool'].Value -ne 'Select') {
+        throw 'The reopened Face editor is not in Select tool mode for direct viewport picking.'
+    }
+    # Keep both ordinary F operations, but do not let the second operation
+    # consume a projection from the first one still waiting in the input queue.
+    $firstFrameRelease = [UInt64]([IO.File]::ReadAllLines($automationInputPath).Length + 2)
     Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName "F"
-    Start-Sleep -Milliseconds 450
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $firstFrameRelease `
+        -Process $capturedProcess.Process -MaximumSeconds 75
     $reopenedPickPattern =
         'Native authoring component picked: name=' + [Regex]::Escape($authoringName) +
         ' .* mode=face active=(?<face>\d+) selected=1'
@@ -2750,12 +2856,16 @@ try {
         'HENKA_AUTOMATION_DIAGNOSTIC face_projection id=' + $expectedQuadSphereFaceId +
         ' status=projected .* framebuffer_x=(?<x>[-0-9.]+) framebuffer_y=(?<y>[-0-9.]+)' +
         ' depth=(?<depth>[-0-9.]+) viewport=(?<left>\d+),(?<top>\d+),(?<width>\d+),(?<height>\d+)'
-    $projectionCountBeforeFrame = Get-LogMatchCount -Path $stdoutPath -Pattern $faceProjectionPattern
+    $targetFrameDown = [UInt64]([IO.File]::ReadAllLines($automationInputPath).Length + 1)
+    $targetFrameRelease = [UInt64]($targetFrameDown + 1)
     Send-HenkaAutomationKey -EventPath $automationInputPath -KeyName "F"
-    if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $projectionCountBeforeFrame -Pattern $faceProjectionPattern -TimeoutMilliseconds 5000)) {
-        throw "Henka did not report a fresh product projection for authored face $expectedQuadSphereFaceId after framing it."
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $targetFrameRelease `
+        -Process $capturedProcess.Process -MaximumSeconds 75
+    $faceProjection = Get-ProductFramedProjection -LogText (Read-SharedLogText -Path $stdoutPath) `
+        -Record $targetFrameDown -ProjectionPattern $faceProjectionPattern
+    if ($null -eq $faceProjection) {
+        throw "Henka did not report exactly one fresh product projection for authored face $expectedQuadSphereFaceId within the completed F input frame $targetFrameDown."
     }
-    $faceProjection = Get-LastMatch -Path $stdoutPath -Pattern $faceProjectionPattern
     $reopenedPickX = [double]::Parse($faceProjection.Groups['x'].Value, [Globalization.CultureInfo]::InvariantCulture)
     $reopenedPickY = [double]::Parse($faceProjection.Groups['y'].Value, [Globalization.CultureInfo]::InvariantCulture)
     $projectedViewportLeft = [double]::Parse($faceProjection.Groups['left'].Value, [Globalization.CultureInfo]::InvariantCulture)
@@ -2772,7 +2882,10 @@ try {
     Save-ProbeWindowScreenshot -Handle $capturedProcess.Process.MainWindowHandle -Path (Join-Path $runtimeDirectory 'face-region-material-before-reopen-pick.png')
     $reopenedPickCount = Get-LogMatchCount -Path $stdoutPath -Pattern $reopenedPickPattern
     $reopenedAssignmentCountBeforeTargetClick = Get-LogMatchCount -Path $stdoutPath -Pattern $assignedMaterialStatePattern
+    $reopenedPickRelease = [UInt64]([IO.File]::ReadAllLines($automationInputPath).Length + 3)
     Send-HenkaAutomationClick -EventPath $automationInputPath -X $reopenedPickX -Y $reopenedPickY
+    Wait-ProductInputFrameReady -LogPath $stdoutPath -Record $reopenedPickRelease `
+        -Process $capturedProcess.Process -MaximumSeconds 75
     if (-not (Wait-LogMatchCountIncrease -Path $stdoutPath -InitialCount $reopenedPickCount -Pattern $reopenedPickPattern -TimeoutMilliseconds 5000)) {
         throw "A real viewport click at Henka's current projection did not select the reopened authored face $boundFaceId."
     }

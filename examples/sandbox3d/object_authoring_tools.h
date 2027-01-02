@@ -23,6 +23,8 @@
 #include "sculpt_capture.h"
 typedef struct sandbox3d_authoring_object sandbox3d_authoring_object;
 sandbox3d_paint* sandbox3d_authoring_paint(sandbox3d_authoring_object* object);
+/* The single native paint atlas targets the default material base-color UV0. */
+bool sandbox3d_authoring_paint_uses_default_uv0(const sandbox3d_authoring_object* object);
 
 typedef enum sandbox3d_authoring_selection_mode
 {
@@ -193,6 +195,13 @@ void sandbox3d_authoring_object_mark_scene_geometry_saved(
 /* Recreates the editable owner from the committed HAMS source in an isolated
  * scene candidate. Rendering/ownership publication is transactional; failure
  * does not replace the existing entity mesh. */
+/* Internal candidate editor hydration of a verified derived root.
+ * Call only with the coordinator's admitted root mesh. Does not make
+ * the root an independent authored source or change the canonical HMeta. */
+henka_result sandbox3d_authoring_object_restore_verified_assembly_geometry(
+    henka_engine* engine,henka_scene* scene,henka_entity entity,
+    const char* project_root,const henka_authoring_mesh* verified_mesh,
+    size_t history_steps,sandbox3d_authoring_object** out_object);
 henka_result sandbox3d_authoring_object_restore_scene_geometry(
     henka_engine* engine, henka_scene* scene, henka_entity entity,
     const char* project_root,const henka_scene_document_object* document_object,
@@ -355,6 +364,10 @@ henka_result sandbox3d_authoring_object_set_startup_clip(
 henka_result sandbox3d_authoring_object_discard_clip(sandbox3d_authoring_object* object);
 henka_result sandbox3d_authoring_object_load_clip(sandbox3d_authoring_object* object,const char* path);
 henka_result sandbox3d_authoring_object_save_clip(const sandbox3d_authoring_object* object,const char* path);
+henka_result sandbox3d_authoring_object_add_clip_contact(sandbox3d_authoring_object* object,
+    const henka_skeletal_contact* contact);
+henka_result sandbox3d_authoring_object_remove_clip_contact(sandbox3d_authoring_object* object,
+    uint32_t effector,uint32_t start);
 henka_result sandbox3d_authoring_object_set_clip_duration(sandbox3d_authoring_object* object,uint32_t duration);
 henka_result sandbox3d_authoring_object_record_clip_key(sandbox3d_authoring_object* object,
     uint32_t bone,uint32_t tick,henka_skeletal_interpolation interpolation);
@@ -440,6 +453,15 @@ henka_result sandbox3d_authoring_object_commit_preview(
 henka_result sandbox3d_authoring_object_commit_preview_with_face_selection(
     sandbox3d_authoring_object* object,
     const henka_authoring_face_id* face_ids, size_t face_count);
+/* Commit a preview and switch to an exact sorted vertex result selection,
+ * with selection storage/history admitted before source publication. */
+henka_result sandbox3d_authoring_object_commit_preview_with_vertex_selection(
+    sandbox3d_authoring_object* object,
+    const henka_authoring_vertex_id* vertex_ids, size_t vertex_count);
+/* Commit exact sorted edge result selection and active identity atomically. */
+henka_result sandbox3d_authoring_object_commit_preview_with_edge_selection(
+    sandbox3d_authoring_object* object, const henka_authoring_edge_id* edge_ids,
+    size_t edge_count, henka_authoring_edge_id active_id);
 /* Restores the authoritative source/render/bounds state and discards the
  * active preview without changing history. */
 henka_result sandbox3d_authoring_object_cancel_preview(
@@ -1001,6 +1023,12 @@ henka_result sandbox3d_authoring_object_load_project_with_material(
     const char* project_path,
     const henka_material_asset* material_asset,
     const henka_material* material);
+/* Legacy manifest path semantics are unchanged. The caller supplies the
+ * known project material root; referenced native face slots are resolved
+ * from that root before the staged geometry/scene commit. */
+henka_result sandbox3d_authoring_object_load_project_with_material_root(
+    sandbox3d_authoring_object* object, const char* project_path, const char* material_root,
+    const henka_material_asset* material_asset, const henka_material* material);
 const char* sandbox3d_authoring_object_get_source_path(
     const sandbox3d_authoring_object* object);
 /* Binds the evaluated local bounds to an existing box collider.  The bridge

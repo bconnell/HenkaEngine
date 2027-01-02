@@ -9,6 +9,7 @@
 #include <henka/scene_document.h>
 
 typedef struct sandbox3d_scene_document_bridge sandbox3d_scene_document_bridge;
+typedef struct sandbox3d_assembly_projection sandbox3d_assembly_projection;
 
 /* The bridge borrows the document, scene, and physics world. It owns only a
  * bounded persistent-ID to generation-checked-runtime-handle mapping. */
@@ -25,6 +26,14 @@ henka_result sandbox3d_scene_document_bridge_set_asset_manager(
 henka_result sandbox3d_scene_document_bridge_set_project_assets(
     sandbox3d_scene_document_bridge* bridge, henka_asset_manager* assets,
     const char* project_root);
+/* Borrow an already whole-document-validated active projection. Authored
+ * object records remain untouched; only runtime presentation/body view is
+ * suppressed for source operands. The projection owner outlives the bridge. */
+henka_result sandbox3d_scene_document_bridge_set_assembly_projection(
+    sandbox3d_scene_document_bridge* bridge,const sandbox3d_assembly_projection* projection);
+henka_result sandbox3d_scene_document_bridge_get_runtime_object(
+    const sandbox3d_scene_document_bridge* bridge,henka_scene_document_id id,
+    henka_scene_document_object* out_object);
 void sandbox3d_scene_document_bridge_destroy(
     sandbox3d_scene_document_bridge* bridge);
 size_t sandbox3d_scene_document_bridge_get_binding_count(

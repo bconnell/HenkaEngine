@@ -33,6 +33,7 @@ typedef struct henka_script_state_entry
 struct henka_script_state_store
 {
     size_t count;
+    henka_script_weather_checkpoint weather;
     henka_script_state_entry entries[HENKA_SCRIPT_STATE_MAX_VALUES];
 };
 
@@ -180,6 +181,7 @@ void henka_script_state_store_clear(
     {
         memset(store->entries, 0, sizeof(store->entries));
         store->count = 0U;
+        store->weather=(henka_script_weather_checkpoint){0};
     }
 }
 
@@ -191,7 +193,8 @@ henka_result henka_script_state_store_set(
 {
     size_t index;
     if (store == NULL || !henka_script_state_identity_is_valid(identity) ||
-        key == 0U || !henka_script_state_value_is_valid(value))
+        key == 0U || !henka_script_state_value_is_valid(value) ||
+        (store->weather.relative_path[0]&&state_type_is_host(value.type)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -564,9 +567,51 @@ static henka_result henka_script_state_write_stream(FILE* file, const void* cont
         ? HENKA_SUCCESS : HENKA_ERROR_ASSET_SOURCE;
 }
 
+#define HENKA_WEATHER_CHECKPOINT_FIXED_BYTES (4U+64U+8U+8U+4U+4U+4U)
+static henka_result henka_weather_checkpoint_validate(const henka_script_weather_checkpoint* value)
+{
+    if(!value||!memchr(value->relative_path,0,sizeof(value->relative_path)))return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!value->relative_path[0])
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if(value->sha256[64]!='\0'||!value->ticks_per_second||!value->sub_tick_denominator||
+        value->sub_tick_numerator>=value->sub_tick_denominator)return HENKA_ERROR_INVALID_ARGUMENT;
+    for(size_t i=0;i<64U;++i)
+        if(!((value->sha256[i]>='0'&&value->sha256[i]<='9')||
+             (value->sha256[i]>='A'&&value->sha256[i]<='F')))return HENKA_ERROR_INVALID_ARGUMENT;
+    return henka_persistence_is_canonical_relative_path(value->relative_path)?
+        HENKA_SUCCESS:HENKA_ERROR_INVALID_ARGUMENT;
+}
+henka_result henka_script_state_store_get_weather_checkpoint(
+    const henka_script_state_store* store,henka_script_weather_checkpoint* out)
+{
+    if(!store||!out)return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=store->weather;
+    return HENKA_SUCCESS;
+}
+henka_result henka_script_state_store_set_weather_checkpoint(
+    henka_script_state_store* store,const henka_script_weather_checkpoint* value)
+{
+    if(!store)return HENKA_ERROR_INVALID_ARGUMENT;
+    if(!value) {store->weather=(henka_script_weather_checkpoint){0};return HENKA_SUCCESS;}
+    henka_result r=henka_weather_checkpoint_validate(value);
+    if(r==HENKA_SUCCESS&&state_store_has_host_values(store))r=HENKA_ERROR_INVALID_ARGUMENT;
+    if(r==HENKA_SUCCESS)store->weather=*value;
+    return r;
+}
+
+static bool henka_weather_checkpoint_retained(const henka_script_state_store* previous,
+    const henka_script_state_store* next)
+{
+    const henka_script_weather_checkpoint* a=&previous->weather;
+    const henka_script_weather_checkpoint* b=&next->weather;
+    return !a->relative_path[0]||(strcmp(a->relative_path,b->relative_path)==0&&
+        strcmp(a->sha256,b->sha256)==0&&a->initial_tick==b->initial_tick&&
+        a->ticks_per_second==b->ticks_per_second&&a->sub_tick_denominator==b->sub_tick_denominator);
+}
+
 /* HKS1 payload authority, shared by editor sidecars and restart checkpoints. */
 static henka_result henka_script_state_encode(
-    const henka_script_state_store* store,unsigned char* buffer,size_t capacity,size_t* out_size,bool allow_host_values)
+    const henka_script_state_store* store,unsigned char* buffer,size_t capacity,size_t* out_size,bool allow_host_values,bool allow_weather)
 {
     size_t size;
     if (!store || store->count>HENKA_SCRIPT_STATE_MAX_VALUES ||
@@ -576,7 +621,17 @@ static henka_result henka_script_state_encode(
     const bool host_time=henka_script_state_store_get_host_time_count(store)!=0U;
     const bool host_float64=henka_script_state_store_get_host_float64_count(store)!=0U;
     if((host_time||host_float64)&&!allow_host_values)return HENKA_ERROR_INVALID_ARGUMENT;
-    const uint32_t version=host_float64?HENKA_SCRIPT_STATE_HOST_FLOAT64_FORMAT_VERSION:
+    const bool weather=store->weather.relative_path[0]!=0;
+    if(weather&&(!allow_weather||host_time||host_float64))return HENKA_ERROR_INVALID_ARGUMENT;
+    size_t path_length=0U;
+    if(weather)
+    {
+        henka_result r=henka_weather_checkpoint_validate(&store->weather);
+        if(r!=HENKA_SUCCESS)return r;
+        path_length=strlen(store->weather.relative_path);
+        if(HENKA_WEATHER_CHECKPOINT_FIXED_BYTES+path_length>capacity-size)return HENKA_ERROR_LIMIT;
+    }
+    const uint32_t version=weather?HENKA_SCRIPT_STATE_WEATHER_FORMAT_VERSION:host_float64?HENKA_SCRIPT_STATE_HOST_FLOAT64_FORMAT_VERSION:
         host_time?HENKA_SCRIPT_STATE_HOST_TIME_FORMAT_VERSION:HENKA_SCRIPT_STATE_FORMAT_VERSION;
     henka_script_state_write_u32(buffer+4U,version);
     henka_script_state_write_u32(buffer+8U,(uint32_t)store->count);
@@ -589,26 +644,41 @@ static henka_result henka_script_state_encode(
         henka_script_state_encode_entry(buffer+HENKA_SCRIPT_STATE_HEADER_BYTES+
             index*HENKA_SCRIPT_STATE_RECORD_BYTES,&store->entries[index]);
     }
+    if(weather)
+    {
+        unsigned char* suffix=buffer+size;
+        henka_script_state_write_u32(suffix,(uint32_t)path_length);
+        memcpy(suffix+4U,store->weather.sha256,64U);
+        henka_script_state_write_u64(suffix+68U,store->weather.initial_tick);
+        henka_script_state_write_u64(suffix+76U,store->weather.tick);
+        henka_script_state_write_u32(suffix+84U,store->weather.ticks_per_second);
+        henka_script_state_write_u32(suffix+88U,store->weather.sub_tick_numerator);
+        henka_script_state_write_u32(suffix+92U,store->weather.sub_tick_denominator);
+        memcpy(suffix+HENKA_WEATHER_CHECKPOINT_FIXED_BYTES,store->weather.relative_path,path_length);
+        size+=HENKA_WEATHER_CHECKPOINT_FIXED_BYTES+path_length;
+    }
     *out_size=size;
     return HENKA_SUCCESS;
 }
 
 static henka_result henka_script_state_decode(
-    henka_script_state_store* store,const unsigned char* buffer,size_t size,bool allow_host_values)
+    henka_script_state_store* store,const unsigned char* buffer,size_t size,bool allow_host_values,bool allow_weather)
 {
     size_t expected;
     if(size<HENKA_SCRIPT_STATE_HEADER_BYTES)return HENKA_ERROR_INVALID_ARGUMENT;
     const uint32_t version=henka_script_state_read_u32(buffer+4U);
+    const bool weather=version==HENKA_SCRIPT_STATE_WEATHER_FORMAT_VERSION;
     const bool host_time=version==HENKA_SCRIPT_STATE_HOST_TIME_FORMAT_VERSION;
     const bool host_float64=version==HENKA_SCRIPT_STATE_HOST_FLOAT64_FORMAT_VERSION;
     const henka_script_state_value_type max_type=host_float64?HENKA_SCRIPT_STATE_VALUE_HOST_FLOAT64:
         host_time?HENKA_SCRIPT_STATE_VALUE_HOST_TIME_NS:HENKA_SCRIPT_STATE_VALUE_VEC3;
     if(henka_script_state_read_u32(buffer)!=HENKA_SCRIPT_STATE_MAGIC ||
-        (version!=HENKA_SCRIPT_STATE_FORMAT_VERSION && ((!host_time&&!host_float64)||!allow_host_values)) ||
+        (version!=HENKA_SCRIPT_STATE_FORMAT_VERSION && !(weather&&allow_weather) && ((!host_time&&!host_float64)||!allow_host_values)) ||
         henka_script_state_read_u32(buffer+12U)!=0U)
         return HENKA_ERROR_INVALID_ARGUMENT;
     const uint32_t count=henka_script_state_read_u32(buffer+8U);
-    if (!henka_script_state_size_for_count(count,&expected) || expected!=size)
+    if (!henka_script_state_size_for_count(count,&expected) || expected>size ||
+        (!weather&&expected!=size) || (weather&&size-expected<HENKA_WEATHER_CHECKPOINT_FIXED_BYTES+1U))
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_script_state_store* candidate=NULL;
     henka_result result=henka_script_state_store_create(&candidate);
@@ -628,6 +698,26 @@ static henka_result henka_script_state_decode(
         (host_float64!=(henka_script_state_store_get_host_float64_count(candidate)!=0U) ||
          (!host_float64 && host_time!=(henka_script_state_store_get_host_time_count(candidate)!=0U))))
         result=HENKA_ERROR_INVALID_ARGUMENT;
+    if(result==HENKA_SUCCESS&&weather)
+    {
+        const unsigned char* suffix=buffer+expected;
+        const uint32_t length=henka_script_state_read_u32(suffix);
+        henka_script_weather_checkpoint value={0};
+        if(!length||length>=sizeof(value.relative_path)||size-expected-HENKA_WEATHER_CHECKPOINT_FIXED_BYTES!=length||
+            memchr(suffix+HENKA_WEATHER_CHECKPOINT_FIXED_BYTES,0,length))
+            result=HENKA_ERROR_INVALID_ARGUMENT;
+        else
+        {
+            memcpy(value.relative_path,suffix+HENKA_WEATHER_CHECKPOINT_FIXED_BYTES,length);
+            memcpy(value.sha256,suffix+4U,64U);
+            value.initial_tick=henka_script_state_read_u64(suffix+68U);
+            value.tick=henka_script_state_read_u64(suffix+76U);
+            value.ticks_per_second=henka_script_state_read_u32(suffix+84U);
+            value.sub_tick_numerator=henka_script_state_read_u32(suffix+88U);
+            value.sub_tick_denominator=henka_script_state_read_u32(suffix+92U);
+            result=henka_script_state_store_set_weather_checkpoint(candidate,&value);
+        }
+    }
     if (result==HENKA_SUCCESS && store) *store=*candidate;
     henka_script_state_store_destroy(candidate);
     return result;
@@ -641,7 +731,7 @@ henka_result henka_script_state_store_save_file(
     size_t size=0U;
     if (!store) return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result result=henka_script_state_resolve_path(project_root,relative_path,&path);
-    if (result==HENKA_SUCCESS) result=henka_script_state_encode(store,buffer,sizeof(buffer),&size,false);
+    if (result==HENKA_SUCCESS) result=henka_script_state_encode(store,buffer,sizeof(buffer),&size,false,false);
     if (result==HENKA_SUCCESS)
     {
         const henka_script_state_write_context data={buffer,size};
@@ -706,7 +796,7 @@ henka_result henka_script_state_store_load_file(
     {
         return HENKA_ERROR_UNKNOWN;
     }
-    return henka_script_state_decode(store,buffer,size,false);
+    return henka_script_state_decode(store,buffer,size,false,false);
 }
 
 /* HCP1 envelope: exact identity and one existing HKS1 payload, never flags
@@ -810,7 +900,7 @@ static henka_result henka_checkpoint_decode(henka_script_state_store* store,
         memcmp(buffer+HENKA_CHECKPOINT_HEADER_BYTES,project,p)!=0 ||
         memcmp(buffer+HENKA_CHECKPOINT_HEADER_BYTES+p,scene,n)!=0)
         return HENKA_ERROR_INVALID_ARGUMENT;
-    return henka_script_state_decode(store,buffer+offset,size-offset,false);
+    return henka_script_state_decode(store,buffer+offset,size-offset,false,true);
 }
 
 static henka_result henka_checkpoint_path(const char* root,const char* slot,char** out_path)
@@ -855,11 +945,16 @@ henka_result henka_script_state_checkpoint_save(
     if (result==HENKA_SUCCESS) result=henka_checkpoint_read(path,buffer,sizeof(buffer),&size,&present);
     /* Verify the existing file before replacing it, including all HKS1 records.
      * A caller's identity cannot clobber another project's or scene's slot. */
-    if (result==HENKA_SUCCESS && present) result=henka_checkpoint_decode(NULL,buffer,size,project,p,scene,n);
+    henka_script_state_store* previous=NULL;
+    if(result==HENKA_SUCCESS&&present)result=henka_script_state_store_create(&previous);
+    if(result==HENKA_SUCCESS&&present)result=henka_checkpoint_decode(previous,buffer,size,project,p,scene,n);
+    if(result==HENKA_SUCCESS&&present&&!henka_weather_checkpoint_retained(previous,store))
+        result=HENKA_ERROR_INVALID_STATE;
+    henka_script_state_store_destroy(previous);
     if (result==HENKA_SUCCESS)
     {
         const size_t offset=HENKA_CHECKPOINT_HEADER_BYTES+p+n;
-        result=henka_script_state_encode(store,buffer+offset,sizeof(buffer)-offset,&size,false);
+        result=henka_script_state_encode(store,buffer+offset,sizeof(buffer)-offset,&size,false,true);
         if (result==HENKA_SUCCESS)
         {
             henka_script_state_write_u32(buffer,HENKA_CHECKPOINT_MAGIC);
@@ -1098,7 +1193,7 @@ henka_result henka_script_progress_enable_project_state(henka_script_progress* p
 henka_result henka_script_progress_put_project_state(henka_script_progress* progress,
     const henka_script_state_store* store)
 {
-    if (!progress || !store) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!progress || !store || store->weather.relative_path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
     if (!progress->project_scope_allowed) return HENKA_ERROR_INVALID_STATE;
     henka_script_state_store* candidate=NULL;
     const henka_result result=henka_script_state_store_clone(store,&candidate);
@@ -1113,7 +1208,7 @@ henka_result henka_script_progress_put_project_state(henka_script_progress* prog
 henka_result henka_script_progress_replace_existing_project_state(henka_script_progress* progress,
     const henka_script_state_store* store)
 {
-    if (!progress || !store) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!progress || !store || store->weather.relative_path[0]) return HENKA_ERROR_INVALID_ARGUMENT;
     if (!progress->project_scope_allowed || !progress->project_store) return HENKA_ERROR_INVALID_STATE;
     return henka_script_state_store_commit_candidate(progress->project_store,store);
 }
@@ -1164,7 +1259,7 @@ static henka_result henka_progress_decode_store(const unsigned char* payload,siz
 {
     henka_script_state_store* store=NULL;
     henka_result result=henka_script_state_store_create(&store);
-    if (result==HENKA_SUCCESS) result=henka_script_state_decode(store,payload,length,allow_host_values);
+    if (result==HENKA_SUCCESS) result=henka_script_state_decode(store,payload,length,allow_host_values,!allow_host_values);
     for (size_t j=1U;result==HENKA_SUCCESS && j<store->count;++j)
         if (henka_progress_state_entry_compare(&store->entries[j-1U],&store->entries[j])>=0)
             result=HENKA_ERROR_INVALID_ARGUMENT;
@@ -1324,7 +1419,7 @@ static henka_result henka_progress_encode_store(const henka_script_state_store* 
 {
     henka_script_state_store ordered=*store;
     qsort(ordered.entries,ordered.count,sizeof(ordered.entries[0]),henka_progress_state_entry_compare);
-    return henka_script_state_encode(&ordered,payload,capacity,length,allow_host_values);
+    return henka_script_state_encode(&ordered,payload,capacity,length,allow_host_values,!allow_host_values);
 }
 
 static henka_result henka_progress_write(FILE* file,const void* raw)
@@ -1422,7 +1517,8 @@ henka_result henka_script_progress_save(const henka_script_progress* progress,co
         while (retained<progress->count &&
             strcmp(progress->scenes[retained].path,existing->scenes[i].path)<0) ++retained;
         if (retained==progress->count ||
-            strcmp(progress->scenes[retained].path,existing->scenes[i].path)!=0)
+            strcmp(progress->scenes[retained].path,existing->scenes[i].path)!=0||
+            !henka_weather_checkpoint_retained(existing->scenes[i].store,progress->scenes[retained].store))
             result=HENKA_ERROR_INVALID_STATE;
     }
     if (result==HENKA_SUCCESS)

@@ -266,6 +266,86 @@ static void sandbox3d_camera_test_selected_pivot(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(pivot, remembered)), 0.0f, .0001f);
 }
 
+static bool sandbox3d_camera_test_bounds_inside(const henka_camera* camera,
+    henka_bounds bounds, henka_viewport full, henka_viewport safe, const henka_ui_rect* blocked)
+{
+    float left=100000.0f,right=-100000.0f,top=100000.0f,bottom=-100000.0f;
+    for(size_t i=0U;i<8U;++i)
+    {
+        const henka_vec3 corner={bounds.center.x+((i&1U)?bounds.extents.x:-bounds.extents.x),
+            bounds.center.y+((i&2U)?bounds.extents.y:-bounds.extents.y),
+            bounds.center.z+((i&4U)?bounds.extents.z:-bounds.extents.z)};
+        henka_vec2 p={0};float depth=0.f;
+        if(henka_camera_world_to_screen(camera,full.width,full.height,corner,&p,&depth)!=HENKA_SUCCESS)
+            return false;
+        left=fminf(left,p.x+(float)full.x);right=fmaxf(right,p.x+(float)full.x);
+        top=fminf(top,p.y+(float)full.y);bottom=fmaxf(bottom,p.y+(float)full.y);
+    }
+    return left>=(float)safe.x-.01f&&top>=(float)safe.y-.01f&&
+        right<=(float)(safe.x+safe.width)+.01f&&bottom<=(float)(safe.y+safe.height)+.01f&&
+        (!blocked||right<=blocked->x||left>=blocked->x+blocked->width||
+            bottom<=blocked->y||top>=blocked->y+blocked->height);
+}
+static void sandbox3d_camera_test_aperture_framing(void)
+{
+    const henka_viewport full={302,84,612,620}, safe={302,230,612,474};
+    const henka_bounds cube={{0,.5f,0},{.5f,.5f,.5f}};
+    const henka_vec3 face_center={0,.5f,.5f};
+    henka_camera camera=henka_camera_create_perspective(60.0f*HENKA_DEG_TO_RAD,612.0f/620.0f,.1f,1000.0f);
+    camera.yaw_radians=-1.57079637f;
+    camera.pitch_radians=-.479999989f;
+    camera.position=henka_vec3_subtract(face_center,henka_vec3_scale(henka_camera_get_forward(&camera),1.56266725f));
+    /* Exact product post-orbit camera radius and pitch from the clipped
+     * native screenshot. The measured top lies behind the modeling toolbar. */
+    HENKA_TEST_ASSERT(!sandbox3d_camera_test_bounds_inside(&camera,cube,full,safe,NULL));
+    const float fov=camera.field_of_view_radians,aspect=camera.aspect_ratio;
+    camera.pitch_radians=-.45f;
+    HENKA_TEST_ASSERT(sandbox3d_camera_frame_bounds_in_aperture(&camera,cube,full,safe,NULL));
+    HENKA_TEST_ASSERT(sandbox3d_camera_test_bounds_inside(&camera,cube,full,safe,NULL));
+    HENKA_TEST_ASSERT(camera.field_of_view_radians==fov && camera.aspect_ratio==aspect);
+    const float distance=henka_vec3_length(henka_vec3_subtract(camera.position,cube.center));
+    HENKA_TEST_ASSERT(distance>1.56266725f);
+    HENKA_TEST_ASSERT(henka_camera_orbit_target(&camera,cube.center,0.0f,-.03f));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(camera.position,cube.center)),distance,.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_camera_test_bounds_inside(&camera,cube,full,safe,NULL));
+    henka_vec2 projected;float depth;
+    HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera,full.width,full.height,cube.center,&projected,&depth)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.x,306.0f,.001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.y,310.0f,.001f);
+    /* Selecting a modeling face remains a distinct, legitimate orbit
+     * center. The real startup cube's first face click/wheel motion still
+     * needs to keep its visible whole geometry below the toolbar. */
+    camera.pitch_radians=-.45f;
+    HENKA_TEST_ASSERT(sandbox3d_camera_frame_bounds_in_aperture(&camera,cube,full,safe,NULL));
+    const float face_radius=henka_vec3_length(henka_vec3_subtract(camera.position,face_center));
+    HENKA_TEST_ASSERT(henka_camera_orbit_target(&camera,face_center,0.0f,-.03f));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(camera.position,face_center)),face_radius,.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_camera_test_bounds_inside(&camera,cube,full,safe,NULL));
+
+    const henka_viewport narrow={22,20,344,496}, narrow_safe={22,100,344,416};
+    const henka_ui_rect right_compass={252,112,110,136},left_compass={26,112,110,136};
+    const henka_bounds taller={{12,4,-3},{.6f,2.0f,.5f}};
+    for(size_t i=0U;i<2U;++i)
+    {
+        camera=henka_camera_create_orthographic(8.0f,344.0f/496.0f,.1f,1000.0f);
+        camera.yaw_radians=-1.57079637f;camera.pitch_radians=0.0f;
+        const henka_ui_rect* overlay=i==0U?&right_compass:&left_compass;
+        HENKA_TEST_ASSERT(sandbox3d_camera_frame_bounds_in_aperture(&camera,taller,narrow,narrow_safe,overlay));
+        HENKA_TEST_ASSERT(sandbox3d_camera_test_bounds_inside(&camera,taller,narrow,narrow_safe,overlay));
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(camera.aspect_ratio,344.0f/496.0f,.0001f);
+        HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera,narrow.width,narrow.height,taller.center,&projected,&depth)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.x,172.0f,.001f);
+        HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.y,248.0f,.001f);
+    }
+    const henka_camera unchanged=camera;
+    HENKA_TEST_ASSERT(!sandbox3d_camera_frame_bounds_in_aperture(&camera,taller,narrow,
+        (henka_viewport){22,300,344,216},NULL));
+    HENKA_TEST_ASSERT(henka_camera_equal(&camera,&unchanged));
+    const henka_ui_rect center_cover={170,240,40,60};
+    HENKA_TEST_ASSERT(!sandbox3d_camera_frame_bounds_in_aperture(&camera,taller,narrow,narrow_safe,&center_cover));
+    HENKA_TEST_ASSERT(henka_camera_equal(&camera,&unchanged));
+}
+
 void henka_test_sandbox3d_camera_tools(void)
 {
     henka_bounds content_bounds;
@@ -283,6 +363,7 @@ void henka_test_sandbox3d_camera_tools(void)
 
     sandbox3d_camera_test_click_scroll_focus();
     sandbox3d_camera_test_selected_pivot();
+    sandbox3d_camera_test_aperture_framing();
     sandbox3d_camera_test_zoom_delta();
     sandbox3d_camera_test_zoom_partition();
     sandbox3d_camera_test_scroll_navigation();

@@ -7,6 +7,11 @@
 #include <henka/authoring_mesh.h>
 #include <henka/authoring_morph.h>
 #include <henka/authoring_modeling.h>
+#include <henka/authoring_architecture.h>
+#include <henka/authoring_stairs.h>
+#include <henka/authoring_sweep.h>
+#include <henka/authoring_curbside.h>
+#include <henka/authoring_module_join.h>
 #include <henka/assets.h>
 #include <henka/camera.h>
 #include <henka/character_controller.h>

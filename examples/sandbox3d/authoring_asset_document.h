@@ -5,6 +5,10 @@
 
 #include <henka/engine.h>
 #include <henka/scene.h>
+#include <henka/authoring_stairs.h>
+#include <henka/authoring_architecture.h>
+#include <henka/authoring_sweep.h>
+#include <henka/authoring_curbside.h>
 
 #include "object_authoring_tools.h"
 
@@ -35,7 +39,11 @@ typedef enum sandbox3d_authoring_primitive_kind
     SANDBOX3D_AUTHORING_PRIMITIVE_TREE,
     SANDBOX3D_AUTHORING_PRIMITIVE_GRASS,
     SANDBOX3D_AUTHORING_PRIMITIVE_VESSEL,
-    SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE
+    SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE,
+    SANDBOX3D_AUTHORING_PRIMITIVE_STAIRS = 14,
+    SANDBOX3D_AUTHORING_PRIMITIVE_WALL = 15,
+    SANDBOX3D_AUTHORING_PRIMITIVE_SWEEP = 16,
+    SANDBOX3D_AUTHORING_PRIMITIVE_CURBSIDE = 17
 } sandbox3d_authoring_primitive_kind;
 
 typedef struct sandbox3d_authoring_primitive_desc
@@ -60,6 +68,20 @@ typedef struct sandbox3d_authoring_profile_desc
     uint64_t working_byte_budget;
     bool closed,smooth_sides;
 } sandbox3d_authoring_profile_desc;
+
+/* Borrowed synchronous profile/path inputs. The canonical part persists
+ * editable native geometry, not a second parametric scene representation. */
+typedef struct sandbox3d_authoring_sweep_desc
+{
+    const henka_vec2* profile;
+    size_t profile_count;
+    const henka_vec3* path;
+    size_t path_count;
+    henka_vec3 initial_up;
+    size_t validation_pair_budget;
+    uint64_t working_byte_budget;
+    bool capped, smooth_sides;
+} sandbox3d_authoring_sweep_desc;
 
 /* Creates one bounded editor-owned native asset document. The document begins
  * without geometry; generic editable parts are added by later document
@@ -97,6 +119,18 @@ henka_result sandbox3d_authoring_asset_document_add_profile(
     sandbox3d_authoring_asset_document* document,const char* part_name,
     const sandbox3d_authoring_profile_desc* profile,size_t history_steps,
     size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_document_add_stairs(
+    sandbox3d_authoring_asset_document* document, const char* part_name,
+    const henka_authoring_stairs_desc* desc, size_t history_steps, size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_document_add_wall(
+    sandbox3d_authoring_asset_document* document, const char* part_name,
+    const henka_authoring_wall_desc* desc, size_t history_steps, size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_document_add_sweep(
+    sandbox3d_authoring_asset_document* document, const char* part_name,
+    const sandbox3d_authoring_sweep_desc* desc, size_t history_steps, size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_document_add_curbside(
+    sandbox3d_authoring_asset_document* document, const char* part_name,
+    const henka_authoring_curbside_desc* desc, size_t history_steps, size_t* out_part_index);
 sandbox3d_authoring_object* sandbox3d_authoring_asset_document_get_part(
     sandbox3d_authoring_asset_document* document,
     size_t part_index);

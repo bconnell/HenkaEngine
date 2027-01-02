@@ -756,21 +756,8 @@ henka_result sandbox3d_modeling_operator_begin(
     session->loose_edge_hard = false;
     session->loose_configured = false;
     session->created_component_id = HENKA_AUTHORING_INVALID_ID;
-    if (kind == SANDBOX3D_MODELING_OPERATOR_SPLIT_EDGE)
-    {
-        if (selected_count > SIZE_MAX / 2U)
-        {
-            sandbox3d_modeling_operator_reset(session);
-            return HENKA_ERROR_LIMIT;
-        }
-        result = sandbox3d_authoring_object_reserve_component_selection_capacity(
-            object, selected_count * 2U);
-        if (result != HENKA_SUCCESS)
-        {
-            sandbox3d_modeling_operator_reset(session);
-            return result;
-        }
-    }
+    /* Split result selection may exceed the current edge slots. It is
+     * staged against the grown preview at commit, not on the source. */
     if (kind == SANDBOX3D_MODELING_OPERATOR_INSET ||
         kind == SANDBOX3D_MODELING_OPERATOR_BEVEL ||
         kind == SANDBOX3D_MODELING_OPERATOR_SUBDIVIDE ||
@@ -1208,6 +1195,384 @@ static henka_result sandbox3d_modeling_operator_preview_component_gesture(
     return result;
 }
 
+/* Inset and planar face bevel use the same native face-ring kernel:
+ * one inner vertex, two edges and one face per source corner. Share the
+ * checked private-candidate admission; neither native bounded API changes. */
+static henka_result sandbox3d_modeling_operator_reserve_face_ring(
+    const sandbox3d_modeling_operator_session* session, henka_authoring_mesh* candidate)
+{
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+    size_t corners = 0U, added_edges;
+    for (size_t i = 0U; i < session->selection_count; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(
+            session->source_snapshot, (henka_authoring_face_id)session->selection_ids[i]);
+        if (!face || face->corner_count < 3U) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (!henka_checked_size_add(corners, face->corner_count, &corners))
+            return HENKA_ERROR_LIMIT;
+    }
+    if (!henka_checked_size_multiply(corners, 2U, &added_edges) ||
+        !henka_checked_size_add(counts.vertices, corners, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+        !henka_checked_size_add(counts.faces, corners, &minimum.max_faces))
+        return HENKA_ERROR_LIMIT;
+    if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
+    return henka_authoring_mesh_reserve(candidate, &minimum);
+}
+
+/* Each isolated selected vertex gains exactly one translated vertex and
+ * a loose edge. The native bounded APIs remain unchanged. */
+static henka_result sandbox3d_modeling_operator_reserve_loose_vertex_extrusion(
+    henka_authoring_mesh* candidate, size_t count)
+{
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+    if (!henka_checked_size_add(counts.vertices, count, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, count, &minimum.max_edges))
+        return HENKA_ERROR_LIMIT;
+    return henka_authoring_mesh_reserve(candidate, &minimum);
+}
+
+/* The native single-face extrusion duplicates every source corner,
+ * joins old and new rings with one quad per corner, and creates a cap.
+ * The original face remains only when no incident edge is shared.
+ * The native bounded API is unchanged; reserve the private preview. */
+static henka_result sandbox3d_modeling_operator_reserve_single_face_extrusion(
+    henka_authoring_mesh* candidate, henka_authoring_face_id id)
+{
+    const henka_authoring_face* face = henka_authoring_mesh_get_face(candidate, id);
+    if (!face || face->corner_count < 3U) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+    const size_t corners = face->corner_count;
+    bool replaces_source = false;
+    size_t added_edges, added_faces = corners;
+    for (size_t i = 0U; i < corners; ++i)
+    {
+        const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(candidate, face->edges[i]);
+        if (!edge) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (edge->face_count > 1U) replaces_source = true;
+    }
+    if ((!replaces_source && !henka_checked_size_add(added_faces, 1U, &added_faces)) ||
+        !henka_checked_size_multiply(corners, 2U, &added_edges) ||
+        !henka_checked_size_add(counts.vertices, corners, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+        !henka_checked_size_add(counts.faces, added_faces, &minimum.max_faces))
+        return HENKA_ERROR_LIMIT;
+    if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
+    return henka_authoring_mesh_reserve(candidate, &minimum);
+}
+
+static size_t sandbox3d_modeling_operator_unique_ids(uint32_t* ids, size_t count)
+{
+    qsort(ids, count, sizeof(*ids), sandbox3d_modeling_operator_compare_vertex_id);
+    size_t unique = 0U;
+    for (size_t i = 0U; i < count; ++i)
+        if (unique == 0U || ids[i] != ids[unique - 1U]) ids[unique++] = ids[i];
+    return unique;
+}
+
+/* Poking each selected face creates one center, one radial edge per
+ * source corner and replaces the face with one triangle per corner. */
+static henka_result sandbox3d_modeling_operator_reserve_poke(
+    const sandbox3d_modeling_operator_session* session, henka_authoring_mesh* candidate)
+{
+    size_t corners = 0U;
+    for (size_t i = 0U; i < session->selection_count; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(
+            candidate, (henka_authoring_face_id)session->selection_ids[i]);
+        if (face == NULL || face->corner_count < 3U)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        if (!henka_checked_size_add(corners, face->corner_count, &corners))
+            return HENKA_ERROR_LIMIT;
+    }
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+    if (!henka_checked_size_add(counts.vertices, session->selection_count, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, corners, &minimum.max_edges) ||
+        !henka_checked_size_add(counts.faces, corners - session->selection_count,
+            &minimum.max_faces))
+        return HENKA_ERROR_LIMIT;
+    if (minimum.max_face_corners < 3U) minimum.max_face_corners = 3U;
+    return henka_authoring_mesh_reserve(candidate, &minimum);
+}
+
+/* Rip duplicates one vertex per chosen face. The two corner edges are
+ * replaced; only edges also used by another face remain alongside their
+ * replacement. The native batch requires vertex-disjoint chosen faces. */
+static henka_result sandbox3d_modeling_operator_reserve_vertex_rip(
+    const sandbox3d_modeling_operator_session* session, henka_authoring_mesh* candidate,
+    const henka_authoring_face_id* faces)
+{
+    size_t added_edges=0U;
+    for(size_t i=0U;i<session->selection_count;++i)
+    {
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(candidate,faces[i]);
+        if(face==NULL || face->corner_count<3U) return HENKA_ERROR_INVALID_ARGUMENT;
+        size_t corner=0U;
+        while(corner<face->corner_count && face->vertices[corner]!=session->selection_ids[i])
+            ++corner;
+        if(corner==face->corner_count) return HENKA_ERROR_INVALID_ARGUMENT;
+        const size_t adjacent[2]={corner,corner==0U?face->corner_count-1U:corner-1U};
+        for(size_t j=0U;j<2U;++j)
+        {
+            const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(candidate,face->edges[adjacent[j]]);
+            if(edge==NULL || edge->face_count==0U || edge->face_count>2U)
+                return HENKA_ERROR_INVALID_ARGUMENT;
+            if(edge->face_count==2U && !henka_checked_size_add(added_edges,1U,&added_edges))
+                return HENKA_ERROR_LIMIT;
+        }
+    }
+    const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum=henka_authoring_mesh_get_desc(candidate);
+    if(!henka_checked_size_add(counts.vertices,session->selection_count,&minimum.max_vertices) ||
+       !henka_checked_size_add(counts.edges,added_edges,&minimum.max_edges))
+        return HENKA_ERROR_LIMIT;
+    return henka_authoring_mesh_reserve(candidate,&minimum);
+}
+
+/* Splitting each selected boundary/interior edge adds one midpoint and
+ * one edge. Every incident face gains a corner; aggregate incidences
+ * by logical face ID so connected boundary runs grow precisely. */
+static henka_result sandbox3d_modeling_operator_reserve_edge_split(
+    const sandbox3d_modeling_operator_session* session, henka_authoring_mesh* candidate)
+{
+    size_t slots, bytes, face_count = 0U;
+    if (!henka_checked_size_multiply(session->selection_count,2U,&slots) ||
+        !henka_checked_size_multiply(slots,sizeof(uint32_t),&bytes))
+        return HENKA_ERROR_LIMIT;
+    uint32_t* faces = henka_malloc(bytes);
+    if (faces == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_result result = HENKA_SUCCESS;
+    for (size_t i=0U;i<session->selection_count;++i)
+    {
+        const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(candidate,session->selection_ids[i]);
+        if (edge == NULL || edge->face_count == 0U || edge->face_count > 2U)
+        { result=HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        for (size_t j=0U;j<edge->face_count;++j) faces[face_count++]=edge->faces[j];
+    }
+    qsort(faces,face_count,sizeof(*faces),sandbox3d_modeling_operator_compare_vertex_id);
+    const henka_authoring_mesh_counts counts=henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum=henka_authoring_mesh_get_desc(candidate);
+    if (!henka_checked_size_add(counts.vertices,session->selection_count,&minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges,session->selection_count,&minimum.max_edges))
+    { result=HENKA_ERROR_LIMIT; goto cleanup; }
+    for (size_t i=0U;i<face_count;)
+    {
+        size_t end=i+1U,wanted;
+        while(end<face_count && faces[end]==faces[i])++end;
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(candidate,faces[i]);
+        if (face==NULL) { result=HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        if (!henka_checked_size_add(face->corner_count,end-i,&wanted))
+        { result=HENKA_ERROR_LIMIT; goto cleanup; }
+        if (wanted>minimum.max_face_corners)minimum.max_face_corners=wanted;
+        i=end;
+    }
+    result=henka_authoring_mesh_reserve(candidate,&minimum);
+cleanup:
+    henka_free(faces);
+    return result;
+}
+
+/* The native subdivider splits each unique selected edge once, inserts one
+ * center per selected face and one radial edge per selected corner, and
+ * replaces selected faces with quads. Unselected neighbors retain identity
+ * and gain one corner for every incident split edge. */
+static henka_result sandbox3d_modeling_operator_reserve_subdivision(
+    const sandbox3d_modeling_operator_session* session, henka_authoring_mesh* candidate)
+{
+    size_t corners = 0U, items, bytes;
+    for (size_t i = 0U; i < session->selection_count; ++i)
+    {
+        if (i > 0U && session->selection_ids[i - 1U] >= session->selection_ids[i])
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(
+            candidate, (henka_authoring_face_id)session->selection_ids[i]);
+        if (face == NULL || face->corner_count < 3U)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        if (!henka_checked_size_add(corners, face->corner_count, &corners))
+            return HENKA_ERROR_LIMIT;
+    }
+    if (corners == 0U || !henka_checked_size_multiply(corners, 2U, &items) ||
+        !henka_checked_size_multiply(items, sizeof(uint32_t), &bytes))
+        return HENKA_ERROR_LIMIT;
+    uint32_t* edges = henka_malloc(bytes);
+    if (edges == NULL) return HENKA_ERROR_OUT_OF_MEMORY;
+    uint32_t* neighbors = edges + corners;
+    size_t offset = 0U, neighbor_count = 0U;
+    henka_result result = HENKA_SUCCESS;
+    for (size_t i = 0U; i < session->selection_count; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(
+            candidate, (henka_authoring_face_id)session->selection_ids[i]);
+        for (size_t j = 0U; j < face->corner_count; ++j)
+            edges[offset++] = face->edges[j];
+    }
+    const size_t edge_count = sandbox3d_modeling_operator_unique_ids(edges, corners);
+    for (size_t i = 0U; i < edge_count; ++i)
+    {
+        const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(candidate, edges[i]);
+        if (edge == NULL || edge->face_count == 0U || edge->face_count > 2U)
+        { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        size_t selected_incidents = 0U;
+        for (size_t j = 0U; j < edge->face_count; ++j)
+        {
+            const uint32_t id = edge->faces[j];
+            if (bsearch(&id, session->selection_ids, session->selection_count,
+                        sizeof(id), sandbox3d_modeling_operator_compare_vertex_id))
+                ++selected_incidents;
+        }
+        if (selected_incidents == 0U)
+        { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        if (selected_incidents == 1U && edge->face_count == 2U)
+        {
+            for (size_t j = 0U; j < edge->face_count; ++j)
+            {
+                const uint32_t id = edge->faces[j];
+                if (!bsearch(&id, session->selection_ids, session->selection_count,
+                        sizeof(id), sandbox3d_modeling_operator_compare_vertex_id))
+                    neighbors[neighbor_count++] = id;
+            }
+        }
+    }
+    qsort(neighbors, neighbor_count, sizeof(*neighbors),
+        sandbox3d_modeling_operator_compare_vertex_id);
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+    size_t added_vertices, added_edges;
+    if (!henka_checked_size_add(edge_count, session->selection_count, &added_vertices) ||
+        !henka_checked_size_add(edge_count, corners, &added_edges) ||
+        !henka_checked_size_add(counts.vertices, added_vertices, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+        !henka_checked_size_add(counts.faces, corners - session->selection_count,
+            &minimum.max_faces))
+    { result = HENKA_ERROR_LIMIT; goto cleanup; }
+    if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
+    for (size_t i = 0U; i < neighbor_count;)
+    {
+        size_t end = i + 1U, wanted;
+        while (end < neighbor_count && neighbors[end] == neighbors[i]) ++end;
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(candidate, neighbors[i]);
+        if (face == NULL) { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        if (!henka_checked_size_add(face->corner_count, end - i, &wanted))
+        { result = HENKA_ERROR_LIMIT; goto cleanup; }
+        if (wanted > minimum.max_face_corners) minimum.max_face_corners = wanted;
+        i = end;
+    }
+    result = henka_authoring_mesh_reserve(candidate, &minimum);
+
+cleanup:
+    henka_free(edges);
+    return result;
+}
+
+/* Exact region incidence admission. Cap duplication shares the selected
+ * vertex/edge relation; each boundary vertex supplies one vertical edge
+ * and each boundary edge one quad wall. If a selected face borders the
+ * surrounding surface, the native loop-remap releases old selected-only
+ * interior edges before creating the new cap relation. Otherwise the
+ * original region remains. Only a private preview candidate is grown. */
+static henka_result sandbox3d_modeling_operator_reserve_face_region_extrusion(
+    const sandbox3d_modeling_operator_session* session, henka_authoring_mesh* candidate)
+{
+    size_t corners = 0U, bytes;
+    for (size_t i = 0U; i < session->selection_count; ++i)
+    {
+        /* Canonical component selection is strictly sorted by stable ID. */
+        if (i > 0U && session->selection_ids[i - 1U] >= session->selection_ids[i])
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(
+            candidate, (henka_authoring_face_id)session->selection_ids[i]);
+        if (!face || face->corner_count < 3U) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (!henka_checked_size_add(corners, face->corner_count, &corners))
+            return HENKA_ERROR_LIMIT;
+    }
+    if (corners == 0U || !henka_checked_size_multiply(corners, sizeof(uint32_t), &bytes))
+        return HENKA_ERROR_LIMIT;
+    /* Common roomy meshes need no temporary incidence arrays. */
+    const henka_authoring_mesh_counts available_counts = henka_authoring_mesh_get_counts(candidate);
+    const henka_authoring_mesh_desc available = henka_authoring_mesh_get_desc(candidate);
+    size_t worst_edges, worst_faces;
+    if (available.max_face_corners >= 4U &&
+        available.max_vertices >= available_counts.vertices &&
+        available.max_edges >= available_counts.edges && available.max_faces >= available_counts.faces &&
+        henka_checked_size_multiply(corners, 2U, &worst_edges) &&
+        henka_checked_size_add(corners, session->selection_count, &worst_faces) &&
+        corners <= available.max_vertices - available_counts.vertices &&
+        worst_edges <= available.max_edges - available_counts.edges &&
+        worst_faces <= available.max_faces - available_counts.faces)
+        return HENKA_SUCCESS;
+    uint32_t* vertices = henka_malloc(bytes);
+    uint32_t* edges = henka_malloc(bytes);
+    uint8_t* marked = NULL;
+    henka_result result = HENKA_ERROR_OUT_OF_MEMORY;
+    if (!vertices || !edges) goto cleanup;
+    size_t offset = 0U;
+    for (size_t i = 0U; i < session->selection_count; ++i)
+    {
+        const henka_authoring_face* face = henka_authoring_mesh_get_face(
+            candidate, (henka_authoring_face_id)session->selection_ids[i]);
+        for (size_t j = 0U; j < face->corner_count; ++j)
+        {
+            vertices[offset] = face->vertices[j];
+            edges[offset++] = face->edges[j];
+        }
+    }
+    const size_t vertex_count = sandbox3d_modeling_operator_unique_ids(vertices, corners);
+    const size_t edge_count = sandbox3d_modeling_operator_unique_ids(edges, corners);
+    marked = henka_calloc(vertex_count, sizeof(*marked));
+    if (!marked) goto cleanup;
+    size_t boundary_edges = 0U, boundary_vertices = 0U;
+    bool replaces_region = false;
+    for (size_t i = 0U; i < edge_count; ++i)
+    {
+        const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(candidate, edges[i]);
+        if (!edge || edge->face_count == 0U || edge->face_count > 2U)
+        { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        size_t selected_incidents = 0U;
+        for (size_t j = 0U; j < edge->face_count; ++j)
+        {
+            const uint32_t id = edge->faces[j];
+            if (bsearch(&id, session->selection_ids, session->selection_count,
+                        sizeof(id), sandbox3d_modeling_operator_compare_vertex_id))
+                ++selected_incidents;
+        }
+        if (selected_incidents == 0U) { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+        if (selected_incidents == 2U) continue;
+        replaces_region = replaces_region || edge->face_count > selected_incidents;
+        ++boundary_edges;
+        for (size_t j = 0U; j < 2U; ++j)
+        {
+            const uint32_t id = edge->vertices[j];
+            const uint32_t* found = bsearch(&id, vertices, vertex_count, sizeof(id),
+                sandbox3d_modeling_operator_compare_vertex_id);
+            if (!found) { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+            const size_t slot = (size_t)(found - vertices);
+            if (!marked[slot]) { marked[slot] = 1U; ++boundary_vertices; }
+        }
+    }
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+    size_t added_edges, added_faces = boundary_edges;
+    if (!henka_checked_size_add(replaces_region ? boundary_edges : edge_count,
+            boundary_vertices, &added_edges) ||
+        (!replaces_region && !henka_checked_size_add(added_faces, session->selection_count, &added_faces)) ||
+        !henka_checked_size_add(counts.vertices, vertex_count, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+        !henka_checked_size_add(counts.faces, added_faces, &minimum.max_faces))
+    { result = HENKA_ERROR_LIMIT; goto cleanup; }
+    if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
+    result = henka_authoring_mesh_reserve(candidate, &minimum);
+
+cleanup:
+    henka_free(marked);
+    henka_free(edges);
+    henka_free(vertices);
+    return result;
+}
+
 henka_result sandbox3d_modeling_operator_preview(
     sandbox3d_modeling_operator_session* session,
     float delta,
@@ -1244,6 +1609,7 @@ henka_result sandbox3d_modeling_operator_preview(
     size_t extrude_result_face_count = 0U;
     size_t inset_result_count = 0U;
     size_t fill_result_count = 0U;
+    size_t subdivide_result_count = 0U;
     size_t index;
     float next_amount;
     float applied_amount;
@@ -1646,9 +2012,8 @@ henka_result sandbox3d_modeling_operator_preview(
                 result = HENKA_ERROR_OUT_OF_MEMORY;
             }
         }
-        session->split_first_edge = HENKA_AUTHORING_INVALID_ID;
-        session->split_second_edge = HENKA_AUTHORING_INVALID_ID;
-        session->split_configured = false;
+        if (result == HENKA_SUCCESS)
+            result = sandbox3d_modeling_operator_reserve_edge_split(session,candidate);
         if (result == HENKA_SUCCESS)
         {
             const henka_result chain_result =
@@ -1708,12 +2073,6 @@ henka_result sandbox3d_modeling_operator_preview(
             else
             {
                 result = chain_result;
-            }
-            if (result == HENKA_SUCCESS)
-            {
-                session->split_first_edge = split_first_edges[0U];
-                session->split_second_edge = split_second_edges[0U];
-                session->split_configured = true;
             }
         }
     }
@@ -1775,21 +2134,17 @@ henka_result sandbox3d_modeling_operator_preview(
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_RIP_VERTEX_FACE)
     {
-        size_t rip_result_count = 0U;
-        result = henka_authoring_mesh_rip_vertex_faces(
-            candidate,
-            (const henka_authoring_vertex_id*)session->selection_ids,
-            rip_face_ids,
-            session->selection_count,
-            subdivide_result_vertices,
-            session->selection_count,
-            &rip_result_count,
-            &report);
+        result = sandbox3d_modeling_operator_reserve_vertex_rip(session,candidate,rip_face_ids);
         if (result == HENKA_SUCCESS)
-        {
-            session->subdivide_result_count = rip_result_count;
-            session->created_component_id = (uint32_t)subdivide_result_vertices[0U];
-        }
+            result = henka_authoring_mesh_rip_vertex_faces(
+                candidate,
+                (const henka_authoring_vertex_id*)session->selection_ids,
+                rip_face_ids,
+                session->selection_count,
+                subdivide_result_vertices,
+                session->selection_count,
+                &subdivide_result_count,
+                &report);
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_PROPORTIONAL_MOVE)
@@ -1868,12 +2223,43 @@ henka_result sandbox3d_modeling_operator_preview(
         session->kind == SANDBOX3D_MODELING_OPERATOR_CONNECT)
     {
         henka_authoring_face_id connected_face_id = HENKA_AUTHORING_INVALID_ID;
-        result = henka_authoring_mesh_connect_vertices(
-            candidate,
-            (henka_authoring_vertex_id)session->selection_ids[0U],
-            (henka_authoring_vertex_id)session->selection_ids[1U],
-            &connected_face_id,
-            &report);
+        const henka_authoring_vertex_id first = (henka_authoring_vertex_id)session->selection_ids[0U];
+        const henka_authoring_vertex_id second = (henka_authoring_vertex_id)session->selection_ids[1U];
+        /* A diagonal partitions one source face into two, retaining the
+         * original loop identity and adding at most one edge. An already
+         * present loose diagonal needs no extra edge slot. */
+        henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+        size_t added_edges = 1U;
+        const size_t incident_count = henka_authoring_mesh_get_vertex_edge_count(candidate, first);
+        for (size_t i = 0U; i < incident_count; ++i)
+        {
+            henka_authoring_edge_id id;
+            if (henka_authoring_mesh_get_vertex_edge_at(candidate, first, i, &id) != HENKA_SUCCESS)
+            {
+                result = HENKA_ERROR_INVALID_STATE;
+                break;
+            }
+            const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(candidate, id);
+            if (edge == NULL)
+            {
+                result = HENKA_ERROR_INVALID_STATE;
+                break;
+            }
+            if (edge->vertices[0] == second || edge->vertices[1] == second)
+            {
+                added_edges = 0U;
+                break;
+            }
+        }
+        if (result == HENKA_SUCCESS &&
+            (!henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+             !henka_checked_size_add(counts.faces, 1U, &minimum.max_faces)))
+            result = HENKA_ERROR_LIMIT;
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_reserve(candidate, &minimum);
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_connect_vertices(
+                candidate, first, second, &connected_face_id, &report);
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_TRIANGULATE)
@@ -1909,30 +2295,7 @@ henka_result sandbox3d_modeling_operator_preview(
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_INSET)
     {
-        /* An inset adds one inner vertex, two edges and one face per
-         * source corner. Ring quads also require four-corner storage.
-         * Only the privately owned preview candidate may grow. */
-        henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
-        size_t corners = 0U;
-        size_t added_edges;
-        for (index = 0U; result == HENKA_SUCCESS && index < session->selection_count; ++index)
-        {
-            const henka_authoring_face* face = henka_authoring_mesh_get_face(
-                session->source_snapshot, (henka_authoring_face_id)session->selection_ids[index]);
-            if (face == NULL || face->corner_count < 3U)
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-            else if (!henka_checked_size_add(corners, face->corner_count, &corners))
-                result = HENKA_ERROR_LIMIT;
-        }
-        if (result == HENKA_SUCCESS &&
-            (!henka_checked_size_multiply(corners, 2U, &added_edges) ||
-             !henka_checked_size_add(counts.vertices, corners, &minimum.max_vertices) ||
-             !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
-             !henka_checked_size_add(counts.faces, corners, &minimum.max_faces)))
-            result = HENKA_ERROR_LIMIT;
-        if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
-        if (result == HENKA_SUCCESS)
-            result = henka_authoring_mesh_reserve(candidate, &minimum);
+        result = sandbox3d_modeling_operator_reserve_face_ring(session, candidate);
         if (result == HENKA_SUCCESS)
             result = henka_authoring_mesh_inset_faces(
                 candidate,
@@ -2106,26 +2469,30 @@ henka_result sandbox3d_modeling_operator_preview(
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_POKE)
     {
-        result = henka_authoring_mesh_poke_faces(
-            candidate,
-            (const henka_authoring_face_id*)session->selection_ids,
-            session->selection_count,
-            subdivide_result_vertices,
-            session->selection_count,
-            &session->subdivide_result_count,
-            &report);
+        result = sandbox3d_modeling_operator_reserve_poke(session,candidate);
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_poke_faces(
+                candidate,
+                (const henka_authoring_face_id*)session->selection_ids,
+                session->selection_count,
+                subdivide_result_vertices,
+                session->selection_count,
+                &subdivide_result_count,
+                &report);
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_SUBDIVIDE)
     {
-        result = henka_authoring_mesh_subdivide_faces(
-            candidate,
-            (const henka_authoring_face_id*)session->selection_ids,
-            session->selection_count,
-            subdivide_result_vertices,
-            session->selection_count,
-            &session->subdivide_result_count,
-            &report);
+        result = sandbox3d_modeling_operator_reserve_subdivision(session,candidate);
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_subdivide_faces(
+                candidate,
+                (const henka_authoring_face_id*)session->selection_ids,
+                session->selection_count,
+                subdivide_result_vertices,
+                session->selection_count,
+                &subdivide_result_count,
+                &report);
     }
     if (result == HENKA_SUCCESS && session->kind == SANDBOX3D_MODELING_OPERATOR_BEVEL)
     {
@@ -2152,15 +2519,17 @@ henka_result sandbox3d_modeling_operator_preview(
         }
         else
         {
-            result = henka_authoring_mesh_bevel_faces(
-                candidate,
-                (const henka_authoring_face_id*)session->selection_ids,
-                session->selection_count,
-                applied_amount,
-                bevel_result_faces,
-                session->selection_count,
-                &session->bevel_result_count,
-                &report);
+            result = sandbox3d_modeling_operator_reserve_face_ring(session, candidate);
+            if (result == HENKA_SUCCESS)
+                result = henka_authoring_mesh_bevel_faces(
+                    candidate,
+                    (const henka_authoring_face_id*)session->selection_ids,
+                    session->selection_count,
+                    applied_amount,
+                    bevel_result_faces,
+                    session->selection_count,
+                    &bevel_result_count,
+                    &report);
         }
     }
     if (result == HENKA_SUCCESS &&
@@ -2168,13 +2537,30 @@ henka_result sandbox3d_modeling_operator_preview(
     {
         if (session->selection_count == 1U)
         {
-            result = henka_authoring_mesh_extrude_edge(
-                candidate,
-                (henka_authoring_edge_id)session->selection_ids[0U],
-                applied_amount,
-                &extrude_result_edge,
-                &extrude_result_face,
-                &report);
+            const henka_authoring_edge_id id =
+                (henka_authoring_edge_id)session->selection_ids[0U];
+            const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(candidate, id);
+            if (edge != NULL && edge->face_count == 1U)
+            {
+                /* Boundary extrusion duplicates two endpoints, joins them
+                 * with three edges and one quad. Grow the private candidate
+                 * only; the bounded native operation remains unchanged. */
+                const henka_authoring_mesh_counts candidate_counts = henka_authoring_mesh_get_counts(candidate);
+                henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+                if (!henka_checked_size_add(candidate_counts.vertices, 2U, &minimum.max_vertices) ||
+                    !henka_checked_size_add(candidate_counts.edges, 3U, &minimum.max_edges) ||
+                    !henka_checked_size_add(candidate_counts.faces, 1U, &minimum.max_faces))
+                    result = HENKA_ERROR_LIMIT;
+                else
+                {
+                    if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
+                    result = henka_authoring_mesh_reserve(candidate, &minimum);
+                }
+            }
+            if (result == HENKA_SUCCESS)
+                result = henka_authoring_mesh_extrude_edge(
+                    candidate, id, applied_amount, &extrude_result_edge,
+                    &extrude_result_face, &report);
         }
         else
         {
@@ -2433,13 +2819,16 @@ henka_result sandbox3d_modeling_operator_preview(
                 }
                 if (all_loose)
                 {
-                    result = henka_authoring_mesh_extrude_loose_vertices(
-                        candidate,
-                        (const henka_authoring_vertex_id*)session->selection_ids,
-                        session->selection_count,
-                        direction,
-                        applied_amount,
-                        &report);
+                    result = sandbox3d_modeling_operator_reserve_loose_vertex_extrusion(
+                        candidate, session->selection_count);
+                    if (result == HENKA_SUCCESS)
+                        result = henka_authoring_mesh_extrude_loose_vertices(
+                            candidate,
+                            (const henka_authoring_vertex_id*)session->selection_ids,
+                            session->selection_count,
+                            direction,
+                            applied_amount,
+                            &report);
                 }
                 else if (all_surface)
                 {
@@ -2507,14 +2896,17 @@ henka_result sandbox3d_modeling_operator_preview(
                 if (henka_authoring_mesh_get_vertex_edge_count(
                         session->source_snapshot, vertex_id) == 0U)
                 {
-                    result = henka_authoring_mesh_extrude_loose_vertex(
-                        candidate,
-                        vertex_id,
-                        direction,
-                        applied_amount,
-                        &extrude_result_vertex,
-                        &extrude_result_edge,
-                        &report);
+                    result = sandbox3d_modeling_operator_reserve_loose_vertex_extrusion(
+                        candidate, 1U);
+                    if (result == HENKA_SUCCESS)
+                        result = henka_authoring_mesh_extrude_loose_vertex(
+                            candidate,
+                            vertex_id,
+                            direction,
+                            applied_amount,
+                            &extrude_result_vertex,
+                            &extrude_result_edge,
+                            &report);
                 }
                 else
                 {
@@ -2529,7 +2921,24 @@ henka_result sandbox3d_modeling_operator_preview(
         }
         else if (session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_EDGE)
         {
-            if (session->selection_count == 1U)
+            /* Every supported loose edge is isolated from the other selected
+             * edges. Its translated endpoint pair, three edges and side quad
+             * require this exact private-candidate reserve. */
+            const henka_authoring_mesh_counts candidate_counts = henka_authoring_mesh_get_counts(candidate);
+            henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+            size_t added_vertices, added_edges;
+            if (!henka_checked_size_multiply(session->selection_count, 2U, &added_vertices) ||
+                !henka_checked_size_multiply(session->selection_count, 3U, &added_edges) ||
+                !henka_checked_size_add(candidate_counts.vertices, added_vertices, &minimum.max_vertices) ||
+                !henka_checked_size_add(candidate_counts.edges, added_edges, &minimum.max_edges) ||
+                !henka_checked_size_add(candidate_counts.faces, session->selection_count, &minimum.max_faces))
+                result = HENKA_ERROR_LIMIT;
+            else
+            {
+                if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
+                result = henka_authoring_mesh_reserve(candidate, &minimum);
+            }
+            if (result == HENKA_SUCCESS && session->selection_count == 1U)
             {
                 result = henka_authoring_mesh_extrude_loose_edge(
                     candidate,
@@ -2540,7 +2949,7 @@ henka_result sandbox3d_modeling_operator_preview(
                     &extrude_result_face,
                     &report);
             }
-            else
+            else if (result == HENKA_SUCCESS)
             {
                 result = henka_authoring_mesh_extrude_loose_edges(
                     candidate,
@@ -2553,22 +2962,24 @@ henka_result sandbox3d_modeling_operator_preview(
         }
         else if (session->selection_count == 1U)
         {
-            result = henka_authoring_mesh_extrude_face(
-                candidate,
-                (henka_authoring_face_id)session->selection_ids[0U],
-                applied_amount,
-                &extrude_result_face);
+            const henka_authoring_face_id face_id = (henka_authoring_face_id)session->selection_ids[0U];
+            result = sandbox3d_modeling_operator_reserve_single_face_extrusion(candidate, face_id);
+            if (result == HENKA_SUCCESS)
+                result = henka_authoring_mesh_extrude_face(
+                    candidate, face_id, applied_amount, &extrude_result_face);
         }
         else
         {
-            result = henka_authoring_mesh_extrude_face_region_with_caps(
-                candidate,
-                (const henka_authoring_face_id*)session->selection_ids,
-                session->selection_count,
-                applied_amount,
-                extrude_result_faces,
-                session->selection_count,
-                &report);
+            result = sandbox3d_modeling_operator_reserve_face_region_extrusion(session, candidate);
+            if (result == HENKA_SUCCESS)
+                result = henka_authoring_mesh_extrude_face_region_with_caps(
+                    candidate,
+                    (const henka_authoring_face_id*)session->selection_ids,
+                    session->selection_count,
+                    applied_amount,
+                    extrude_result_faces,
+                    session->selection_count,
+                    &report);
         }
     }
     if (result == HENKA_SUCCESS)
@@ -2602,6 +3013,9 @@ henka_result sandbox3d_modeling_operator_preview(
         session->split_first_edges = split_first_edges;
         session->split_second_edges = split_second_edges;
         session->split_result_count = session->selection_count;
+        session->split_first_edge = split_first_edges[0U];
+        session->split_second_edge = split_second_edges[0U];
+        session->split_configured = true;
         split_vertex_ids = NULL;
         split_first_edges = NULL;
         split_second_edges = NULL;
@@ -2656,12 +3070,15 @@ henka_result sandbox3d_modeling_operator_preview(
     {
         henka_free(session->subdivide_result_vertices);
         session->subdivide_result_vertices = subdivide_result_vertices;
+        session->subdivide_result_count = subdivide_result_count;
         subdivide_result_vertices = NULL;
     }
     if (session->kind == SANDBOX3D_MODELING_OPERATOR_RIP_VERTEX_FACE)
     {
         henka_free(session->subdivide_result_vertices);
         session->subdivide_result_vertices = subdivide_result_vertices;
+        session->subdivide_result_count = subdivide_result_count;
+        session->created_component_id = (uint32_t)subdivide_result_vertices[0U];
         subdivide_result_vertices = NULL;
     }
     if (session->kind == SANDBOX3D_MODELING_OPERATOR_FILL_BOUNDARY_LOOP)
@@ -2676,6 +3093,7 @@ henka_result sandbox3d_modeling_operator_preview(
     {
         henka_free(session->bevel_result_faces);
         session->bevel_result_faces = bevel_result_faces;
+        session->bevel_result_count = bevel_result_count;
         bevel_result_faces = NULL;
     }
     if (session->kind == SANDBOX3D_MODELING_OPERATOR_BEVEL &&
@@ -2812,7 +3230,8 @@ henka_result sandbox3d_modeling_operator_commit(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     if ((session->kind == SANDBOX3D_MODELING_OPERATOR_SUBDIVIDE ||
-         session->kind == SANDBOX3D_MODELING_OPERATOR_POKE) &&
+         session->kind == SANDBOX3D_MODELING_OPERATOR_POKE ||
+         session->kind == SANDBOX3D_MODELING_OPERATOR_RIP_VERTEX_FACE) &&
         (session->subdivide_result_vertices == NULL ||
          session->subdivide_result_count != session->selection_count ||
          session->subdivide_result_count == 0U))
@@ -2852,10 +3271,41 @@ henka_result sandbox3d_modeling_operator_commit(
         henka_free(replacement_ids);
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_INSET)
+    const bool face_extrude = session->kind == SANDBOX3D_MODELING_OPERATOR_EXTRUDE &&
+        session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE;
+    if (session->kind == SANDBOX3D_MODELING_OPERATOR_INSET ||
+        (session->kind == SANDBOX3D_MODELING_OPERATOR_BEVEL &&
+         session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE) || face_extrude)
     {
+        const bool inset = session->kind == SANDBOX3D_MODELING_OPERATOR_INSET;
+        const henka_authoring_face_id* faces = face_extrude ? session->extrude_result_faces :
+            inset ? session->inset_result_faces : session->bevel_result_faces;
+        const size_t count = face_extrude ? session->extrude_result_face_count :
+            inset ? session->inset_result_count : session->bevel_result_count;
         result = sandbox3d_authoring_object_commit_preview_with_face_selection(
-            session->object, session->inset_result_faces, session->inset_result_count);
+            session->object, faces, count);
+        henka_free(replacement_ids);
+        if (result == HENKA_SUCCESS) sandbox3d_modeling_operator_reset(session);
+        return result;
+    }
+    if (session->kind == SANDBOX3D_MODELING_OPERATOR_SUBDIVIDE ||
+        session->kind == SANDBOX3D_MODELING_OPERATOR_POKE ||
+        session->kind == SANDBOX3D_MODELING_OPERATOR_RIP_VERTEX_FACE)
+    {
+        result = sandbox3d_authoring_object_commit_preview_with_vertex_selection(
+            session->object, session->subdivide_result_vertices,
+            session->subdivide_result_count);
+        henka_free(replacement_ids);
+        if (result == HENKA_SUCCESS) sandbox3d_modeling_operator_reset(session);
+        return result;
+    }
+    if (session->kind == SANDBOX3D_MODELING_OPERATOR_SPLIT_EDGE)
+    {
+        const uint32_t active_id = replacement_ids[0U];
+        qsort(replacement_ids,replacement_count,sizeof(*replacement_ids),
+            sandbox3d_modeling_operator_compare_vertex_id);
+        result = sandbox3d_authoring_object_commit_preview_with_edge_selection(
+            session->object,replacement_ids,replacement_count,active_id);
         henka_free(replacement_ids);
         if (result == HENKA_SUCCESS) sandbox3d_modeling_operator_reset(session);
         return result;
@@ -2876,68 +3326,6 @@ henka_result sandbox3d_modeling_operator_commit(
             return result;
         }
     }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_RIP_VERTEX_FACE)
-    {
-        if (session->subdivide_result_vertices == NULL ||
-            session->subdivide_result_count != session->selection_count ||
-            session->subdivide_result_count == 0U)
-        {
-            henka_free(replacement_ids);
-            return HENKA_ERROR_INVALID_ARGUMENT;
-        }
-        sandbox3d_authoring_object_set_selection_mode(
-            session->object, SANDBOX3D_AUTHORING_SELECTION_VERTEX);
-        result = sandbox3d_authoring_object_replace_component_selection(
-            session->object,
-            (const uint32_t*)session->subdivide_result_vertices,
-            session->subdivide_result_count,
-            session->subdivide_result_vertices[0U]);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_free(replacement_ids);
-            return result;
-        }
-    }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_SPLIT_EDGE)
-    {
-        result = sandbox3d_authoring_object_replace_component_selection(
-            session->object, replacement_ids, replacement_count, replacement_ids[0U]);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_free(replacement_ids);
-            return result;
-        }
-    }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_SUBDIVIDE ||
-        session->kind == SANDBOX3D_MODELING_OPERATOR_POKE)
-    {
-        sandbox3d_authoring_object_set_selection_mode(
-            session->object, SANDBOX3D_AUTHORING_SELECTION_VERTEX);
-        result = sandbox3d_authoring_object_replace_component_selection(
-            session->object,
-            (const uint32_t*)session->subdivide_result_vertices,
-            session->subdivide_result_count,
-            session->subdivide_result_vertices[0U]);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_free(replacement_ids);
-            return result;
-        }
-    }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_BEVEL &&
-        session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
-    {
-        result = sandbox3d_authoring_object_replace_component_selection(
-            session->object,
-            (const uint32_t*)session->bevel_result_faces,
-            session->bevel_result_count,
-            session->bevel_result_faces[0U]);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_free(replacement_ids);
-            return result;
-        }
-    }
     if (session->kind == SANDBOX3D_MODELING_OPERATOR_BEVEL &&
         session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX)
     {
@@ -2946,20 +3334,6 @@ henka_result sandbox3d_modeling_operator_commit(
             (const uint32_t*)session->bevel_result_vertices,
             session->bevel_result_vertex_count,
             session->bevel_result_vertices[0U]);
-        if (result != HENKA_SUCCESS)
-        {
-            henka_free(replacement_ids);
-            return result;
-        }
-    }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_EXTRUDE &&
-        session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
-    {
-        result = sandbox3d_authoring_object_replace_component_selection(
-            session->object,
-            (const uint32_t*)session->extrude_result_faces,
-            session->extrude_result_face_count,
-            session->extrude_result_faces[0U]);
         if (result != HENKA_SUCCESS)
         {
             henka_free(replacement_ids);
@@ -2981,17 +3355,10 @@ henka_result sandbox3d_modeling_operator_commit(
             return result;
         }
     }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_SPLIT_EDGE ||
-        session->kind == SANDBOX3D_MODELING_OPERATOR_FLIP_EDGE ||
-        session->kind == SANDBOX3D_MODELING_OPERATOR_SUBDIVIDE ||
-        session->kind == SANDBOX3D_MODELING_OPERATOR_POKE ||
-        (session->kind == SANDBOX3D_MODELING_OPERATOR_EXTRUDE &&
-         session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE) ||
+    if (session->kind == SANDBOX3D_MODELING_OPERATOR_FLIP_EDGE ||
         session->kind == SANDBOX3D_MODELING_OPERATOR_FILL_BOUNDARY_LOOP ||
         (session->kind == SANDBOX3D_MODELING_OPERATOR_BEVEL &&
-         (session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX ||
-          session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)) ||
-        session->kind == SANDBOX3D_MODELING_OPERATOR_RIP_VERTEX_FACE)
+         session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX))
     {
         result = sandbox3d_authoring_object_record_current_selection(session->object);
         if (result != HENKA_SUCCESS)

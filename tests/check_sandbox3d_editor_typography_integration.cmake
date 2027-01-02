@@ -203,7 +203,7 @@ if(utility_switch_start LESS 0 OR settings_start LESS 0 OR settings_end LESS 0 O
 else()
     math(EXPR settings_length "${settings_end} - ${settings_start}")
     string(SUBSTRING "${utility_source}" ${settings_start} ${settings_length} settings_source)
-    string(FIND "${settings_source}" "sandbox3d_utility_settings_layout_build(" settings_layout_position)
+    string(FIND "${settings_source}" "sandbox3d_utility_settings_layout_build_with_track(" settings_layout_position)
     string(FIND "${settings_source}" "sandbox3d_editor_scale_control_layout(" scale_layout_position)
     string(FIND "${settings_source}" "sandbox3d_utility_settings_rect_visible(" scale_visibility_position)
     string(FIND "${settings_source}" "settings_layout.scale_bounds" scale_bounds_position)

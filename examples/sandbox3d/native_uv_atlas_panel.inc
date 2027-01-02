@@ -498,7 +498,7 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
     const bool partial=lines>SANDBOX3D_UV_ATLAS_MAX_LINES;
     if (sandbox3d_details_flow_next_row(state,viewport,24.0f,1U,&row))
         (void)henka_ui_label(state->ui,row.x,row.y+4.0f,0.8f,
-            state->painting?"Drag to paint. TGA exports RGBA.":partial?"Selected face only (atlas draw limit)":preview?"Preview atlas (read only)":
+            state->painting?(partial?"Paint available; selected-face UV guides.":"Drag to paint. TGA exports RGBA."):partial?"Selected face only (atlas draw limit)":preview?"Preview atlas (read only)":
                 state->native_uv_component_mode?"Pick or drag a corner or edge":"Pick or drag a face");
     if (sandbox3d_details_flow_next_row(state,viewport,190.0f,1U,&row) && row.width>=150.0f)
     {
@@ -519,16 +519,17 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
         const bool inside=henka_ui_rect_contains(rect,mouse);
         sandbox3d_observe_rect(state,"atlas_canvas",rect,false);
         henka_ui_interaction_state interaction={0};
+        const bool accepts_input=sandbox3d_uv_atlas_accepts_input(preview,
+            state->modeling_operator.active,partial,state->painting,state->native_uv_component_mode!=0U);
         (void)henka_ui_custom_interaction(state->ui,"native_uv_atlas_canvas",inside,
-            !preview && (!partial || (!state->painting && state->native_uv_component_mode!=0U)) &&
-                !state->modeling_operator.active,&interaction);
+            accepts_input,&interaction);
         const henka_vec2 uv={(mouse.x-rect.x)/rect.width,1-(mouse.y-rect.y)/rect.height};
         henka_authoring_face_id hit=HENKA_AUTHORING_INVALID_ID;
         size_t hit_corner=0U;
         double best=49.0;
         size_t drawn=0;
         bool failed=false;
-        if (state->painting) failed=!sandbox3d_paint_canvas(state,rect,interaction,mouse,inside && !preview && !partial && !state->modeling_operator.active);
+        if (state->painting) failed=!sandbox3d_paint_canvas(state,rect,interaction,mouse,inside && accepts_input);
         for (size_t pass=0;pass<2U && !failed;++pass)
             for (size_t i=0;i<d.max_faces && !failed;++i)
             {
@@ -560,7 +561,7 @@ static void sandbox3d_draw_native_uv_atlas(sandbox3d_state* state,henka_ui_rect 
             }
         if (state->painting)
         {
-            if (failed || partial) (void)henka_ui_label(state->ui,row.x,row.y+size-10,0.8f,"Atlas display budget reached");
+            if (failed) (void)henka_ui_label(state->ui,row.x,row.y+size-10,0.8f,"Atlas display budget reached");
             return;
         }
         sandbox3d_uv_drag* drag=&state->uv_drag;

@@ -241,11 +241,26 @@ For a single executable-backed test, provide an exact regular-expression
 filter:
 
 ```powershell
-.\scripts\test_windows.ps1 -Configuration Debug -TestFilter '^henka_tests$'
+.\scripts\test_windows.ps1 -Configuration Debug -TestFilter '^henka_gizmo_tests$'
 ```
 
 The validation script resolves a unique executable CTest entry to its matching
 CMake target and builds only that target plus its direct build dependencies.
+The complete `henka_tests` executable has two complementary CTest entries:
+`henka_tests` runs every group except object authoring, and
+`henka_sandbox3d_object_authoring_tests` runs that same complete dedicated
+group. This avoids executing the expensive authoring assertions twice during
+the full CTest run. To run the complete executable's registered groups with
+one targeted build, select both entries:
+
+```powershell
+.\scripts\test_windows.ps1 -Configuration Debug -BuildTarget henka_tests -TestFilter '^(henka_tests|henka_sandbox3d_object_authoring_tests)$'
+```
+
+Running the built `henka_tests` executable directly with no arguments still
+runs all groups in their original order in one process. The full CTest suite
+also runs `henka_test_group_partition_tests`, which uses the executable's
+group inventory to verify that the two partitions omit or duplicate no group.
 CTest registrations carry a 300-second per-test timeout, and the normal
 PowerShell validation path also passes that same finite ceiling explicitly.
 Configure/build/test command invocations have an outer command timeout so one

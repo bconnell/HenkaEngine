@@ -11,6 +11,45 @@
 
 #include "../examples/sandbox3d/modeling_selection.h"
 
+static void test_dense_atlas_input(void)
+{
+    /* Both small and large meshes can paint. Partial whole-face hit
+     * testing remains disabled because unseen UV faces are ambiguous. */
+    for (unsigned int partial=0;partial<2;++partial)
+        for (unsigned int painting=0;painting<2;++painting)
+            for (unsigned int component=0;component<2;++component)
+                for (unsigned int preview=0;preview<2;++preview)
+                    for (unsigned int busy=0;busy<2;++busy)
+                    {
+                        const bool expected=!preview && !busy &&
+                            (!partial || painting || component);
+                        HENKA_TEST_ASSERT(sandbox3d_uv_atlas_accepts_input(
+                            preview!=0,busy!=0,partial!=0,painting!=0,component!=0)==expected);
+                    }
+    sandbox3d_paint paint={0};
+    sandbox3d_uv_drag now={.frame=10,.owner=4,.revision=5,
+        .paint_owner=(uintptr_t)&paint,.paint_revision=paint.edit_revision,
+        .hit=0,.rect={0,0,160,160},.start={20,80}}, drag={0};
+    henka_vec2 delta;
+    const bool admitted=sandbox3d_uv_atlas_accepts_input(false,false,true,true,false);
+    HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,
+        (henka_ui_interaction_state){.pressed=true,.active=true,.held=true},
+        admitted,&delta)==SANDBOX3D_UV_IDLE && drag.captured);
+    ++now.frame;
+    HENKA_TEST_ASSERT(sandbox3d_uv_drag_step(&drag,now,
+        (henka_ui_interaction_state){.released=true,.active=true},
+        admitted,&delta)==SANDBOX3D_UV_PICK);
+    const sandbox3d_tile blank=paint.image;
+    sandbox3d_tile painted=blank;
+    HENKA_TEST_ASSERT(sandbox3d_paint_brush(&painted,8,32,8,32,2,0));
+    HENKA_TEST_ASSERT(sandbox3d_paint_commit(&paint,&painted)==HENKA_SUCCESS);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,true));
+    HENKA_TEST_ASSERT(memcmp(&paint.image,&blank,sizeof(blank))==0);
+    HENKA_TEST_ASSERT(sandbox3d_paint_move_history(&paint,false));
+    HENKA_TEST_ASSERT(memcmp(&paint.image,&painted,sizeof(painted))==0);
+    sandbox3d_paint_destroy(&paint);
+}
+
 static void test_uv_drag(void)
 {
     const henka_ui_interaction_state press={.pressed=true,.active=true,.held=true};
@@ -358,6 +397,7 @@ static void test_paint_transactions(void)
 
 void henka_test_sandbox3d_modeling_selection(void)
 {
+    test_dense_atlas_input();
     test_paint_transactions();
     test_paint_radius();
     test_layer_orientation();

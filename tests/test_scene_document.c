@@ -5,6 +5,20 @@
 #include <string.h>
 #include <math.h>
 
+#if defined(_WIN32)
+#include <direct.h>
+#include <process.h>
+#define GLASS_DOC_MKDIR(path) _mkdir(path)
+#define GLASS_DOC_RMDIR(path) _rmdir(path)
+#define GLASS_DOC_PID() _getpid()
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define GLASS_DOC_MKDIR(path) mkdir(path,0700)
+#define GLASS_DOC_RMDIR(path) rmdir(path)
+#define GLASS_DOC_PID() getpid()
+#endif
+
 #include <henka/core.h>
 #include <henka/memory.h>
 #include <henka/camera.h>
@@ -3002,6 +3016,72 @@ mat_doc_done:
 #undef MAT_DOC_CHECK
 }
 
+static bool test_neutral_thin_glass_document(void)
+{
+    const size_t allocations=henka_memory_get_allocation_count();
+    henka_scene_document *doc=NULL,*loaded=NULL,*baseline=NULL;
+    henka_scene_document_object source=henka_scene_document_object_default(),candidate;
+    henka_scene_document_id id=0;
+    const henka_material glass=henka_material_neutral_thin_glass_default();
+    char root[96],path[128];
+    bool ok=false,same=false,owned=false,created_file=false;
+#define GLASS_DOC_CHECK(c) do{if(!(c)){fprintf(stderr,"thin glass document admission line %d: %s\n",__LINE__,#c);goto done;}}while(0)
+    for(unsigned i=0;i<128U;++i)
+    {
+        const int n=snprintf(root,sizeof(root),"thin-glass-hscn-%lu-%u",(unsigned long)GLASS_DOC_PID(),i);
+        GLASS_DOC_CHECK(n>0 && (size_t)n<sizeof(root));
+        if(GLASS_DOC_MKDIR(root)==0){owned=true;break;}
+    }
+    GLASS_DOC_CHECK(owned);
+    {
+        const int n=snprintf(path,sizeof(path),"%s/glass.hscene",root);
+        GLASS_DOC_CHECK(n>0 && (size_t)n<sizeof(path));
+    }
+    GLASS_DOC_CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    GLASS_DOC_CHECK(henka_scene_document_create(&loaded)==HENKA_SUCCESS);
+    GLASS_DOC_CHECK(henka_scene_document_create(&baseline)==HENKA_SUCCESS);
+    source.renderer.material_override=true;
+    source.renderer.material_type=glass.type;
+    source.renderer.base_color=glass.base_color;
+    source.renderer.ior=glass.ior;
+    source.renderer.roughness=glass.roughness;
+    source.renderer.specular_factor=glass.specular_factor;
+    source.renderer.specular_color=glass.specular_color;
+    source.renderer.alpha_mode=glass.alpha_mode;
+    source.renderer.use_lighting=glass.use_lighting;
+    source.renderer.depth_test=glass.depth_test;
+    source.renderer.double_sided=glass.double_sided;
+    source.renderer.cast_shadows=glass.cast_shadows;
+    source.renderer.receive_shadows=glass.receive_shadows;
+    GLASS_DOC_CHECK(henka_scene_document_add_object(doc,&source,&id)==HENKA_SUCCESS);
+    GLASS_DOC_CHECK(henka_scene_document_save_file(doc,root,"glass.hscene")==HENKA_SUCCESS);
+    created_file=true;
+    GLASS_DOC_CHECK(henka_scene_document_load_file(loaded,root,"glass.hscene")==HENKA_SUCCESS);
+    GLASS_DOC_CHECK(henka_scene_document_content_equal(doc,loaded,&same)==HENKA_SUCCESS&&same);
+    GLASS_DOC_CHECK(henka_scene_document_get_object(loaded,id,&source)==HENKA_SUCCESS);
+    GLASS_DOC_CHECK(henka_scene_document_copy(baseline,loaded)==HENKA_SUCCESS);
+    candidate=source;candidate.renderer.roughness=.1f;
+    GLASS_DOC_CHECK(henka_scene_document_set_object(loaded,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=source;candidate.renderer.material_override=false;
+    GLASS_DOC_CHECK(henka_scene_document_set_object(loaded,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=source;candidate.renderer.base_color.x=.5f;
+    GLASS_DOC_CHECK(henka_scene_document_set_object(loaded,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=source;candidate.renderer.material_type=(henka_material_type)999;
+    GLASS_DOC_CHECK(henka_scene_document_set_object(loaded,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    candidate=source;candidate.renderer.texture_override_mask=HENKA_SCENE_DOCUMENT_TEXTURE_OVERRIDE_NORMAL;
+    (void)snprintf(candidate.renderer.normal_texture_path,sizeof(candidate.renderer.normal_texture_path),"normal.tga");
+    GLASS_DOC_CHECK(henka_scene_document_set_object(loaded,&candidate)==HENKA_ERROR_INVALID_ARGUMENT);
+    GLASS_DOC_CHECK(henka_scene_document_content_equal(loaded,baseline,&same)==HENKA_SUCCESS&&same);
+    ok=true;
+done:
+    henka_scene_document_destroy(baseline);henka_scene_document_destroy(loaded);henka_scene_document_destroy(doc);
+    if(created_file && remove(path)!=0)ok=false;
+    if(owned && GLASS_DOC_RMDIR(root)!=0)ok=false;
+    if(ok) puts("Headless neutral thin glass HSCN exact roundtrip and five rejected edits PASS");
+    return ok&&henka_memory_get_allocation_count()==allocations;
+#undef GLASS_DOC_CHECK
+}
+
 static bool test_native_static_mesh_document(void)
 {
     const char* path="test-native-static-mesh.hscene";
@@ -3236,6 +3316,7 @@ int main(void)
     if(!test_scene_document_oriented_box())return 1;
     if(!test_scene_document_hinged_door())return 1;
     if(!test_explicit_material_value_admission())return 1;
+    if(!test_neutral_thin_glass_document())return 1;
     if(!test_native_static_mesh_document())return 1;
     if(!test_scene_document_extended_lights())return 1;
     if(!test_scene_document_spot_cutoff())return 1;

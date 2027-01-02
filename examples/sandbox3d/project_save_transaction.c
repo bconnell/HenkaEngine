@@ -7,6 +7,7 @@
 #include "project_save_transaction.h"
 #include "project_path.h"
 #include "native_scene_metadata.h"
+#include "assembly_root_recipe.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -676,6 +677,12 @@ struct sandbox3d_project_native_geometry_stage
 {
     sandbox3d_native_geometry_generation* generations;
     size_t count;
+    size_t references;
+    sandbox3d_assembly_root_recipe assembly;
+    henka_authoring_mesh* assembly_first;
+    henka_authoring_mesh* assembly_second;
+    char assembly_first_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
+    char assembly_second_path[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
     bool publication_attempted;
     bool retain_files;
     char root[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES];
@@ -687,6 +694,7 @@ void sandbox3d_project_destroy_native_geometry_stage(
     sandbox3d_project_native_geometry_stage* stage)
 {
     if (!stage) return;
+    if (stage->references>1U) {--stage->references;return;}
     if (stage->generations)
     {
         for (size_t i=0; i<stage->count; ++i)
@@ -703,6 +711,9 @@ void sandbox3d_project_destroy_native_geometry_stage(
         }
         henka_free(stage->generations);
     }
+    sandbox3d_assembly_root_recipe_destroy(&stage->assembly);
+    henka_authoring_mesh_destroy(stage->assembly_first);
+    henka_authoring_mesh_destroy(stage->assembly_second);
     henka_free(stage);
 }
 
@@ -771,11 +782,51 @@ bool sandbox3d_project_native_geometry_import_source_supported(
         (suffix[2]=='b' || suffix[2]=='B') && (suffix[3]=='j' || suffix[3]=='J');
 }
 
-henka_result sandbox3d_project_prepare_native_geometry(
+static henka_result sandbox3d_project_assembly_operand(
+    const henka_scene_document* document,const char* root,henka_scene_document_id id,
+    char identity[HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES],henka_authoring_mesh** expected,bool capture)
+{
+    henka_scene_document_object object;
+    henka_result r=henka_scene_document_get_object(document,id,&object);
+    if (r!=HENKA_SUCCESS) return r;
+    if (object.source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
+        object.source.native_metadata_path[0] || (!capture && strcmp(identity,object.source.path)))
+        return HENKA_ERROR_INVALID_STATE;
+    char* path=NULL;bool matches=false;
+    r=henka_path_resolve_confined_file(root,object.source.path,false,&path);
+    if(r==HENKA_SUCCESS && capture)
+    {
+        r=henka_authoring_mesh_load_file_new(path,expected);
+        if(r==HENKA_SUCCESS) memcpy(identity,object.source.path,strlen(object.source.path)+1U);
+    }
+    else if(r==HENKA_SUCCESS)
+    {
+        r=henka_authoring_mesh_matches_file(*expected,path,&matches);
+        if(r==HENKA_SUCCESS && !matches) r=HENKA_ERROR_INVALID_STATE;
+    }
+    henka_free(path);return r;
+}
+
+static henka_result sandbox3d_project_verify_staged_assembly(
+    sandbox3d_project_native_geometry_stage* stage,const henka_scene_document* prepared)
+{
+    if(!stage->assembly.root) return HENKA_SUCCESS;
+    henka_result r=sandbox3d_project_assembly_operand(prepared,stage->root,stage->assembly.first,
+        stage->assembly_first_path,&stage->assembly_first,false);
+    if(r==HENKA_SUCCESS) r=sandbox3d_project_assembly_operand(prepared,stage->root,stage->assembly.second,
+        stage->assembly_second_path,&stage->assembly_second,false);
+    henka_authoring_mesh* evaluated=NULL;
+    if(r==HENKA_SUCCESS) r=sandbox3d_assembly_root_evaluate_saved(prepared,stage->root,&stage->assembly,true,&evaluated);
+    henka_authoring_mesh_destroy(evaluated);
+    return r;
+}
+
+static henka_result sandbox3d_project_prepare_native_geometry_internal(
     const henka_scene_document* candidate_scene,
     const char* project_root, const char* scene_relative_path,
     const char* manifest_relative_path,
     const sandbox3d_project_native_geometry* sources, size_t source_count,
+    bool explicit_assembly,
     henka_scene_document** out_prepared_scene,
     sandbox3d_project_native_geometry_stage** out_stage)
 {
@@ -794,6 +845,7 @@ henka_result sandbox3d_project_prepare_native_geometry(
         (source_count && !sources) || source_count>henka_scene_document_get_object_count(candidate_scene) ||
         source_count>SIZE_MAX/sizeof(sandbox3d_native_geometry_generation))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    if (explicit_assembly && (source_count!=1U || !sources[0].metadata)) return HENKA_ERROR_INVALID_ARGUMENT;
     for (size_t i=0; i<source_count; ++i)
     {
         henka_scene_document_object object;
@@ -805,7 +857,15 @@ henka_result sandbox3d_project_prepare_native_geometry(
             object.sprite2d.enabled || object.tilemap2d.enabled ||
             (object.source.native_metadata_path[0] && !sources[i].metadata))
             return HENKA_ERROR_INVALID_ARGUMENT;
-        if (sources[i].metadata)
+        if (explicit_assembly)
+        {
+            sandbox3d_assembly_root_recipe recipe={0};
+            r=sandbox3d_assembly_root_metadata_read(sources[i].metadata,&recipe);
+            if(r==HENKA_SUCCESS && recipe.root!=sources[i].id) r=HENKA_ERROR_INVALID_STATE;
+            sandbox3d_assembly_root_recipe_destroy(&recipe);
+            if(r!=HENKA_SUCCESS) return r;
+        }
+        else if (sources[i].metadata)
         {
             sandbox3d_native_scene_metadata decoded={0};
             r=sandbox3d_scene_metadata_decode_mesh(sources[i].metadata,sources[i].mesh,&decoded);
@@ -836,6 +896,7 @@ henka_result sandbox3d_project_prepare_native_geometry(
     {
         stage=henka_calloc(1,sizeof(*stage));
         if (!stage) r=HENKA_ERROR_OUT_OF_MEMORY;
+        else stage->references=1U;
     }
     if (r==HENKA_SUCCESS)
     {
@@ -870,6 +931,16 @@ henka_result sandbox3d_project_prepare_native_geometry(
         }
     }
     if (r==HENKA_SUCCESS) r=henka_scene_document_validate(prepared);
+    if (r==HENKA_SUCCESS && explicit_assembly)
+    {
+        r=sandbox3d_assembly_root_metadata_read(sources[0].metadata,&stage->assembly);
+        if(r==HENKA_SUCCESS) r=sandbox3d_project_assembly_operand(prepared,stage->root,stage->assembly.first,
+            stage->assembly_first_path,&stage->assembly_first,true);
+        if(r==HENKA_SUCCESS) r=sandbox3d_project_assembly_operand(prepared,stage->root,stage->assembly.second,
+            stage->assembly_second_path,&stage->assembly_second,true);
+        if(r==HENKA_SUCCESS) r=sandbox3d_project_verify_staged_assembly(stage,prepared);
+    }
+
     if (r==HENKA_SUCCESS)
     {
         *out_prepared_scene=prepared; prepared=NULL;
@@ -881,12 +952,31 @@ henka_result sandbox3d_project_prepare_native_geometry(
     return r;
 }
 
-henka_result sandbox3d_project_publish_native_geometry(
+henka_result sandbox3d_project_prepare_native_geometry(
+    const henka_scene_document* candidate_scene,const char* project_root,
+    const char* scene_relative_path,const char* manifest_relative_path,
+    const sandbox3d_project_native_geometry* sources,size_t source_count,
+    henka_scene_document** out_prepared_scene,sandbox3d_project_native_geometry_stage** out_stage)
+{
+    return sandbox3d_project_prepare_native_geometry_internal(candidate_scene,project_root,
+        scene_relative_path,manifest_relative_path,sources,source_count,false,out_prepared_scene,out_stage);
+}
+henka_result sandbox3d_project_prepare_assembly_geometry(
+    const henka_scene_document* candidate_scene,const char* project_root,
+    const char* scene_relative_path,const char* manifest_relative_path,
+    const sandbox3d_project_native_geometry* source,
+    henka_scene_document** out_prepared_scene,sandbox3d_project_native_geometry_stage** out_stage)
+{
+    return sandbox3d_project_prepare_native_geometry_internal(candidate_scene,project_root,
+        scene_relative_path,manifest_relative_path,source,1U,true,out_prepared_scene,out_stage);
+}
+
+static henka_result sandbox3d_project_verify_native_geometry_stage(
     sandbox3d_project_native_geometry_stage* stage,
     const henka_scene_document* prepared_scene,
-    const henka_settings* candidate_manifest, bool allow_scene_replace)
+    bool require_unpublished)
 {
-    if (!stage || !prepared_scene || !candidate_manifest || stage->publication_attempted)
+    if (!stage || !prepared_scene || (require_unpublished && stage->publication_attempted))
         return HENKA_ERROR_INVALID_ARGUMENT;
     /* Detect mismatched or replaced generations before publication. A scene
      * swap may change the container pointer but not the prepared identities. */
@@ -906,9 +996,54 @@ henka_result sandbox3d_project_publish_native_geometry(
              observed.file_id!=g->metadata_identity.file_id || observed.volume_id!=g->metadata_identity.volume_id))
             return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    stage->publication_attempted=true;
-    return sandbox3d_project_save_transaction_internal(prepared_scene,candidate_manifest,
-        stage->root,stage->scene,stage->manifest,allow_scene_replace,&stage->retain_files);
+    henka_result assembly_verification=sandbox3d_project_verify_staged_assembly(stage,prepared_scene);
+    if(assembly_verification!=HENKA_SUCCESS) return assembly_verification;
+    return HENKA_SUCCESS;
+}
+
+henka_result sandbox3d_project_native_geometry_stage_retain(sandbox3d_project_native_geometry_stage* stage)
+{
+    if (!stage || !stage->references || stage->references==SIZE_MAX) return HENKA_ERROR_INVALID_STATE;
+    ++stage->references;return HENKA_SUCCESS;
+}
+henka_scene_document_id sandbox3d_project_native_geometry_stage_assembly_root(
+    const sandbox3d_project_native_geometry_stage* stage)
+{return stage?stage->assembly.root:0;}
+bool sandbox3d_project_native_geometry_stage_is_pending(const sandbox3d_project_native_geometry_stage* stage)
+{return stage && !stage->publication_attempted;}
+
+henka_result sandbox3d_project_publish_native_geometry_batch(
+    sandbox3d_project_native_geometry_stage* const* stages,size_t count,
+    const henka_scene_document* prepared_scene,const henka_settings* manifest,bool allow_scene_replace)
+{
+    if(!stages || !count || !stages[0] || !prepared_scene || !manifest) return HENKA_ERROR_INVALID_ARGUMENT;
+    for(size_t i=0U;i<count;++i)
+    {
+        const sandbox3d_project_native_geometry_stage* stage=stages[i];
+        if(!stage || strcmp(stage->root,stages[0]->root) || strcmp(stage->scene,stages[0]->scene) ||
+            strcmp(stage->manifest,stages[0]->manifest)) return HENKA_ERROR_INVALID_STATE;
+        for(size_t j=0U;j<i;++j) if(stages[j]==stage) return HENKA_ERROR_INVALID_ARGUMENT;
+        henka_result r=sandbox3d_project_verify_native_geometry_stage(stages[i],prepared_scene,true);
+        if(r!=HENKA_SUCCESS) return r;
+    }
+    bool retain=false;
+    henka_result r=sandbox3d_project_save_transaction_internal(prepared_scene,manifest,
+        stages[0]->root,stages[0]->scene,stages[0]->manifest,allow_scene_replace,&retain);
+    for(size_t i=0U;i<count;++i)
+    {
+        /* A verified rollback leaves every stage retryable. A potentially
+         * referenced generation survives even failed publication. */
+        stages[i]->publication_attempted=r==HENKA_SUCCESS || retain;
+        stages[i]->retain_files=r==HENKA_SUCCESS || retain;
+    }
+    return r;
+}
+
+henka_result sandbox3d_project_publish_native_geometry(
+    sandbox3d_project_native_geometry_stage* stage,const henka_scene_document* prepared_scene,
+    const henka_settings* candidate_manifest,bool allow_scene_replace)
+{
+    return sandbox3d_project_publish_native_geometry_batch(&stage,1U,prepared_scene,candidate_manifest,allow_scene_replace);
 }
 
 henka_result sandbox3d_project_save_native_geometry_transaction(

@@ -313,11 +313,18 @@ function Test-IndependentValidationLanes([string]$Workflow) {
         Where-Object { $_ -match '^Run tests\r?\n' })
     if ($debugTestSteps.Count -ne 1 -or
         $main -notmatch '(?m)^    timeout-minutes: 75\r?$' -or
-        $debugTestSteps[0] -notmatch '(?m)^        timeout-minutes: 37\r?$' -or
+        $debugTestSteps[0] -notmatch '(?m)^        timeout-minutes: 42\r?$' -or
         $debugTestSteps[0] -match '(?m)^        (if|continue-on-error):' -or
-        $debugTestSteps[0] -notmatch '(?m)^          \.\\scripts\\test_windows\.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2100\r?$') {
+        $debugTestSteps[0] -notmatch '(?m)^        id: debug_ctest\r?$' -or
+        $debugTestSteps[0] -notmatch '(?m)^          \.\\scripts\\test_windows\.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2400 -CTestEvidenceDirectory \$evidence\r?$') {
         return $false
     }
+    $debugEvidence = @([regex]::Split($main, '(?m)^      - name: ') |
+        Where-Object { $_ -match '^Preserve Debug CTest attempt evidence\r?\n' })
+    if ($debugEvidence.Count -ne 1 -or
+        $debugEvidence[0] -notmatch '(?m)^        if: \(success\(\) \|\| failure\(\)\) && steps\.debug_ctest\.outputs\.root != ''''\r?$' -or
+        !$debugEvidence[0].Contains('path: ${{ steps.debug_ctest.outputs.root }}/*') -or
+        !$debugEvidence[0].Contains('if-no-files-found: error')) { return $false }
     $required = @(
         @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -NonInteractive -ContractOnly' },
         @{ Body = $main; Text = 'check_packaged_sandbox3d_windows.ps1 -ProductStartupPrimitiveOnly' },
@@ -329,6 +336,10 @@ function Test-IndependentValidationLanes([string]$Workflow) {
         @{ Body = $model; Text = 'setup_windows_software_opengl.ps1 -TargetDirectory' },
         @{ Body = $model; Text = 'test_visible_native_modeling_windows.ps1 -OutputDirectory $output -BaselineOnly' },
         @{ Body = $model; Text = 'test_visible_native_modeling_windows.ps1 -OutputDirectory $output -FocusedModeling' },
+        @{ Body = $model; Text = 'runtime-*/*.png' },
+        @{ Body = $model; Text = 'runtime-*/stdout.log' },
+        @{ Body = $model; Text = 'runtime-*/stderr.log' },
+        @{ Body = $model; Text = 'runtime-*/automation-input.events' },
         @{ Body = $model; Text = 'test_packaged_smoke_progress_windows.ps1' },
         @{ Body = $model; Text = 'soak_packaged_sandbox3d_windows.ps1 -Iterations 10 -NoProgressTimeoutMilliseconds 90000 -HardTimeoutMilliseconds 120000' },
         @{ Body = $runtime; Text = 'build_windows.ps1 -Configuration Debug -BuildTarget henka_sandbox3d -ValidationBuild' },
@@ -365,14 +376,18 @@ function Test-IndependentValidationLanes([string]$Workflow) {
     return $true
 }
 if (-not (Test-IndependentValidationLanes $windowsCiWorkflowText) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2100','-CommandTimeoutSeconds 1680'))) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2100','-SkipBuild -CommandTimeoutSeconds 2100'))) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2100','-CommandTimeoutSeconds 2100 -PerTestTimeoutSeconds 600'))) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2100','-CommandTimeoutSeconds 2100 -TestFilter renderer'))) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('        timeout-minutes: 37','        timeout-minutes: 35'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2400','-CommandTimeoutSeconds 1680'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2400','-SkipBuild -CommandTimeoutSeconds 2400'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2400','-CommandTimeoutSeconds 2400 -PerTestTimeoutSeconds 600'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2400','-CommandTimeoutSeconds 2400 -TestFilter renderer'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('        timeout-minutes: 42','        timeout-minutes: 35'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace(' -CTestEvidenceDirectory $evidence',''))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('Preserve Debug CTest attempt evidence','Discard Debug CTest attempt evidence'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('    timeout-minutes: 75','    timeout-minutes: 76'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-modeling-soak:', '  optional-modeling:'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-runtime-smoke-stress:', '  optional-runtime:'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('runtime-*/stdout.log', 'runtime-*/missing.log'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('runtime-*/automation-input.events', 'runtime-*/missing.events'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-Iterations 10 -NoProgressTimeoutMilliseconds', '-Iterations 1 -NoProgressTimeoutMilliseconds'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('test_external_game_template_windows.ps1 -NoLocalProviders', 'test_external_game_template_windows.ps1'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  external-consumer-templates:', "  external-consumer-templates:`n    if: false")))) {

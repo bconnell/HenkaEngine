@@ -4,6 +4,9 @@
 #include <henka/authoring_sculpt.h>
 #include <henka/memory.h>
 #include <time.h>
+#include <float.h>
+#include <string.h>
+#include "../engine/src/core/memory_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -426,6 +429,144 @@ static bool test_solidify(void)
     CHECK(henka_authoring_mesh_get_counts(source).faces==6U);
     henka_authoring_mesh_destroy(out);
     henka_authoring_mesh_destroy(source);
+    return true;
+}
+
+static bool test_solidify_uv_density(void)
+{
+    const size_t baseline=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc d={64U,128U,64U,8U};
+    henka_authoring_mesh* source=NULL,*out=NULL,*loaded=NULL;
+    CHECK(henka_authoring_mesh_create_plane(&d,4.0f,2.0f,&source)==HENKA_SUCCESS);
+    henka_authoring_face_id face;
+    CHECK(henka_authoring_mesh_get_face_id_at(source,0U,&face)==HENKA_SUCCESS);
+    henka_vec2 original[4];
+    for(size_t i=0U;i<4U;++i)
+    {
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(source,face);
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(source,f->vertices[i])->position;
+        /* Offset and rotate the chart; uniform density is 2 UV units/m. */
+        original[i]=(henka_vec2){10.0f+2.0f*p.z,-7.0f-2.0f*p.x};
+        CHECK(henka_authoring_mesh_set_face_corner_uv(source,face,i,original[i])==HENKA_SUCCESS);
+    }
+    henka_authoring_material_slot_id material,got;
+    CHECK(henka_authoring_mesh_set_face_material_region(source,face,19U)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_add_material_slot(source,"materials/solidify-test.hmat",&material)==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_set_region_material_slot(source,19U,material)==HENKA_SUCCESS);
+    henka_authoring_modifier m={0};
+    m.type=HENKA_AUTHORING_MODIFIER_SOLIDIFY;m.enabled=true;m.amount=.25f;
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1U,&out,NULL)==HENKA_SUCCESS);
+    CHECK(check_surface(out,8U,12U,6U,0U));
+    CHECK(memcmp(henka_authoring_mesh_get_face(source,face)->uvs,original,sizeof(original))==0);
+    CHECK(memcmp(henka_authoring_mesh_get_face(out,face)->uvs,original,sizeof(original))==0);
+    CHECK(henka_authoring_mesh_get_region_material_slot(out,19U,&got)==HENKA_SUCCESS && got==material);
+    size_t walls=0U,backs=0U;
+    for(size_t i=0U;i<d.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if(henka_authoring_mesh_get_face_id_at(out,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(out,id);
+        CHECK(f->material_region==19U && f->corner_count==4U);
+        if(id==face) continue;
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(out,f->vertices[0])->position;
+        const henka_vec3 q=henka_authoring_mesh_get_vertex(out,f->vertices[1])->position;
+        const henka_vec3 r=henka_authoring_mesh_get_vertex(out,f->vertices[2])->position;
+        if(p.y==r.y)
+        {
+            ++backs;
+            CHECK(p.y==-.25f);
+            for(size_t j=0U;j<4U;++j)
+            {
+                const henka_vec3 v=henka_authoring_mesh_get_vertex(out,f->vertices[j])->position;
+                CHECK(f->uvs[j].x==10.0f+2.0f*v.z && f->uvs[j].y==-7.0f-2.0f*v.x);
+            }
+            continue;
+        }
+        ++walls;
+        CHECK(p.y==0.0f && q.y==0.0f && r.y==-.25f);
+        const float edge=henka_vec3_length(henka_vec3_subtract(q,p));
+        const float uv_edge=hypotf(f->uvs[1].x-f->uvs[0].x,f->uvs[1].y-f->uvs[0].y);
+        const float uv_depth=hypotf(f->uvs[3].x-f->uvs[0].x,f->uvs[3].y-f->uvs[0].y);
+        printf("Solidify source edge %.2f m, UV %.3f, thickness %.2f m, UV %.3f\n",
+            (double)edge,(double)uv_edge,(double)m.amount,(double)uv_depth);
+        CHECK(fabsf(uv_edge-2.0f*edge)<1e-5f && fabsf(uv_depth-.5f)<1e-5f);
+        CHECK(f->uvs[0].x==10.0f+2.0f*p.z && f->uvs[0].y==-7.0f-2.0f*p.x);
+        CHECK(f->uvs[1].x==10.0f+2.0f*q.z && f->uvs[1].y==-7.0f-2.0f*q.x);
+        const double du=(double)f->uvs[1].x-f->uvs[0].x,dv=(double)f->uvs[1].y-f->uvs[0].y;
+        const double hu=(double)f->uvs[3].x-f->uvs[0].x,hv=(double)f->uvs[3].y-f->uvs[0].y;
+        CHECK(fabs(du*hu+dv*hv)<1e-6 && du*hv-dv*hu>0.0);
+    }
+    CHECK(walls==4U && backs==1U);
+    CHECK(henka_authoring_mesh_save_file_new(out,"solidify-uv-test.hams")==HENKA_SUCCESS);
+    CHECK(henka_authoring_mesh_load_file_new("solidify-uv-test.hams",&loaded)==HENKA_SUCCESS);
+    CHECK(remove("solidify-uv-test.hams")==0);
+    CHECK(henka_authoring_mesh_get_region_material_slot(loaded,19U,&got)==HENKA_SUCCESS && got==material);
+    for(size_t i=0U;i<d.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if(henka_authoring_mesh_get_face_id_at(out,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* a=henka_authoring_mesh_get_face(out,id);
+        const henka_authoring_face* b=henka_authoring_mesh_get_face(loaded,id);
+        CHECK(b && a->material_region==b->material_region && a->corner_count==b->corner_count &&
+            memcmp(a->uvs,b->uvs,a->corner_count*sizeof(*a->uvs))==0);
+    }
+    henka_authoring_mesh_destroy(loaded);henka_authoring_mesh_destroy(out);out=NULL;
+    /* All source UVs coincide: side charts alone use metre-space fallback. */
+    for(size_t i=0U;i<4U;++i)
+        CHECK(henka_authoring_mesh_set_face_corner_uv(source,face,i,(henka_vec2){3,3})==HENKA_SUCCESS);
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1U,&out,NULL)==HENKA_SUCCESS);
+    for(size_t i=0U;i<d.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if(henka_authoring_mesh_get_face_id_at(out,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(out,id);
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(out,f->vertices[0])->position;
+        const henka_vec3 q=henka_authoring_mesh_get_vertex(out,f->vertices[1])->position;
+        const henka_vec3 r=henka_authoring_mesh_get_vertex(out,f->vertices[2])->position;
+        if(p.y==r.y)
+        {
+            for(size_t j=0U;j<4U;++j) CHECK(f->uvs[j].x==3.0f && f->uvs[j].y==3.0f);
+        }
+        else
+        {
+            CHECK(fabsf(hypotf(f->uvs[1].x-f->uvs[0].x,f->uvs[1].y-f->uvs[0].y)-
+                henka_vec3_length(henka_vec3_subtract(q,p)))<1e-5f);
+            CHECK(fabsf(hypotf(f->uvs[3].x-f->uvs[0].x,f->uvs[3].y-f->uvs[0].y)-.25f)<1e-5f);
+        }
+    }
+    henka_authoring_mesh_destroy(out);out=NULL;
+    /* Thickness chart extension cannot be stored on a far translated
+     * binary32 UV chart. Fail rather than publish collapsed wall geometry. */
+    henka_vec2 far_uv[4];
+    for(size_t i=0U;i<4U;++i)
+    {
+        const henka_authoring_face* f=henka_authoring_mesh_get_face(source,face);
+        const henka_vec3 p=henka_authoring_mesh_get_vertex(source,f->vertices[i])->position;
+        far_uv[i]=(henka_vec2){1e8f+8.0f*p.x,1e8f+8.0f*p.z};
+        CHECK(henka_authoring_mesh_set_face_corner_uv(source,face,i,far_uv[i])==HENKA_SUCCESS);
+    }
+    CHECK(henka_authoring_modifier_stack_evaluate(source,&m,1U,&out,NULL)==HENKA_ERROR_LIMIT && out==NULL);
+    CHECK(memcmp(henka_authoring_mesh_get_face(source,face)->uvs,far_uv,sizeof(far_uv))==0);
+    CHECK(henka_authoring_mesh_get_counts(source).faces==1U);
+    /* Restore a valid chart and fail every actual allocation checkpoint. */
+    for(size_t i=0U;i<4U;++i)
+        CHECK(henka_authoring_mesh_set_face_corner_uv(source,face,i,original[i])==HENKA_SUCCESS);
+    const size_t owning_source=henka_memory_get_allocation_count();
+    size_t failure=0U;
+    for(;failure<1024U;++failure)
+    {
+        henka_memory_test_fail_after(failure);
+        const henka_result result=henka_authoring_modifier_stack_evaluate(source,&m,1U,&out,NULL);
+        henka_memory_test_disable_failures();
+        if(result==HENKA_SUCCESS) {CHECK(out!=NULL);henka_authoring_mesh_destroy(out);break;}
+        CHECK(result==HENKA_ERROR_OUT_OF_MEMORY && out==NULL);
+        CHECK(memcmp(henka_authoring_mesh_get_face(source,face)->uvs,original,sizeof(original))==0);
+        CHECK(henka_memory_get_allocation_count()==owning_source);
+    }
+    CHECK(failure>0U && failure<1024U && henka_memory_get_allocation_count()==owning_source);
+    printf("Solidify density rollback: %zu allocation checkpoints\n",failure);
+    henka_authoring_mesh_destroy(source);
+    CHECK(henka_memory_get_allocation_count()==baseline);
     return true;
 }
 
@@ -943,7 +1084,7 @@ static bool test_modeling_workload(unsigned levels)
 
 int main(void)
 {
-    return test_modeling_workload(0) && test_modeling_workload(4) && test_modeling_workload(5) &&
+    return test_solidify_uv_density() && test_modeling_workload(0) && test_modeling_workload(4) && test_modeling_workload(5) &&
         test_retopology_duplicate_diagonal() && test_retopology_fan() && test_array_admission() && test_retriangulate() && test_refine_shared_seam() && test_duplicate() && test_weld() && test_polygon_twist() && test_deformation() &&
         test_triangle_modifiers() && test_subdivision() && test_solidify() && test_boolean() && test_recipe() && test_recipe_edits()?EXIT_SUCCESS:EXIT_FAILURE;
 }

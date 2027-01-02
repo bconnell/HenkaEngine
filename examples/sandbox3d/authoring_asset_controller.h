@@ -55,6 +55,19 @@ henka_result sandbox3d_authoring_asset_controller_add_primitive(
 henka_result sandbox3d_authoring_asset_controller_add_profile(
     sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
     const char* asset_name,const sandbox3d_authoring_profile_desc* profile,size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_controller_add_stairs(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_stairs_desc* desc,size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_controller_add_wall(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_wall_desc* desc,size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_controller_add_sweep(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const sandbox3d_authoring_sweep_desc* desc,size_t* out_part_index);
+henka_result sandbox3d_authoring_asset_controller_add_curbside(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_curbside_desc* desc,size_t* out_part_index);
+
 henka_result sandbox3d_authoring_asset_controller_save(
     sandbox3d_authoring_asset_controller* controller,
     henka_engine* engine);

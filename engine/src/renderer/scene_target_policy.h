@@ -17,6 +17,12 @@ bool henka_opengl_scene_target_should_use_hdr(
     bool hdr_requested,
     const henka_opengl_scene_target_policy* policy);
 
+/* A retained bloom allocation with stale dimensions is not a valid
+ * source/destination pair for current HDR extraction/presentation. */
+bool henka_opengl_scene_target_should_use_bloom(
+    bool bloom_requested,
+    const henka_opengl_scene_target_policy* policy);
+
 bool henka_opengl_scene_target_requires_sync(
     const henka_opengl_scene_target_policy* policy);
 

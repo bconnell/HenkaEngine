@@ -98,6 +98,38 @@ static bool clip_unpack(const char* text,henka_skeletal_key* key)
     return henka_skeleton_transform_valid(key->local);
 }
 
+/* Fixed-width binary32 contact fields; exact rig and clip clock are
+ * already owned by the containing clip. */
+#define CONTACT_BYTES 64U
+static void contact_pack(const henka_skeletal_contact* c,char text[CONTACT_BYTES+1U])
+{
+    const uint32_t w[]={c->root,c->effector,c->start,c->end,
+        clip_bits(c->sole.x),clip_bits(c->sole.y),clip_bits(c->sole.z),clip_bits(c->weight)};
+    for (size_t i=0;i<8U;++i) clip_hex(text+i*8U,w[i]);
+    text[CONTACT_BYTES]=0;
+}
+static bool contact_unpack(const char* text,henka_skeletal_contact* c)
+{
+    if (!text || strlen(text)!=CONTACT_BYTES) return false;
+    uint32_t w[8]={0};
+    for (size_t i=0;i<8U;++i) if (!clip_unhex(text+i*8U,&w[i])) return false;
+    *c=(henka_skeletal_contact){w[0],w[1],w[2],w[3],
+        {clip_float(w[4]),clip_float(w[5]),clip_float(w[6])},clip_float(w[7])};
+    return true;
+}
+static henka_result contact_read(henka_skeletal_clip* clip,const char* text,
+    henka_skeletal_contact* previous,bool have_previous)
+{
+    henka_skeletal_contact c;
+    if (!contact_unpack(text,&c) ||
+        (have_previous && (c.effector<previous->effector ||
+         (c.effector==previous->effector && c.start<previous->end))))
+        return HENKA_ERROR_ASSET_SOURCE;
+    henka_result r=henka_skeletal_clip_add_contact(clip,&c);
+    if (r==HENKA_ERROR_INVALID_ARGUMENT) r=HENKA_ERROR_ASSET_SOURCE;
+    if (r==HENKA_SUCCESS) *previous=c;
+    return r;
+}
 /* HCL2 streams large clips without materializing a settings map.
  * Key fields reuse the exact v1 codec. */
 static henka_result clip_write_stream(FILE* file,const void* context)
@@ -105,7 +137,8 @@ static henka_result clip_write_stream(FILE* file,const void* context)
     const henka_skeletal_clip* clip=context;
     const uint64_t count=(uint64_t)henka_skeletal_clip_get_key_count(clip);
     char header[28];
-    memcpy(header,"HCL2",4U);
+    const uint64_t contacts=(uint64_t)henka_skeletal_clip_get_contact_count(clip);
+    memcpy(header,contacts?"HCL3":"HCL2",4U);
     clip_hex(header+4U,henka_skeletal_clip_get_duration(clip));
     clip_hex(header+12U,(uint32_t)(count>>32U));
     clip_hex(header+20U,(uint32_t)count);
@@ -121,10 +154,23 @@ static henka_result clip_write_stream(FILE* file,const void* context)
         if (fwrite(record,1U,sizeof(record)-1U,file)!=sizeof(record)-1U)
             result=HENKA_ERROR_ASSET_SOURCE;
     }
+    if (result==HENKA_SUCCESS && contacts)
+    {
+        char total[16];clip_hex(total,(uint32_t)(contacts>>32U));clip_hex(total+8U,(uint32_t)contacts);
+        if (fwrite(total,1U,sizeof(total),file)!=sizeof(total)) result=HENKA_ERROR_ASSET_SOURCE;
+        for (size_t i=0;i<(size_t)contacts && result==HENKA_SUCCESS;++i)
+        {
+            henka_skeletal_contact c;char record[CONTACT_BYTES+1U];
+            result=henka_skeletal_clip_get_contact(clip,i,&c);
+            if (result!=HENKA_SUCCESS) break;
+            contact_pack(&c,record);
+            if (fwrite(record,1U,CONTACT_BYTES,file)!=CONTACT_BYTES) result=HENKA_ERROR_ASSET_SOURCE;
+        }
+    }
     return result;
 }
 
-static henka_result clip_read_stream(FILE* file,henka_skeletal_clip** out)
+static henka_result clip_read_stream(FILE* file,bool has_contacts,henka_skeletal_clip** out)
 {
     /* Magic has been consumed. Reject unrepresentable counts, but do not
      * allocate from an untrusted count before receiving actual key records. */
@@ -161,6 +207,24 @@ static henka_result clip_read_stream(FILE* file,henka_skeletal_clip** out)
         last_bone=key.bone;
         last_tick=key.tick;
     }
+    if (result==HENKA_SUCCESS && has_contacts)
+    {
+        char total[16]; uint32_t ch=0,cl=0;
+        if (fread(total,1U,sizeof(total),file)!=sizeof(total) ||
+            !clip_unhex(total,&ch) || !clip_unhex(total+8U,&cl))
+            result=HENKA_ERROR_ASSET_SOURCE;
+        const uint64_t contacts=((uint64_t)ch<<32U)|cl;
+        if (!contacts) result=HENKA_ERROR_ASSET_SOURCE;
+        if (contacts>SIZE_MAX/sizeof(henka_skeletal_contact)) result=HENKA_ERROR_LIMIT;
+        henka_skeletal_contact previous={0};
+        for (size_t i=0;i<(size_t)contacts && result==HENKA_SUCCESS;++i)
+        {
+            char record[CONTACT_BYTES+1U];
+            if (fread(record,1U,CONTACT_BYTES,file)!=CONTACT_BYTES) {result=HENKA_ERROR_ASSET_SOURCE;break;}
+            record[CONTACT_BYTES]=0;
+            result=contact_read(candidate,record,&previous,i!=0U);
+        }
+    }
     if (result==HENKA_SUCCESS && (fgetc(file)!=EOF || ferror(file)))
         result=HENKA_ERROR_ASSET_SOURCE;
     henka_skeleton_destroy(&rig);
@@ -172,7 +236,8 @@ static henka_result clip_read_stream(FILE* file,henka_skeletal_clip** out)
 henka_result henka_skeletal_clip_save_file(const henka_skeletal_clip* clip,const char* path)
 {
     if (!clip || !path || !path[0] || !clip_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
-    if (henka_skeletal_clip_get_key_count(clip)>CLIP_LEGACY_WRITE_COMPAT_KEYS)
+    if (henka_skeletal_clip_get_contact_count(clip) ||
+        henka_skeletal_clip_get_key_count(clip)>CLIP_LEGACY_WRITE_COMPAT_KEYS)
         return henka_persistence_write_atomic_stream(path,clip_write_stream,clip);
     henka_settings* settings=NULL;
     henka_result r=henka_settings_create(&settings);
@@ -247,10 +312,11 @@ henka_result henka_skeletal_clip_load_file(const char* path,henka_skeletal_clip*
 #endif
     char magic[4];
     const size_t bytes=fread(magic,1U,sizeof(magic),file);
-    const bool stream=bytes==sizeof(magic) && memcmp(magic,"HCL2",4U)==0;
+    const bool has_contacts=bytes==sizeof(magic) && memcmp(magic,"HCL3",4U)==0;
+    const bool stream=has_contacts || (bytes==sizeof(magic) && memcmp(magic,"HCL2",4U)==0);
     henka_skeletal_clip* candidate=NULL;
     henka_result result=ferror(file)?HENKA_ERROR_ASSET_SOURCE:HENKA_SUCCESS;
-    if (result==HENKA_SUCCESS && stream) result=clip_read_stream(file,&candidate);
+    if (result==HENKA_SUCCESS && stream) result=clip_read_stream(file,has_contacts,&candidate);
     if (fclose(file)!=0 && result==HENKA_SUCCESS) result=HENKA_ERROR_ASSET_SOURCE;
     if (result==HENKA_SUCCESS && !stream) result=clip_load_legacy(path,&candidate);
     if (result==HENKA_SUCCESS) *out=candidate;
@@ -262,14 +328,16 @@ henka_result henka_skeletal_clip_write_slot(const henka_skeletal_clip* clip,
     size_t slot,henka_settings* settings)
 {
     if (!settings || !clip_platform()) return HENKA_ERROR_INVALID_ARGUMENT;
-    char name[80],header[25];
+    char name[80],header[41];
     (void)snprintf(name,sizeof(name),"animation.slot.%zu",slot);
     if (!clip) return henka_settings_set_string(settings,name,"empty");
     const uint64_t count=(uint64_t)henka_skeletal_clip_get_key_count(clip);
     clip_hex(header,henka_skeletal_clip_get_duration(clip));
     clip_hex(header+8U,(uint32_t)(count>>32U));
     clip_hex(header+16U,(uint32_t)count);
-    header[24]=0;
+    const uint64_t contacts=(uint64_t)henka_skeletal_clip_get_contact_count(clip);
+    if (contacts) {clip_hex(header+24U,(uint32_t)(contacts>>32U));clip_hex(header+32U,(uint32_t)contacts);}
+    header[contacts?40U:24U]=0;
     henka_result r=henka_settings_set_string(settings,name,header);
     for (size_t i=0;r==HENKA_SUCCESS && i<(size_t)count;++i)
     {
@@ -279,6 +347,15 @@ henka_result henka_skeletal_clip_write_slot(const henka_skeletal_clip* clip,
         if (r!=HENKA_SUCCESS) break;
         clip_pack(&key,record);
         (void)snprintf(name,sizeof(name),"animation.slot.%zu.key.%zu",slot,i);
+        r=henka_settings_set_string(settings,name,record);
+    }
+    for (size_t i=0;r==HENKA_SUCCESS && i<(size_t)contacts;++i)
+    {
+        henka_skeletal_contact c;char record[CONTACT_BYTES+1U];
+        r=henka_skeletal_clip_get_contact(clip,i,&c);
+        if (r!=HENKA_SUCCESS) break;
+        contact_pack(&c,record);
+        (void)snprintf(name,sizeof(name),"animation.slot.%zu.contact.%zu",slot,i);
         r=henka_settings_set_string(settings,name,record);
     }
     return r;
@@ -294,11 +371,17 @@ henka_result henka_skeletal_clip_read_slot(const henka_settings* settings,
     if (!header) return HENKA_ERROR_ASSET_SOURCE;
     if (!strcmp(header,"empty")) return HENKA_SUCCESS;
     uint32_t duration,high,low;
-    if (!rig->count || strlen(header)!=24U || !clip_unhex(header,&duration) || !duration ||
+    const size_t header_length=strlen(header);
+    if (!rig->count || (header_length!=24U && header_length!=40U) || !clip_unhex(header,&duration) || !duration ||
         !clip_unhex(header+8U,&high) || !clip_unhex(header+16U,&low))
         return HENKA_ERROR_ASSET_SOURCE;
     const uint64_t count=((uint64_t)high<<32U)|low;
-    if (count>henka_settings_get_entry_count(settings)) return HENKA_ERROR_ASSET_SOURCE;
+    uint32_t ch=0,cl=0;
+    if (header_length==40U && (!clip_unhex(header+24U,&ch) || !clip_unhex(header+32U,&cl) || (!ch && !cl)))
+        return HENKA_ERROR_ASSET_SOURCE;
+    const uint64_t contacts=((uint64_t)ch<<32U)|cl;
+    const size_t entries=henka_settings_get_entry_count(settings);
+    if (count>entries || contacts>entries-(size_t)count) return HENKA_ERROR_ASSET_SOURCE;
     henka_skeletal_clip* candidate=NULL;
     henka_result r=henka_skeletal_clip_create(rig,duration,&candidate);
     uint32_t last_bone=0,last_tick=0;
@@ -316,6 +399,12 @@ henka_result henka_skeletal_clip_read_slot(const henka_settings* settings,
         r=henka_skeletal_clip_set_key(candidate,&key);
         last_bone=key.bone;
         last_tick=key.tick;
+    }
+    henka_skeletal_contact previous={0};
+    for (size_t i=0;i<(size_t)contacts && r==HENKA_SUCCESS;++i)
+    {
+        (void)snprintf(name,sizeof(name),"animation.slot.%zu.contact.%zu",slot,i);
+        r=contact_read(candidate,henka_settings_get_string(settings,name,NULL),&previous,i!=0U);
     }
     if (r!=HENKA_SUCCESS) henka_skeletal_clip_destroy(candidate);
     else *out=candidate;

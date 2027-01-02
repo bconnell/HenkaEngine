@@ -52,4 +52,12 @@ henka_result henka_authoring_mesh_recover_quads_internal(
     const henka_authoring_face_id* region, size_t region_count,
     size_t* out_merged_pairs);
 
+/* Transport the authoritative source edge UVs to the generated wall strip
+ * [first, second, offset-second, offset-first]. Use its physical edge
+ * lengths and shear, retain source-edge texel scale, and use a metre chart
+ * only for a coincident source UV pair. Failed representation writes no UVs. */
+henka_result henka_authoring_mesh_wall_uvs_internal(
+    const henka_authoring_mesh* mesh,const henka_authoring_vertex_id ids[4],
+    henka_vec2 first_uv,henka_vec2 second_uv,henka_vec2 out[4]);
+
 #endif

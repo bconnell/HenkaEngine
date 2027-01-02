@@ -5,6 +5,37 @@
 
 #include <henka/memory.h>
 
+sandbox3d_material_editor_binding* sandbox3d_find_material_editor_binding(
+    sandbox3d_material_editor_binding* bindings, size_t binding_count,
+    henka_entity entity)
+{
+    size_t index;
+
+    if (bindings == NULL || entity == HENKA_INVALID_ENTITY)
+    {
+        return NULL;
+    }
+    for (index = 0U; index < binding_count; ++index)
+    {
+        if (bindings[index].valid &&
+            bindings[index].entity == entity)
+        {
+            return &bindings[index];
+        }
+    }
+    return NULL;
+}
+
+void sandbox3d_material_history_reset(
+    sandbox3d_material_editor_binding* binding)
+{
+    if (binding != NULL)
+    {
+        binding->undo_count = 0U;
+        binding->redo_count = 0U;
+    }
+}
+
 static void sandbox3d_clear_material_editor_binding(
     sandbox3d_material_editor_binding* binding)
 {

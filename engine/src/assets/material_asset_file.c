@@ -592,7 +592,9 @@ henka_result henka_assets_encode_native_material_settings(
     henka_result result;
 
     if (manager == NULL || material == NULL || !out_settings || *out_settings ||
-        henka_material_validate(material) != HENKA_SUCCESS)
+        henka_material_validate(material) != HENKA_SUCCESS ||
+        (material->type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS &&
+            !henka_assets_is_builtin_neutral_thin_glass_shader(manager,material->shader)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -904,7 +906,8 @@ henka_result henka_material_asset_settings_decode(
         !henka_material_file_get_bool(settings, "material.cast_shadows", &cast_shadows) ||
         !henka_material_file_get_bool(settings, "material.receive_shadows", &receive_shadows) ||
         type < (int)HENKA_MATERIAL_TYPE_LIT ||
-        (type > (int)HENKA_MATERIAL_TYPE_VERTEX_COLOR && type != (int)HENKA_MATERIAL_TYPE_PARTICLE_SCATTER) ||
+        (type > (int)HENKA_MATERIAL_TYPE_VERTEX_COLOR && type != (int)HENKA_MATERIAL_TYPE_PARTICLE_SCATTER &&
+            type != (int)HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS) ||
         alpha_mode < (int)HENKA_MATERIAL_ALPHA_OPAQUE || alpha_mode > (int)HENKA_MATERIAL_ALPHA_BLENDED ||
         base_color_uv_set < 0 || base_color_uv_set > 1 || normal_uv_set < 0 || normal_uv_set > 1 ||
         metallic_roughness_uv_set < 0 || metallic_roughness_uv_set > 1 ||
@@ -914,6 +917,9 @@ henka_result henka_material_asset_settings_decode(
         return HENKA_ERROR_ASSET_SOURCE;
     }
     candidate.type = (henka_material_type)type;
+    if (candidate.type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS &&
+        !henka_assets_is_builtin_neutral_thin_glass_shader(manager,candidate.shader))
+        return HENKA_ERROR_ASSET_SOURCE;
     candidate.alpha_mode = (henka_material_alpha_mode)alpha_mode;
     candidate.base_color_uv_set = (uint32_t)base_color_uv_set;
     candidate.normal_uv_set = (uint32_t)normal_uv_set;
@@ -964,12 +970,20 @@ henka_result henka_material_asset_file_load(
     henka_asset_manager* manager,const char* root,const char* resolved_path,
     const henka_material* material_template,henka_material* out_material)
 {
-    if (!manager || !resolved_path || !material_template || !material_template->shader || !out_material)
+    if (!manager || !resolved_path || (material_template && !material_template->shader) || !out_material)
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_settings* settings=NULL;
     henka_result result=henka_material_file_check_size(resolved_path);
     if (result==HENKA_SUCCESS) result=henka_settings_create(&settings);
     if (result==HENKA_SUCCESS) result=henka_settings_load_file(settings,resolved_path);
+    henka_material builtin_template;
+    if (result==HENKA_SUCCESS && material_template==NULL)
+    {
+        int type;
+        if (!henka_material_file_get_int(settings,"material.type",&type)) result=HENKA_ERROR_ASSET_SOURCE;
+        else result=henka_assets_load_builtin_native_material_template(manager,(henka_material_type)type,&builtin_template);
+        material_template=&builtin_template;
+    }
     if (result==HENKA_SUCCESS) result=henka_material_asset_settings_decode(manager,root,settings,material_template,out_material);
     henka_settings_destroy(settings);
     return result;

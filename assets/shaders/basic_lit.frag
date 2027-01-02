@@ -35,6 +35,9 @@ uniform vec3 lightColor;
 uniform float lightIntensity;
 uniform vec3 ambientColor;
 uniform bool useLighting;
+#ifdef HENKA_THIN_OPTICAL_GLASS_VARIANT
+uniform bool useThinOpticalGlass;
+#endif
 #ifdef HENKA_PARTICLE_SCATTER_VARIANT
 uniform bool useParticleScattering;
 uniform int particleEnvironmentSampleCount;
@@ -187,9 +190,12 @@ uniform mat4 localShadowMatrix;
 uniform bool useMotionVectors;
 
 out vec4 outColor;
-layout(location = 1) out vec2 outMotion;
-layout(location = 2) out float outReactive;
-layout(location = 3) out float outRoughness;
+/* RG16F/R8 still store only their original channels. Supply source alpha
+ * explicitly so blended fragments do not depend on missing components.
+ * Motion and roughness belong to the depth-writing surface behind a blend. */
+layout(location = 1) out vec4 outMotion;
+layout(location = 2) out vec4 outReactive;
+layout(location = 3) out vec4 outRoughness;
 
 const float PI = 3.14159265359;
 
@@ -439,28 +445,24 @@ float visibilitySmithGGXCorrelated(float nDotV, float nDotL, float alpha)
     return 0.5 / max(gv + gl, 0.0001);
 }
 
-float nearCascadeShadowFactor(vec3 normal, vec3 lightDir)
+/* An unavailable projection is not a lit visibility sample. The camera
+ * depth split is a preference between maps only when both contain the
+ * receiver. Use valid coverage alone when the other projection misses. */
+bool directionalShadowCoordinate(vec4 lightSpacePosition, out vec3 coordinate)
 {
-    if (!useShadowMap)
+    coordinate = vec3(0.0);
+    if (abs(lightSpacePosition.w) <= 0.0001 ||
+        any(isnan(lightSpacePosition)) || any(isinf(lightSpacePosition)))
     {
-        return 1.0;
+        return false;
     }
+    coordinate = lightSpacePosition.xyz / lightSpacePosition.w * 0.5 + 0.5;
+    return all(greaterThanEqual(coordinate, vec3(0.0))) &&
+        all(lessThanEqual(coordinate, vec3(1.0)));
+}
 
-    float lightSpaceW = fragLightSpacePosition.w;
-    if (abs(lightSpaceW) <= 0.0001)
-    {
-        return 1.0;
-    }
-
-    vec3 shadowCoordinate = fragLightSpacePosition.xyz / lightSpaceW;
-    shadowCoordinate = shadowCoordinate * 0.5 + 0.5;
-    if (shadowCoordinate.x < 0.0 || shadowCoordinate.x > 1.0 ||
-        shadowCoordinate.y < 0.0 || shadowCoordinate.y > 1.0 ||
-        shadowCoordinate.z < 0.0 || shadowCoordinate.z > 1.0)
-    {
-        return 1.0;
-    }
-
+float nearCascadeShadowFactor(vec3 shadowCoordinate, vec3 normal, vec3 lightDir)
+{
     float nDotL = saturate(dot(normal, lightDir));
     float slopeBias = max(0.0025 * (1.0 - nDotL), 0.0010);
     float currentDepth = shadowCoordinate.z - slopeBias;
@@ -497,25 +499,8 @@ float nearCascadeShadowFactor(vec3 normal, vec3 lightDir)
     return visible / 9.0;
 }
 
-float farCascadeShadowFactor(vec3 normal, vec3 lightDir)
+float farCascadeShadowFactor(vec3 shadowCoordinate, vec3 normal, vec3 lightDir)
 {
-    if (!useCascadeShadowMap)
-    {
-        return 1.0;
-    }
-    float lightSpaceW = fragCascadeShadowPosition.w;
-    if (abs(lightSpaceW) <= 0.0001)
-    {
-        return 1.0;
-    }
-    vec3 shadowCoordinate = fragCascadeShadowPosition.xyz / lightSpaceW;
-    shadowCoordinate = shadowCoordinate * 0.5 + 0.5;
-    if (shadowCoordinate.x < 0.0 || shadowCoordinate.x > 1.0 ||
-        shadowCoordinate.y < 0.0 || shadowCoordinate.y > 1.0 ||
-        shadowCoordinate.z < 0.0 || shadowCoordinate.z > 1.0)
-    {
-        return 1.0;
-    }
     float nDotL = saturate(dot(normal, lightDir));
     float currentDepth = shadowCoordinate.z - max(0.0030 * (1.0 - nDotL), 0.0012);
     vec2 texelSize = 1.0 / vec2(textureSize(cascadeShadowMap, 0));
@@ -531,21 +516,59 @@ float farCascadeShadowFactor(vec3 normal, vec3 lightDir)
     return visible / 9.0;
 }
 
+/* A map's lit border is not recorded blocker coverage. Fade that map
+ * only near its PCF footprint edge, over one additional texel; an alternate
+ * covered map can then retain the occlusion without a discontinuity. */
+float directionalCoverageWeight(vec3 coordinate, ivec2 dimensions, float radius)
+{
+    vec2 margin = min(coordinate.xy, vec2(1.0) - coordinate.xy) * vec2(dimensions);
+    return smoothstep(radius + 0.5, radius + 1.5, min(margin.x, margin.y));
+}
+
 float shadowFactor(vec3 normal, vec3 lightDir)
 {
+    vec3 nearCoordinate = vec3(0.0);
+    vec3 farCoordinate = vec3(0.0);
+    bool nearValid = useShadowMap && directionalShadowCoordinate(
+        fragLightSpacePosition, nearCoordinate);
+    bool farValid = useCascadeShadowMap && directionalShadowCoordinate(
+        fragCascadeShadowPosition, farCoordinate);
+    if (!nearValid)
+    {
+        return farValid ? farCascadeShadowFactor(farCoordinate, normal, lightDir) : 1.0;
+    }
+    if (!farValid)
+    {
+        return nearCascadeShadowFactor(nearCoordinate, normal, lightDir);
+    }
+
     /* Cascade boundaries are defined along the camera view direction. Using
      * radial world distance makes the transition move for wide/side views. */
     float cameraDepth = max(fragViewDepth, 0.0);
     float blendDistance = max(cascadeBlendDistance, 0.0);
     float blendStart = max(0.0, cascadeSplitDistance - blendDistance);
-    if (useCascadeShadowMap && cameraDepth > blendStart)
-    {
-        float nearVisibility = nearCascadeShadowFactor(normal, lightDir);
-        float farVisibility = farCascadeShadowFactor(normal, lightDir);
-        float blend = smoothstep(blendStart, cascadeSplitDistance + blendDistance, cameraDepth);
-        return mix(nearVisibility, farVisibility, blend);
-    }
-    return nearCascadeShadowFactor(normal, lightDir);
+    float blendEnd = cascadeSplitDistance + blendDistance;
+    float depthBlend = cameraDepth <= blendStart ? 0.0 :
+        (cameraDepth >= blendEnd ? 1.0 : smoothstep(blendStart, blendEnd, cameraDepth));
+
+    /* Keep the established depth blend in fully covered interior texels.
+     * At a footprint edge, transfer only the missing coverage fraction to
+     * the alternate map. If neither has complete support, preserve the
+     * available depth preference rather than inventing shadow data. */
+    float nearCoverage = directionalCoverageWeight(
+        nearCoordinate, textureSize(shadowMap, 0), 2.0);
+    float farCoverage = directionalCoverageWeight(
+        farCoordinate, textureSize(cascadeShadowMap, 0), 1.0);
+    float blend = saturate(depthBlend +
+        (1.0 - depthBlend) * (1.0 - nearCoverage) * farCoverage -
+        depthBlend * (1.0 - farCoverage) * nearCoverage);
+    if (blend <= 0.0)
+        return nearCascadeShadowFactor(nearCoordinate, normal, lightDir);
+    if (blend >= 1.0)
+        return farCascadeShadowFactor(farCoordinate, normal, lightDir);
+    float nearVisibility = nearCascadeShadowFactor(nearCoordinate, normal, lightDir);
+    float farVisibility = farCascadeShadowFactor(farCoordinate, normal, lightDir);
+    return mix(nearVisibility, farVisibility, blend);
 }
 
 // A cubemap stores radial distance, so offset taps must compare against
@@ -984,6 +1007,81 @@ vec3 sampleEnvironment(vec3 direction)
     return min(max(color, vec3(0.0)) * max(environmentIntensity, 0.0), vec3(65504.0));
 }
 
+/* Existing foreground transport is affine in incoming radiance. Keep the
+ * ordinary material path and pane-reflected path on the same operations. */
+vec3 foregroundTransport(vec3 finalColor)
+{
+    if (useEnvironment && environmentMode == 2 && environmentAerialDensity > 0.0 &&
+        iblDiagnosticMode == 0)
+    {
+        vec3 delta = fragWorldPosition - cameraPosition;
+        float distanceToSurface = length(delta);
+        vec3 ray = safeNormalize(delta, vec3(0.0, 1.0, 0.0));
+        vec3 sun = safeNormalize(-environmentSunDirection, vec3(0.0, 1.0, 0.0));
+        float opticalDepth = clamp(environmentAerialDensity * distanceToSurface, 0.0, 16.0);
+        vec3 air = evaluateSkyAtmosphere(ray, environmentHorizonColor, sun,
+            environmentAtmosphere, environmentAtmosphereOptics, environmentGroundAlbedo,
+            environmentHorizonIntensity) * max(environmentIntensity, 0.0);
+        finalColor = mix(finalColor, air, 1.0 - exp(-opticalDepth));
+    }
+    if (fogEnabled)
+    {
+        float distanceFromCamera = length(cameraPosition - fragWorldPosition);
+        float fogAmount = 0.0;
+        if (fogMode == 0)
+        {
+            fogAmount = clamp(
+                (distanceFromCamera - max(fogStartDistance, 0.0)) /
+                    max(fogEndDistance - fogStartDistance, 0.0001),
+                0.0,
+                1.0);
+        }
+        else if (fogMode == 1)
+        {
+            fogAmount = 1.0 - exp(-clamp(fogDensity, 0.0, 1.0) * distanceFromCamera);
+        }
+        else
+        {
+            float exponentialTerm = clamp(fogDensity, 0.0, 1.0) * distanceFromCamera;
+            fogAmount = 1.0 - exp(-(exponentialTerm * exponentialTerm));
+        }
+        finalColor = mix(finalColor, max(fogColor, vec3(0.0)), fogAmount);
+    }
+    return finalColor;
+}
+
+#ifdef HENKA_THIN_OPTICAL_GLASS_VARIANT
+/* Neutral lossless parallel interfaces in the incoherent limit.
+ * This is not tinted, thick, rough, refracting, or layered glass. */
+float neutralThinPaneReflectance(float cosIncident,float index)
+{
+    if(index<=1.0)return 0.0;
+    float ci=clamp(abs(cosIncident),0.0,1.0);
+    float ct=sqrt(max(0.0,1.0-(1.0-ci*ci)/(index*index)));
+    float rs=(ci-index*ct)/(ci+index*ct);
+    float rp=(index*ci-ct)/(index*ci+ct);
+    float f=clamp(0.5*(rs*rs+rp*rp),0.0,1.0);
+    return 2.0*f/(1.0+f);
+}
+vec3 neutralThinPaneIncidentReflection(vec3 direction)
+{
+    if(!useEnvironment)return vec3(0.0);
+    if(useIBL&&useReflectionProbeMap)
+    {
+        vec3 primary=textureLod(reflectionProbeMap,parallaxCorrectReflectionDirection(direction),0.0).rgb;
+        if(useReflectionProbeMapSecondary)
+            primary=mix(primary,textureLod(reflectionProbeMapSecondary,
+                parallaxCorrectSecondaryReflectionDirection(direction),0.0).rgb,
+                clamp(reflectionProbeBlendWeight,0.0,1.0));
+        return clamp(primary,vec3(0.0),vec3(65504.0));
+    }
+    if(useIBL||useDynamicIBL)
+        return clamp(textureLod(iblPrefilterMap,direction,0.0).rgb*max(environmentIntensity,0.0),
+            vec3(0.0),vec3(65504.0));
+    return sampleEnvironment(direction);
+}
+#endif
+
 vec3 sampleSimpleDiagnosticEnvironment(vec3 direction)
 {
     float height = clamp(direction.y * 0.5 + 0.5, 0.0, 1.0);
@@ -1254,6 +1352,25 @@ void main()
 
     vec3 albedo = max(surfaceColor.rgb, vec3(0.0));
     vec3 viewDirection = safeNormalize(cameraPosition - fragWorldPosition, vec3(0.0, 0.0, 1.0));
+#ifdef HENKA_THIN_OPTICAL_GLASS_VARIANT
+    if(useThinOpticalGlass)
+    {
+        float coverage=clamp(surfaceColor.a,0.0,1.0);
+        /* The optical slab handles index equality exactly; do not apply the
+         * ordinary material BRDF minimum index to this independent model. */
+        float reflectance=neutralThinPaneReflectance(dot(normal,viewDirection),clamp(ior,1.0,3.0));
+        vec3 incident=foregroundTransport(neutralThinPaneIncidentReflection(reflect(-viewDirection,normal)));
+        float reflectedCoverage=coverage*reflectance;
+        /* Global premultiplied source-over blend: stored scene becomes
+         * C*R*Lreflection + (1-C*R)*Lbehind, without a framebuffer copy.
+         * Depth, motion and roughness remain the underlying depth owner. */
+        outColor=vec4(reflectedCoverage*incident,reflectedCoverage);
+        outMotion=vec4(0.0);
+        outRoughness=vec4(0.0);
+        outReactive=vec4(coverage,0.0,0.0,coverage);
+        return;
+    }
+#endif
     vec3 transmissionDirection = safeNormalize(
         refract(-viewDirection, normal, 1.0 / surfaceIor),
         -normal);
@@ -1336,9 +1453,9 @@ void main()
     if (iblDiagnosticMode != 0)
     {
         outColor = vec4(min(max(color, vec3(0.0)), vec3(65504.0)), surfaceColor.a);
-        outReactive = 0.0;
-        outRoughness = clamp(surfaceRoughness, 0.045, 1.0);
-        outMotion = vec2(0.0);
+        outReactive = vec4(0.0);
+        outRoughness = vec4(clamp(surfaceRoughness, 0.045, 1.0), 0.0, 0.0, 0.0);
+        outMotion = vec4(0.0);
         return;
     }
 
@@ -1667,61 +1784,30 @@ void main()
         emissive *= max(texture(emissiveTexture, materialUv(emissiveUvSet)).rgb, vec3(0.0));
     }
     vec3 finalColor = min(max(color + emissive, vec3(0.0)), vec3(65504.0));
-    if (useEnvironment && environmentMode == 2 && environmentAerialDensity > 0.0 &&
-        iblDiagnosticMode == 0)
-    {
-        vec3 delta = fragWorldPosition - cameraPosition;
-        float distanceToSurface = length(delta);
-        vec3 ray = safeNormalize(delta, vec3(0.0, 1.0, 0.0));
-        vec3 sun = safeNormalize(-environmentSunDirection, vec3(0.0, 1.0, 0.0));
-        float opticalDepth = clamp(environmentAerialDensity * distanceToSurface, 0.0, 16.0);
-        vec3 air = evaluateSkyAtmosphere(ray, environmentHorizonColor, sun,
-            environmentAtmosphere, environmentAtmosphereOptics, environmentGroundAlbedo,
-            environmentHorizonIntensity) * max(environmentIntensity, 0.0);
-        finalColor = mix(finalColor, air, 1.0 - exp(-opticalDepth));
-    }
-    if (fogEnabled)
-    {
-        float distanceFromCamera = length(cameraPosition - fragWorldPosition);
-        float fogAmount = 0.0;
-        if (fogMode == 0)
-        {
-            fogAmount = clamp(
-                (distanceFromCamera - max(fogStartDistance, 0.0)) /
-                    max(fogEndDistance - fogStartDistance, 0.0001),
-                0.0,
-                1.0);
-        }
-        else if (fogMode == 1)
-        {
-            fogAmount = 1.0 - exp(-clamp(fogDensity, 0.0, 1.0) * distanceFromCamera);
-        }
-        else
-        {
-            float exponentialTerm = clamp(fogDensity, 0.0, 1.0) * distanceFromCamera;
-            fogAmount = 1.0 - exp(-(exponentialTerm * exponentialTerm));
-        }
-        finalColor = mix(finalColor, max(fogColor, vec3(0.0)), fogAmount);
-    }
+    finalColor = foregroundTransport(finalColor);
     outColor = vec4(min(finalColor, vec3(65504.0)), surfaceColor.a);
     /* Reactive pixels must not drag stale history across transparency,
      * transmission, or rapidly changing emissive highlights. */
-    outReactive = clamp(
+    float reactive = clamp(
         max(
             surfaceColor.a < 0.999 ? 1.0 : 0.0,
             max(dielectricTransmission * 0.65, max(emissive.r, max(emissive.g, emissive.b)) * 0.08)),
         0.0,
         1.0);
-    outRoughness = clamp(surfaceRoughness, 0.045, 1.0);
+    /* With source-over blending the reactive mask accumulates coverage;
+     * fully transparent samples preserve the underlying mask and any
+     * visible partial coverage reduces temporal history proportionally. */
+    outReactive = vec4(reactive, 0.0, 0.0, clamp(surfaceColor.a, 0.0, 1.0));
+    outRoughness = vec4(clamp(surfaceRoughness, 0.045, 1.0), 0.0, 0.0, 0.0);
     if (useMotionVectors && abs(fragCurrentClipPosition.w) > 0.0001 &&
         abs(fragPreviousClipPosition.w) > 0.0001)
     {
         vec2 currentNdc = fragCurrentClipPosition.xy / fragCurrentClipPosition.w;
         vec2 previousNdc = fragPreviousClipPosition.xy / fragPreviousClipPosition.w;
-        outMotion = (currentNdc - previousNdc) * 0.5;
+        outMotion = vec4((currentNdc - previousNdc) * 0.5, 0.0, 0.0);
     }
     else
     {
-        outMotion = vec2(0.0);
+        outMotion = vec4(0.0);
     }
 }

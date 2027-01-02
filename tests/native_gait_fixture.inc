@@ -223,12 +223,77 @@ static void gait_save(henka_engine* engine,const char* root,bool rotated)
     henka_authoring_mesh_destroy(floor);
 }
 
-typedef struct gait_input { bool forward,right; } gait_input;
+typedef struct gait_input { bool forward,right,left; } gait_input;
 static bool gait_query(void* user,uint32_t action)
 {
     const gait_input* input=user;
     return (action==HENKA_INPUT_ACTION_MOVE_FORWARD && input->forward) ||
-        (action==HENKA_INPUT_ACTION_MOVE_RIGHT && input->right);
+        (action==HENKA_INPUT_ACTION_MOVE_RIGHT && input->right) ||
+        (action==HENKA_INPUT_ACTION_MOVE_LEFT && input->left);
+}
+
+/* A real controller reorientation can complete wholly during the initial
+ * idle-to-walk fade, when the player cannot start another transition.
+ * The signed authored turn must still be observed at the next boundary. */
+static void gait_check_deferred_turn(sandbox3d_game_authoring* a, gait_input* input,
+    henka_scene_document_id actor)
+{
+    for (unsigned side=0U;side<2U;++side)
+    {
+        assert(sandbox3d_game_authoring_start_play(a)==HENKA_SUCCESS);
+        const size_t expected=side==0U?4U:3U;
+        bool witnessed=false;
+        double initial_yaw=0.0;
+        sandbox3d_gait_observation observation;
+        for (unsigned tick=0U;tick<20U;++tick)
+        {
+            *input=(gait_input){tick==0U,side==0U && tick>0U,side!=0U && tick>0U};
+            assert(sandbox3d_game_authoring_tick_play(a)==HENKA_SUCCESS);
+            assert(sandbox3d_game_authoring_observe_gait(a,actor,&observation));
+            if (tick==0U) initial_yaw=observation.local_yaw;
+            size_t slot;uint64_t phase;bool playing;
+            assert(sandbox3d_game_authoring_get_native_clip_state(a,actor,&slot,&phase,&playing)==HENKA_SUCCESS);
+            sandbox3d_native_fade fade;
+            const bool fading=sandbox3d_game_authoring_get_native_fade(a,actor,&fade);
+            if (slot==expected || (fading && fade.target_slot==expected)) witnessed=true;
+            assert(slot!=(side==0U?3U:4U));
+            if (fading) assert(fade.target_slot!=(side==0U?3U:4U));
+        }
+        const double change=remainder(observation.local_yaw-initial_yaw,2.0*acos(-1.0));
+        /* Fixture turns approximately one quarter revolution; without the
+         * deferred state both cases physically turn but never request a turn clip. */
+        printf("deferred turn side=%u yaw_change=%.9g witnessed=%u\n",side,change,witnessed?1U:0U);
+        fflush(stdout);
+        assert(fabs(change)>1.5 && witnessed);
+        *input=(gait_input){0};
+        assert(sandbox3d_game_authoring_stop_play(a)==HENKA_SUCCESS);
+    }
+    /* Brake during the same initial fade. Deferred direction must be
+     * discarded when the controller settles, never replayed on a later
+     * straight restart. The actual actor position confirms the stop. */
+    assert(sandbox3d_game_authoring_start_play(a)==HENKA_SUCCESS);
+    henka_scene* play=sandbox3d_game_authoring_get_play_scene(a);
+    henka_entity entity=HENKA_INVALID_ENTITY;
+    assert(sandbox3d_game_authoring_get_play_entity_for_document_id(a,actor,&entity)==HENKA_SUCCESS);
+    henka_transform settled={0};
+    for (unsigned tick=0U;tick<44U;++tick)
+    {
+        *input=(gait_input){tick==0U || tick>=24U,tick==1U,false};
+        assert(sandbox3d_game_authoring_tick_play(a)==HENKA_SUCCESS);
+        size_t slot;uint64_t phase;bool playing;
+        assert(sandbox3d_game_authoring_get_native_clip_state(a,actor,&slot,&phase,&playing)==HENKA_SUCCESS);
+        sandbox3d_native_fade fade;
+        assert(slot!=3U && slot!=4U);
+        if (sandbox3d_game_authoring_get_native_fade(a,actor,&fade))
+            assert(fade.target_slot!=3U && fade.target_slot!=4U);
+        henka_transform t;
+        assert(henka_scene_get_entity_transform(play,entity,&t)==HENKA_SUCCESS);
+        if (tick==7U) settled=t;
+        if (tick==23U) assert(t.position.x==settled.position.x && t.position.z==settled.position.z);
+    }
+    *input=(gait_input){0};
+    assert(sandbox3d_game_authoring_stop_play(a)==HENKA_SUCCESS);
+    printf("deferred turn cancel on brake and straight restart: PASS\n");
 }
 
 static void gait_play(henka_engine* engine,const char* root,const char* output,bool equipment)
@@ -352,6 +417,7 @@ static void gait_play(henka_engine* engine,const char* root,const char* output,b
     henka_transform after;
     assert(henka_scene_get_entity_transform(scene,live,&after)==HENKA_SUCCESS);
     assert(rest.position.x==after.position.x && rest.position.y==after.position.y && rest.position.z==after.position.z);
+    gait_check_deferred_turn(a,&input,actor);
     sandbox3d_game_authoring_destroy(a);
     henka_scene_destroy(scene);
     assert((seen&55U)==55U && (seen&24U)!=0U && last==0U);

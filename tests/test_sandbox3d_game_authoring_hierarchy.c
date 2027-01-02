@@ -4,11 +4,168 @@
 
 #include <henka/core.h>
 #include <henka/scene.h>
+#include <henka/memory.h>
+#include "../engine/src/core/memory_internal.h"
 
 #include "../examples/sandbox3d/game_authoring.h"
 
+/* Canonical world records must follow the live hierarchy, including the
+ * history baseline of a later child edit or Keep World detach. */
+static bool hierarchy_pose_close(henka_transform left, henka_transform right)
+{
+    return fabsf(left.position.x-right.position.x)<0.0001f &&
+        fabsf(left.position.y-right.position.y)<0.0001f &&
+        fabsf(left.position.z-right.position.z)<0.0001f &&
+        fabsf(left.rotation.x-right.rotation.x)<0.0001f &&
+        fabsf(left.rotation.y-right.rotation.y)<0.0001f &&
+        fabsf(left.rotation.z-right.rotation.z)<0.0001f &&
+        fabsf(left.rotation.w-right.rotation.w)<0.0001f &&
+        fabsf(left.scale.x-right.scale.x)<0.0001f &&
+        fabsf(left.scale.y-right.scale.y)<0.0001f &&
+        fabsf(left.scale.z-right.scale.z)<0.0001f;
+}
+
+static bool hierarchy_record_matches(
+    sandbox3d_game_authoring* authoring, henka_scene* scene,
+    henka_entity entity, henka_scene_document_id expected_id)
+{
+    henka_transform world;
+    henka_scene_document_id id;
+    henka_scene_document_object object;
+    return henka_scene_get_entity_world_transform(scene,entity,&world)==HENKA_SUCCESS &&
+        sandbox3d_game_authoring_get_object_for_entity(authoring,entity,&id,&object)==HENKA_SUCCESS &&
+        id==expected_id && hierarchy_pose_close(world,object.transform);
+}
+
+static bool hierarchy_subtree_transaction_test(void)
+{
+#define HIERARCHY_CHECK(condition) do { if (!(condition)) { \
+    fprintf(stderr,"subtree transaction failed at %d: %s\n",__LINE__,#condition); \
+    goto cleanup; } } while(0)
+    const size_t allocation_baseline=henka_memory_get_allocation_count();
+    henka_scene* scene=NULL;
+    sandbox3d_game_authoring* authoring=NULL;
+    henka_entity entities[4]={0},actual_parent;
+    henka_scene_document_id ids[4]={0},id;
+    const char* names[]={"Assembly root","Operand A","Nested operand","Unrelated root"};
+    henka_scene_document_object candidate, before[4], current;
+    henka_transform world, original_child;
+    size_t failures=0U;
+    bool success=false,committed=false;
+    HIERARCHY_CHECK(henka_scene_create(&scene)==HENKA_SUCCESS);
+    for(size_t i=0U;i<4U;++i)
+    {
+        henka_transform transform=henka_transform_identity();
+        transform.position.x=(float)i;
+        entities[i]=henka_scene_create_entity_named(scene,names[i]);
+        HIERARCHY_CHECK(entities[i]!=HENKA_INVALID_ENTITY);
+        HIERARCHY_CHECK(henka_scene_set_entity_transform(scene,entities[i],transform)==HENKA_SUCCESS);
+    }
+    HIERARCHY_CHECK(sandbox3d_game_authoring_create(scene,"subtree_transaction.hscene",&authoring)==HENKA_SUCCESS);
+    for(size_t i=0U;i<4U;++i)
+        HIERARCHY_CHECK(sandbox3d_game_authoring_register_entity(authoring,entities[i],&ids[i])==HENKA_SUCCESS);
+    HIERARCHY_CHECK(sandbox3d_game_authoring_reparent_entity(authoring,entities[1],entities[0],HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(sandbox3d_game_authoring_reparent_entity(authoring,entities[2],entities[1],HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entities[0],&id,&candidate)==HENKA_SUCCESS);
+    candidate.transform.position.x=10.0f;
+    candidate.transform.rotation=henka_quat_from_axis_angle((henka_vec3){0,0,1},HENKA_PI*0.5f);
+    candidate.transform.scale=(henka_vec3){2,2,2};
+    HIERARCHY_CHECK(sandbox3d_game_authoring_update_object_for_entity(authoring,entities[0],&candidate)==HENKA_SUCCESS);
+    for(size_t i=0U;i<4U;++i)
+        HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[i],ids[i]));
+    HIERARCHY_CHECK(henka_scene_get_entity_world_transform(scene,entities[2],&world)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(fabsf(world.position.x-10.0f)<0.0001f && fabsf(world.position.y-4.0f)<0.0001f);
+    HIERARCHY_CHECK(henka_scene_get_entity_world_transform(scene,entities[1],&original_child)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entities[1],&id,&candidate)==HENKA_SUCCESS);
+    memcpy(candidate.name,"Renamed operand",sizeof("Renamed operand"));
+    HIERARCHY_CHECK(sandbox3d_game_authoring_update_object_for_entity(authoring,entities[1],&candidate)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(henka_scene_get_entity_world_transform(scene,entities[1],&world)==HENKA_SUCCESS && hierarchy_pose_close(world,original_child));
+    HIERARCHY_CHECK(sandbox3d_game_authoring_unparent_entity(authoring,entities[1],HENKA_SCENE_PARENT_KEEP_WORLD)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(sandbox3d_game_authoring_undo(authoring)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(henka_scene_get_entity_parent(scene,entities[1],&actual_parent)==HENKA_SUCCESS && actual_parent==entities[0]);
+    HIERARCHY_CHECK(henka_scene_get_entity_world_transform(scene,entities[1],&world)==HENKA_SUCCESS && hierarchy_pose_close(world,original_child));
+    HIERARCHY_CHECK(sandbox3d_game_authoring_redo(authoring)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(henka_scene_get_entity_parent(scene,entities[1],&actual_parent)==HENKA_SUCCESS && actual_parent==HENKA_INVALID_ENTITY);
+    HIERARCHY_CHECK(henka_scene_get_entity_world_transform(scene,entities[1],&world)==HENKA_SUCCESS && hierarchy_pose_close(world,original_child));
+    HIERARCHY_CHECK(sandbox3d_game_authoring_undo(authoring)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entities[1],&id,&candidate)==HENKA_SUCCESS);
+    candidate.transform.position.z=3.0f;
+    HIERARCHY_CHECK(sandbox3d_game_authoring_update_object_for_entity(authoring,entities[1],&candidate)==HENKA_SUCCESS);
+    HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[2],ids[2]));
+    HIERARCHY_CHECK(henka_scene_get_entity_world_transform(scene,entities[2],&world)==HENKA_SUCCESS && fabsf(world.position.z-3.0f)<0.0001f);
+    for(size_t i=0U;i<4U;++i)
+        HIERARCHY_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entities[i],&id,&before[i])==HENKA_SUCCESS && id==ids[i]);
+    candidate=before[0];candidate.transform.position.x=20.0f;
+    const size_t allocated=henka_memory_get_allocation_count();
+    const uint64_t revision=henka_scene_get_render_revision(scene);
+    const bool had_undo=sandbox3d_game_authoring_can_undo(authoring);
+    const bool had_redo=sandbox3d_game_authoring_can_redo(authoring);
+    /* Fail each allocation in the candidate preparation until the first
+     * complete success. No publication, history or resource leak on failure. */
+    for(size_t attempt=0U;attempt<256U;++attempt)
+    {
+        henka_memory_test_fail_after(attempt);
+        const henka_result result=sandbox3d_game_authoring_update_object_for_entity(authoring,entities[0],&candidate);
+        henka_memory_test_disable_failures();
+        if(result==HENKA_SUCCESS)
+        {
+            committed=true;
+            break;
+        }
+        ++failures;
+        HIERARCHY_CHECK(henka_memory_get_allocation_count()==allocated);
+        HIERARCHY_CHECK(henka_scene_get_render_revision(scene)==revision);
+        HIERARCHY_CHECK(sandbox3d_game_authoring_can_undo(authoring)==had_undo && sandbox3d_game_authoring_can_redo(authoring)==had_redo);
+        for(size_t i=0U;i<4U;++i)
+        {
+            HIERARCHY_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entities[i],&id,&current)==HENKA_SUCCESS && id==ids[i]);
+            HIERARCHY_CHECK(memcmp(&current,&before[i],sizeof(current))==0);
+            HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[i],ids[i]));
+        }
+    }
+    HIERARCHY_CHECK(committed && failures>0U);
+    for(size_t i=0U;i<4U;++i)
+        HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[i],ids[i]));
+    HIERARCHY_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entities[3],&id,&current)==HENKA_SUCCESS && memcmp(&current,&before[3],sizeof(current))==0);
+    const uint64_t committed_revision=henka_scene_get_render_revision(scene);
+    henka_memory_test_fail_after(0U);
+    const henka_result failed_undo=sandbox3d_game_authoring_undo(authoring);
+    henka_memory_test_disable_failures();
+    HIERARCHY_CHECK(failed_undo==HENKA_ERROR_OUT_OF_MEMORY);
+    HIERARCHY_CHECK(henka_scene_get_render_revision(scene)==committed_revision && !sandbox3d_game_authoring_can_redo(authoring));
+    for(size_t i=0U;i<4U;++i)
+        HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[i],ids[i]));
+    HIERARCHY_CHECK(sandbox3d_game_authoring_undo(authoring)==HENKA_SUCCESS);
+    for(size_t i=0U;i<4U;++i)
+    {
+        HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[i],ids[i]));
+        HIERARCHY_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entities[i],&id,&current)==HENKA_SUCCESS);
+        HIERARCHY_CHECK(hierarchy_pose_close(current.transform,before[i].transform));
+    }
+    const uint64_t undone_revision=henka_scene_get_render_revision(scene);
+    henka_memory_test_fail_after(0U);
+    const henka_result failed_redo=sandbox3d_game_authoring_redo(authoring);
+    henka_memory_test_disable_failures();
+    HIERARCHY_CHECK(failed_redo==HENKA_ERROR_OUT_OF_MEMORY);
+    HIERARCHY_CHECK(henka_scene_get_render_revision(scene)==undone_revision && sandbox3d_game_authoring_can_redo(authoring));
+    for(size_t i=0U;i<4U;++i)
+        HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[i],ids[i]));
+    HIERARCHY_CHECK(sandbox3d_game_authoring_redo(authoring)==HENKA_SUCCESS);
+    for(size_t i=0U;i<4U;++i)
+        HIERARCHY_CHECK(hierarchy_record_matches(authoring,scene,entities[i],ids[i]));
+    printf("subtree transform transaction: %zu allocation failures preserved all records, live poses and history; undo/redo OOM preserved history and revision\n",failures);
+    success=true;
+cleanup:
+    henka_memory_test_disable_failures();
+    sandbox3d_game_authoring_destroy(authoring);
+    henka_scene_destroy(scene);
+    return success && henka_memory_get_allocation_count()==allocation_baseline;
+#undef HIERARCHY_CHECK
+}
+
 int main(void)
 {
+    if (!hierarchy_subtree_transaction_test()) return 1;
     const char* relative_path = "game_authoring_hierarchy.hscene";
     henka_scene* scene = NULL;
     sandbox3d_game_authoring* authoring = NULL;

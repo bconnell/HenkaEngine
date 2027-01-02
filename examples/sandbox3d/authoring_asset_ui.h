@@ -19,7 +19,11 @@ typedef enum sandbox3d_authoring_asset_ui_action
     SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_TREE,
     SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS,
     SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_VESSEL,
-    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE
+    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE,
+    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_STAIRS = 15,
+    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_WALL = 16,
+    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_SWEEP = 17,
+    SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CURBSIDE = 18
 } sandbox3d_authoring_asset_ui_action;
 
 typedef struct sandbox3d_authoring_asset_ui_request
@@ -29,6 +33,10 @@ typedef struct sandbox3d_authoring_asset_ui_request
     sandbox3d_authoring_primitive_desc primitive;
     size_t history_steps;
     const sandbox3d_authoring_profile_desc* profile;
+    const henka_authoring_stairs_desc* stairs;
+    const henka_authoring_wall_desc* wall;
+    const sandbox3d_authoring_sweep_desc* sweep;
+    const henka_authoring_curbside_desc* curbside;
 } sandbox3d_authoring_asset_ui_request;
 
 typedef struct sandbox3d_authoring_asset_ui

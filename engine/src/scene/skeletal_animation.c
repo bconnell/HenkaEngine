@@ -13,6 +13,8 @@ struct henka_skeletal_clip
     size_t count;
     size_t capacity;
     henka_skeletal_key* keys;
+    size_t contact_count,contact_capacity;
+    henka_skeletal_contact* contacts;
 };
 
 static bool skeletal_transform_equal(henka_transform a,henka_transform b)
@@ -71,6 +73,7 @@ henka_result henka_skeletal_clip_create(const henka_skeleton* skeleton,uint32_t 
 void henka_skeletal_clip_destroy(henka_skeletal_clip* clip)
 {
     if (!clip) return;
+    henka_free(clip->contacts);
     henka_free(clip->keys);
     henka_skeleton_destroy(&clip->skeleton);
     henka_free(clip);
@@ -142,7 +145,82 @@ henka_result henka_skeletal_clip_set_duration(henka_skeletal_clip* clip,uint32_t
     if (!clip || !duration) return HENKA_ERROR_INVALID_ARGUMENT;
     for (size_t i=0U;i<clip->count;++i)
         if (clip->keys[i].tick>duration) return HENKA_ERROR_INVALID_STATE;
+    for (size_t i=0U;i<clip->contact_count;++i)
+        if (clip->contacts[i].end>duration) return HENKA_ERROR_INVALID_STATE;
     clip->duration=duration;
+    return HENKA_SUCCESS;
+}
+
+size_t henka_skeletal_clip_get_contact_count(const henka_skeletal_clip* clip)
+{return clip?clip->contact_count:0U;}
+
+henka_result henka_skeletal_clip_get_contact(const henka_skeletal_clip* clip,
+    size_t index,henka_skeletal_contact* out)
+{
+    if (!clip || !out || index>=clip->contact_count) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out=clip->contacts[index];
+    return HENKA_SUCCESS;
+}
+
+static size_t contact_lower_bound(const henka_skeletal_clip* clip,uint32_t effector,uint32_t start)
+{
+    size_t lo=0,hi=clip->contact_count;
+    while (lo<hi)
+    {
+        const size_t mid=lo+(hi-lo)/2U;
+        const henka_skeletal_contact* c=&clip->contacts[mid];
+        if (c->effector<effector || (c->effector==effector && c->start<start)) lo=mid+1U;
+        else hi=mid;
+    }
+    return lo;
+}
+
+henka_result henka_skeletal_clip_add_contact(henka_skeletal_clip* clip,
+    const henka_skeletal_contact* contact)
+{
+    if (!clip || !contact || contact->root>=clip->skeleton.count ||
+        contact->effector>=clip->skeleton.count || contact->root==contact->effector ||
+        contact->start>=contact->end || contact->end>clip->duration ||
+        !isfinite(contact->sole.x) || !isfinite(contact->sole.y) || !isfinite(contact->sole.z) ||
+        !isfinite(contact->weight) || contact->weight<=0.0f || contact->weight>1.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    uint32_t ancestor=clip->skeleton.bones[contact->effector].parent;
+    while (ancestor!=HENKA_SKELETON_NO_PARENT && ancestor!=contact->root)
+        ancestor=clip->skeleton.bones[ancestor].parent;
+    if (ancestor!=contact->root) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_skeletal_contact c=*contact;
+    const size_t at=contact_lower_bound(clip,c.effector,c.start);
+    if ((at && clip->contacts[at-1U].effector==c.effector && clip->contacts[at-1U].end>c.start) ||
+        (at<clip->contact_count && clip->contacts[at].effector==c.effector && c.end>clip->contacts[at].start))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (clip->contact_count==clip->contact_capacity)
+    {
+        size_t required,capacity,bytes;
+        if (!henka_checked_size_add(clip->contact_count,1U,&required) ||
+            !henka_checked_capacity(clip->contact_capacity,required,8U,
+                SIZE_MAX/sizeof(*clip->contacts),&capacity) ||
+            !henka_checked_size_multiply(capacity,sizeof(*clip->contacts),&bytes))
+            return HENKA_ERROR_LIMIT;
+        henka_skeletal_contact* next=henka_realloc(clip->contacts,bytes);
+        if (!next) return HENKA_ERROR_OUT_OF_MEMORY;
+        clip->contacts=next;
+        clip->contact_capacity=capacity;
+    }
+    memmove(clip->contacts+at+1U,clip->contacts+at,(clip->contact_count-at)*sizeof(*clip->contacts));
+    clip->contacts[at]=c;
+    ++clip->contact_count;
+    return HENKA_SUCCESS;
+}
+
+henka_result henka_skeletal_clip_remove_contact(henka_skeletal_clip* clip,
+    uint32_t effector,uint32_t start)
+{
+    if (!clip) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t at=contact_lower_bound(clip,effector,start);
+    if (at==clip->contact_count || clip->contacts[at].effector!=effector || clip->contacts[at].start!=start)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    memmove(clip->contacts+at,clip->contacts+at+1U,(clip->contact_count-at-1U)*sizeof(*clip->contacts));
+    --clip->contact_count;
     return HENKA_SUCCESS;
 }
 

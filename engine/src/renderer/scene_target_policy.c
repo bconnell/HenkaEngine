@@ -10,6 +10,14 @@ bool henka_opengl_scene_target_should_use_hdr(
         policy->hdr_ready && policy->hdr_dimensions_match;
 }
 
+bool henka_opengl_scene_target_should_use_bloom(
+    bool bloom_requested,
+    const henka_opengl_scene_target_policy* policy)
+{
+    return henka_opengl_scene_target_should_use_hdr(bloom_requested, policy) &&
+        policy->bloom_ready && policy->bloom_dimensions_match;
+}
+
 bool henka_opengl_scene_target_requires_sync(
     const henka_opengl_scene_target_policy* policy)
 {

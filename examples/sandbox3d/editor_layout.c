@@ -1326,6 +1326,14 @@ bool sandbox3d_editor_layout_modeling_toolbar_contains_interactive_point(
     return false;
 }
 
+bool sandbox3d_editor_frame_layout_scene_input_available(
+    const sandbox3d_editor_frame_layout* layout, bool editor_visible)
+{
+    return layout != NULL && henka_viewport_is_valid(layout->scene_viewport) &&
+        (!editor_visible || (isfinite(layout->scene_header.height) &&
+            layout->scene_header.height > 0.0f));
+}
+
 henka_viewport sandbox3d_editor_frame_layout_navigation_viewport(
     const henka_ui_context* ui_context,
     const sandbox3d_editor_frame_layout* layout,

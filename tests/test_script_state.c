@@ -1032,6 +1032,81 @@ static void test_project_scoped_progress(void)
     assert(test_script_state_remove_directory(saves)==0&&test_script_state_remove_directory(root)==0);
 }
 
+static void test_weather_checkpoint_scope(void)
+{
+    const char* root="weather-checkpoint-codec";
+    const char* path="weather-checkpoint-codec/saves/campaign.save";
+    const char* old="weather-checkpoint-codec/saves/legacy.save";
+    assert(test_script_state_make_directory(root)==0);
+    henka_script_state_store *scene=NULL,*other=NULL,*clone=NULL;
+    henka_script_progress *progress=NULL,*loaded=NULL;
+    bool present=false;
+    henka_script_weather_checkpoint weather={0},check={0};
+    memcpy(weather.relative_path,"weather/track.hwtk",sizeof("weather/track.hwtk"));
+    memset(weather.sha256,'A',64U);
+    weather.initial_tick=UINT64_MAX-100U;weather.tick=UINT64_MAX-99U;
+    weather.ticks_per_second=1000000U;weather.sub_tick_numerator=40U;weather.sub_tick_denominator=60U;
+    assert(henka_script_state_store_create(&scene)==HENKA_SUCCESS);
+    assert(henka_script_state_store_create(&other)==HENKA_SUCCESS);
+    assert(henka_script_state_store_set(scene,identity_a,1U,(henka_script_state_value){
+        HENKA_SCRIPT_STATE_VALUE_I32,{.i32=73}})==HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_save(scene,root,"legacy","weather-project","a.hscene")==HENKA_SUCCESS);
+    assert(henka_script_state_store_set_weather_checkpoint(scene,&weather)==HENKA_SUCCESS);
+    assert(henka_script_state_store_get_count(scene)==1U);
+    assert(henka_script_state_store_save_file(scene,root,"forbidden.hstate")!=HENKA_SUCCESS);
+    assert(henka_script_state_store_set_host_time_ns(scene,identity_a,2U,1U)!=HENKA_SUCCESS);
+    assert(henka_script_state_checkpoint_save(scene,root,"legacy","weather-project","a.hscene")==HENKA_SUCCESS);
+    assert(henka_script_progress_create(2U,&progress)==HENKA_SUCCESS);
+    assert(henka_script_progress_create(2U,&loaded)==HENKA_SUCCESS);
+    assert(henka_script_progress_load(progress,root,"legacy","weather-project","a.hscene",&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_put_scene(progress,"b.hscene",other)==HENKA_SUCCESS);
+    assert(henka_script_progress_set_active_scene(progress,"b.hscene")==HENKA_SUCCESS);
+    assert(henka_script_progress_save(progress,root,"campaign","weather-project",NULL)==HENKA_SUCCESS);
+    unsigned char bytes[4096],roundtrip[4096];
+    size_t size=checkpoint_test_read(path,bytes,sizeof(bytes));assert(!memcmp(bytes,"HCP2",4U));
+    assert(henka_script_progress_load(loaded,root,"campaign","weather-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_scene(loaded,"a.hscene",&clone,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_state_store_get_weather_checkpoint(clone,&check)==HENKA_SUCCESS);
+    assert(!strcmp(weather.relative_path,check.relative_path)&&!strcmp(weather.sha256,check.sha256)&&
+        weather.initial_tick==check.initial_tick&&weather.tick==check.tick&&weather.ticks_per_second==check.ticks_per_second&&
+        weather.sub_tick_numerator==check.sub_tick_numerator&&weather.sub_tick_denominator==check.sub_tick_denominator);
+    henka_script_state_value value;
+    assert(henka_script_state_store_get(clone,identity_a,1U,&value,&present)==HENKA_SUCCESS&&present&&value.as.i32==73);
+    assert(henka_script_progress_save(loaded,root,"campaign","weather-project",NULL)==HENKA_SUCCESS);
+    assert(checkpoint_test_read(path,roundtrip,sizeof(roundtrip))==size&&!memcmp(bytes,roundtrip,size));
+    assert(henka_script_progress_replace_existing_scene(loaded,"a.hscene",other)==HENKA_SUCCESS);
+    assert(henka_script_progress_save(loaded,root,"campaign","weather-project",NULL)!=HENKA_SUCCESS);
+    assert(checkpoint_test_read(path,roundtrip,sizeof(roundtrip))==size&&!memcmp(bytes,roundtrip,size));
+    assert(henka_script_progress_replace_existing_scene(loaded,"a.hscene",clone)==HENKA_SUCCESS);
+    assert(henka_script_progress_enable_project_state(loaded)==HENKA_SUCCESS);
+    assert(henka_script_progress_put_project_state(loaded,clone)!=HENKA_SUCCESS);
+    assert(henka_script_progress_put_project_state(loaded,other)==HENKA_SUCCESS);
+    assert(henka_script_progress_save(loaded,root,"campaign","weather-project",NULL)==HENKA_SUCCESS);
+    size=checkpoint_test_read(path,bytes,sizeof(bytes));assert(!memcmp(bytes,"HCP3",4U));
+    assert(henka_script_progress_enable_project_state(progress)==HENKA_SUCCESS);
+    assert(henka_script_progress_load(progress,root,"campaign","weather-project",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_save(progress,root,"campaign","weather-project",NULL)==HENKA_SUCCESS);
+    assert(checkpoint_test_read(path,roundtrip,sizeof(roundtrip))==size&&!memcmp(bytes,roundtrip,size));
+    /* Find the weather scene's nested HKS payload, change its remainder to
+     * denominator and repair the outer CRC: semantic validation still fails. */
+    size_t offset=0U;
+    for(size_t i=32U;i+16U<size;++i)
+        if(!memcmp(bytes+i,"HKS1",4U)&&checkpoint_test_u32(bytes+i+4U)==4U){offset=i;break;}
+    assert(offset!=0U&&checkpoint_test_u32(bytes+offset+8U)==1U);
+    memcpy(roundtrip,bytes,size);
+    checkpoint_test_set_u32(roundtrip+offset+16U+40U+88U,60U);
+    checkpoint_test_crc_v2(roundtrip,size);checkpoint_test_write(path,roundtrip,size);
+    assert(henka_script_progress_load(progress,root,"campaign","weather-project",NULL,&present)!=HENKA_SUCCESS&&!present);
+    assert(!strcmp(henka_script_progress_get_active_scene(progress),"b.hscene"));
+    checkpoint_test_write(path,bytes,size);
+    assert(henka_script_state_checkpoint_save(other,root,"legacy","weather-project","a.hscene")!=HENKA_SUCCESS);
+    henka_script_state_store_destroy(scene);henka_script_state_store_destroy(other);henka_script_state_store_destroy(clone);
+    henka_script_progress_destroy(progress);henka_script_progress_destroy(loaded);
+    assert(remove(path)==0&&remove(old)==0&&test_script_state_remove_directory("weather-checkpoint-codec/saves")==0&&
+        test_script_state_remove_directory(root)==0);
+    puts("HCP1 migration to HCP2/3 scene metadata, ordinary State isolation, byte-exact reserialization and CRC-repaired invalid cursor rejection PASS");
+}
+
 int main(void)
 {
     const size_t allocations_before = henka_memory_get_allocation_count();
@@ -1045,6 +1120,7 @@ int main(void)
     test_multi_scene_progress();
     test_multi_scene_streaming_limit();
     test_project_scoped_progress();
+    test_weather_checkpoint_scope();
     assert(henka_memory_get_allocation_count() == allocations_before);
     puts("henka_script_state_tests: PASS");
     return 0;

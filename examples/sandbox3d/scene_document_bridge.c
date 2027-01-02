@@ -1,5 +1,7 @@
 #include "scene_document_bridge.h"
 #include "native_scene_metadata.h"
+#include "assembly_projection.h"
+#include "native_material_compare.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -26,6 +28,7 @@ struct sandbox3d_scene_document_bridge
     bool play_locked;
     size_t binding_count,binding_capacity;
     sandbox3d_scene_document_binding* bindings;
+    const sandbox3d_assembly_projection* assembly;
 };
 
 static size_t sandbox3d_scene_document_bridge_find_document_index(
@@ -94,10 +97,16 @@ static henka_result sandbox3d_scene_document_bridge_apply_hierarchy_links(
              * failure can restore both the hierarchy and prior pinned proxy. */
             applied_order[applied_count++] = index;
             henka_entity previous_proxy=HENKA_INVALID_ENTITY;
-            result=henka_scene_get_entity_interaction_proxy_parent(scene,entities[index],&previous_proxy);
+            henka_entity current_parent=HENKA_INVALID_ENTITY;
+            result=henka_scene_get_entity_parent(scene,entities[index],&current_parent);
+            if(result==HENKA_SUCCESS)
+                result=henka_scene_get_entity_interaction_proxy_parent(scene,entities[index],&previous_proxy);
             if(result==HENKA_SUCCESS && previous_proxy!=HENKA_INVALID_ENTITY && previous_proxy!=proxy_entities[index])
                 result=henka_scene_set_entity_interaction_proxy_parent(scene,entities[index],HENKA_INVALID_ENTITY);
-            if(result==HENKA_SUCCESS)
+            /* An unchanged link already has its authoritative local TRS.
+             * KEEP_WORLD unnecessarily inverts the parent and recomposes
+             * local pose, rounding a child's coordinates every application. */
+            if(result==HENKA_SUCCESS && current_parent!=parent_entities[index])
                 result=henka_scene_set_entity_parent(scene,entities[index],parent_entities[index],HENKA_SCENE_PARENT_KEEP_WORLD);
             if(result==HENKA_SUCCESS)
                 result=henka_scene_set_entity_interaction_proxy_parent(scene,entities[index],proxy_entities[index]);
@@ -387,6 +396,26 @@ henka_result sandbox3d_scene_document_bridge_get_object(
         bridge->document, document_id, out_object);
 }
 
+henka_result sandbox3d_scene_document_bridge_set_assembly_projection(
+    sandbox3d_scene_document_bridge* bridge,const sandbox3d_assembly_projection* projection)
+{
+    if (!bridge || bridge->play_locked) return HENKA_ERROR_INVALID_STATE;
+    bridge->assembly=projection;
+    return HENKA_SUCCESS;
+}
+henka_result sandbox3d_scene_document_bridge_get_runtime_object(
+    const sandbox3d_scene_document_bridge* bridge,henka_scene_document_id id,
+    henka_scene_document_object* out)
+{
+    henka_result r=sandbox3d_scene_document_bridge_get_object(bridge,id,out);
+    if (r==HENKA_SUCCESS && sandbox3d_assembly_projection_child(bridge->assembly,id))
+    {
+        out->renderer.enabled=false;
+        out->physics.enabled=false;
+    }
+    return r;
+}
+
 henka_result sandbox3d_scene_document_bridge_reserve_bindings(
     sandbox3d_scene_document_bridge* bridge,size_t required)
 {
@@ -481,62 +510,10 @@ henka_result sandbox3d_scene_document_bridge_get_entity(
     return HENKA_SUCCESS;
 }
 
-static bool sandbox3d_scene_document_bridge_vec3_equal(
-    henka_vec3 left,
-    henka_vec3 right)
-{
-    return left.x == right.x && left.y == right.y && left.z == right.z;
-}
-
-static bool sandbox3d_scene_document_bridge_vec4_equal(
-    henka_vec4 left,
-    henka_vec4 right)
-{
-    return left.x == right.x && left.y == right.y &&
-        left.z == right.z && left.w == right.w;
-}
-
 bool sandbox3d_scene_document_bridge_material_scalars_equal(
-    const henka_material* left,
-    const henka_material* right)
+    const henka_material* left,const henka_material* right)
 {
-    return left != NULL && right != NULL &&
-        left->type == right->type &&
-        left->base_color_uv_set == right->base_color_uv_set &&
-        left->normal_uv_set == right->normal_uv_set &&
-        left->metallic_roughness_uv_set == right->metallic_roughness_uv_set &&
-        left->occlusion_uv_set == right->occlusion_uv_set &&
-        left->emissive_uv_set == right->emissive_uv_set &&
-        left->transmission_uv_set == right->transmission_uv_set &&
-        left->thickness_uv_set == right->thickness_uv_set &&
-        sandbox3d_scene_document_bridge_vec4_equal(left->base_color, right->base_color) &&
-        left->metallic == right->metallic &&
-        left->roughness == right->roughness &&
-        sandbox3d_scene_document_bridge_vec3_equal(left->emissive_color, right->emissive_color) &&
-        left->emissive_strength == right->emissive_strength &&
-        left->specular_factor == right->specular_factor &&
-        sandbox3d_scene_document_bridge_vec3_equal(left->specular_color, right->specular_color) &&
-        left->ior == right->ior &&
-        left->transmission == right->transmission &&
-        left->thickness == right->thickness &&
-        left->attenuation_distance == right->attenuation_distance &&
-        sandbox3d_scene_document_bridge_vec3_equal(left->attenuation_color, right->attenuation_color) &&
-        left->subsurface == right->subsurface &&
-        sandbox3d_scene_document_bridge_vec3_equal(left->subsurface_color, right->subsurface_color) &&
-        left->normal_scale == right->normal_scale &&
-        left->occlusion_strength == right->occlusion_strength &&
-        left->clearcoat == right->clearcoat &&
-        left->clearcoat_roughness == right->clearcoat_roughness &&
-        left->alpha_cutoff == right->alpha_cutoff &&
-        left->alpha_mode == right->alpha_mode &&
-        left->use_texture == right->use_texture &&
-        left->use_lighting == right->use_lighting &&
-        left->depth_test == right->depth_test &&
-        left->double_sided == right->double_sided &&
-        left->cast_shadows == right->cast_shadows &&
-        left->receive_shadows == right->receive_shadows &&
-        sandbox3d_scene_document_bridge_vec3_equal(left->sheen_color, right->sheen_color) &&
-        left->sheen_roughness == right->sheen_roughness;
+    return sandbox3d_native_material_scalars_equal(left,right);
 }
 
 henka_result sandbox3d_scene_document_bridge_overlay_material(
@@ -625,7 +602,8 @@ static henka_result sandbox3d_scene_document_bridge_build_object_update(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     if (object->physics.shape==HENKA_PHYSICS_SHAPE_TRIANGLE_MESH &&
-        object->source.native_metadata_path[0])
+        object->source.native_metadata_path[0] &&
+        !sandbox3d_assembly_projection_root(bridge->assembly,document_id))
     {
         sandbox3d_native_scene_metadata decoded={0};
         henka_settings* metadata=NULL;
@@ -677,7 +655,7 @@ static henka_result sandbox3d_scene_document_bridge_build_object_update(
         .name = object->name,
         .transform = object->transform,
         .visible = object->visible,
-        .renderer_enabled = object->renderer.enabled,
+        .renderer_enabled = object->renderer.enabled && !sandbox3d_assembly_projection_child(bridge->assembly,document_id),
         .interaction = {
             object->interaction.enabled,
             object->interaction.max_distance,
@@ -972,8 +950,11 @@ rollback:
         const size_t restore_index = applied_order[--applied_count];
         (void)henka_scene_set_entity_interaction_proxy_parent(bridge->scene,
             entities[restore_index],HENKA_INVALID_ENTITY);
-        (void)henka_scene_set_entity_parent(bridge->scene,entities[restore_index],
-            previous_parents[restore_index],HENKA_SCENE_PARENT_KEEP_WORLD);
+        henka_entity current_parent=HENKA_INVALID_ENTITY;
+        if (henka_scene_get_entity_parent(bridge->scene,entities[restore_index],&current_parent)==HENKA_SUCCESS &&
+            current_parent!=previous_parents[restore_index])
+            (void)henka_scene_set_entity_parent(bridge->scene,entities[restore_index],
+                previous_parents[restore_index],HENKA_SCENE_PARENT_KEEP_WORLD);
         (void)henka_scene_set_entity_interaction_proxy_parent(bridge->scene,
             entities[restore_index],previous_proxies[restore_index]);
     }
@@ -1068,7 +1049,12 @@ henka_result sandbox3d_scene_document_bridge_sync_object(
     }
     candidate.transform = info.transform;
     candidate.visible = info.visible;
-    candidate.renderer.enabled = info.renderer_enabled;
+    if (sandbox3d_assembly_projection_child(bridge->assembly,document_id))
+    {
+        if (info.renderer_enabled) return HENKA_ERROR_INVALID_STATE;
+        /* Renderer suppression is not a persisted visibility edit. */
+    }
+    else candidate.renderer.enabled = info.renderer_enabled;
     candidate.interaction.enabled = interaction.enabled;
     candidate.interaction.max_distance = interaction.max_distance;
     if (parent == HENKA_INVALID_ENTITY)
@@ -1101,7 +1087,7 @@ henka_result sandbox3d_scene_document_bridge_make_physics_body_desc(
     if (out_desc == NULL ||
         sandbox3d_scene_document_bridge_get_bound_object(
             bridge, document_id, &object, &entity) != HENKA_SUCCESS ||
-        !object.physics.enabled)
+        !object.physics.enabled || sandbox3d_assembly_projection_child(bridge->assembly,document_id))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -1155,15 +1141,18 @@ henka_result sandbox3d_scene_document_bridge_create_native_mesh_body(
     henka_entity entity=HENKA_INVALID_ENTITY;
     if (!world || !bridge || !bridge->project_root[0] ||
         sandbox3d_scene_document_bridge_get_bound_object(bridge,document_id,&object,&entity)!=HENKA_SUCCESS ||
-        !object.physics.enabled || object.physics.shape!=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH ||
+        !object.physics.enabled || sandbox3d_assembly_projection_child(bridge->assembly,document_id) ||
+        object.physics.shape!=HENKA_PHYSICS_SHAPE_TRIANGLE_MESH ||
         !henka_scene_document_native_triangle_collider_eligible(&object))
         return HENKA_ERROR_INVALID_ARGUMENT;
     char* path=NULL;
     henka_authoring_mesh* source=NULL;
     henka_authoring_triangle_geometry geometry={0};
-    henka_result result=henka_path_resolve_confined_file(bridge->project_root,object.source.path,false,&path);
-    if(result==HENKA_SUCCESS) result=henka_authoring_mesh_load_file_new(path,&source);
-    if(result==HENKA_SUCCESS && object.source.native_metadata_path[0])
+    const sandbox3d_assembly_projection_entry* assembly=sandbox3d_assembly_projection_root(bridge->assembly,document_id);
+    henka_result result=assembly?HENKA_SUCCESS:
+        henka_path_resolve_confined_file(bridge->project_root,object.source.path,false,&path);
+    if(result==HENKA_SUCCESS && !assembly) result=henka_authoring_mesh_load_file_new(path,&source);
+    if(result==HENKA_SUCCESS && !assembly && object.source.native_metadata_path[0])
     {
         sandbox3d_native_scene_metadata decoded={0};
         henka_settings* metadata=NULL;
@@ -1171,7 +1160,7 @@ henka_result sandbox3d_scene_document_bridge_create_native_mesh_body(
         sandbox3d_scene_metadata_destroy(&decoded);
         henka_settings_destroy(metadata);
     }
-    if(result==HENKA_SUCCESS) result=henka_authoring_mesh_export_triangle_geometry(source,&geometry);
+    if(result==HENKA_SUCCESS) result=henka_authoring_mesh_export_triangle_geometry(assembly?assembly->verified_mesh:source,&geometry);
     if(result==HENKA_SUCCESS)
     {
         henka_physics_body_desc desc={0};

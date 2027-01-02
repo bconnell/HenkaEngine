@@ -68,6 +68,39 @@ try {
     Remove-Item -LiteralPath $manifestPath
     Assert-Rejected {Get-HenkaPreparedValidationSnapshot -RepoRoot $owned -BuildRoot $owned -Configuration Debug} 'missing provenance'
     Write-Output '[pass] Exact prepared validation admission and inventory mutation controls passed.'
+
+    # CTest renames LastTest.log.tmp only after completion. Exercise both
+    # failure artifacts and a retained incomplete attempt without importing
+    # stale output from a previous execution of the same prepared build.
+    $temporary=Join-Path $owned 'Testing/Temporary'
+    $evidence=Join-Path $owned 'ctest-evidence'
+    $null=New-Item -ItemType Directory -Path $temporary -Force
+    $null=New-Item -ItemType Directory -Path $evidence
+    $started=[DateTime]::UtcNow.AddSeconds(-10)
+    $stale=Join-Path $temporary 'LastTest.log'
+    Write-HenkaUtf8NoBom -Path $stale -Text 'stale earlier attempt'
+    (Get-Item -LiteralPath $stale).LastWriteTimeUtc=$started.AddMinutes(-1)
+    Write-HenkaUtf8NoBom -Path (Join-Path $temporary 'LastTest.log.tmp') -Text 'partial current attempt'
+    Write-HenkaUtf8NoBom -Path (Join-Path $temporary 'LastTestsFailed.log') -Text 'current result'
+    $retained=@(Copy-HenkaCTestAttemptEvidence -BuildRoot $owned -EvidenceDirectory $evidence -StartedUtc $started)
+    if ($retained.Count -ne 2 -or 'LastTest.log.tmp' -notin $retained -or 'LastTestsFailed.log' -notin $retained -or
+        (Test-Path -LiteralPath (Join-Path $evidence 'LastTest.log'))) {
+        throw 'CTest attempt retention lost partial evidence or imported stale output.'
+    }
+    foreach ($name in $retained) {
+        if ((Get-FileHash -LiteralPath (Join-Path $temporary $name)).Hash -cne
+            (Get-FileHash -LiteralPath (Join-Path $evidence $name)).Hash) {
+            throw "CTest attempt evidence changed during retention: $name"
+        }
+    }
+    Write-HenkaUtf8NoBom -Path $stale -Text 'completed current attempt'
+    $retained=@(Copy-HenkaCTestAttemptEvidence -BuildRoot $owned -EvidenceDirectory $evidence -StartedUtc $started)
+    if ('LastTest.log' -notin $retained -or
+        (Get-Content -LiteralPath (Join-Path $evidence 'LastTest.log') -Raw) -cne 'completed current attempt') {
+        throw 'CTest attempt retention lost completed LastTest.log.'
+    }
+    Write-Output '[pass] CTest attempt evidence preserves current completed/partial logs and rejects stale logs.'
+
 } finally {
     Remove-Item -LiteralPath $owned -Recurse -Force
 }
