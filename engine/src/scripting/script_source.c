@@ -10,6 +10,8 @@
 #define HENKA_ENABLE_LUA 1
 #endif
 
+#include "script_source_internal.h"
+
 struct henka_script_source_document
 {
     henka_script_language language;
@@ -71,17 +73,24 @@ static void henka_script_source_copy_message(
     destination[source_size] = '\0';
 }
 
-static void henka_script_source_set_hks_diagnostic(
+void henka_script_source_set_hks_diagnostic(
     henka_script_source_diagnostic* destination,
     henka_result result,
     const henka_hks_diagnostic* source)
 {
+    if (destination == NULL) return;
     henka_script_source_clear_diagnostic(destination);
     destination->result = result;
     if (source != NULL)
     {
         destination->line = source->line;
         destination->column = source->column;
+        if (result != HENKA_SUCCESS && source->has_byte_range)
+        {
+            destination->has_byte_range = true;
+            destination->byte_offset = source->offset;
+            destination->byte_length = source->length;
+        }
         henka_script_source_copy_message(
             destination->message,
             sizeof(destination->message),
@@ -90,11 +99,12 @@ static void henka_script_source_set_hks_diagnostic(
 }
 
 #if HENKA_ENABLE_LUA
-static void henka_script_source_set_lua_diagnostic(
+void henka_script_source_set_lua_diagnostic(
     henka_script_source_diagnostic* destination,
     henka_result result,
     const henka_lua_diagnostic* source)
 {
+    if (destination == NULL) return;
     henka_script_source_clear_diagnostic(destination);
     destination->result = result;
     if (source != NULL)

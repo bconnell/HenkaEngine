@@ -15,6 +15,7 @@
 #include <henka/memory.h>
 
 #include "window_scale.h"
+#include "platform_gamepad.h"
 
 #define HENKA_PLATFORM_AUTOMATION_INPUT_DIAGNOSTIC_RECORD_LIMIT 4096U
 
@@ -90,6 +91,7 @@ bool henka_input_automation_begin(
     input->mouse_position = (henka_vec2){0.0f, 0.0f};
     input->mouse_delta = (henka_vec2){0.0f, 0.0f};
     input->mouse_wheel_delta = (henka_vec2){0.0f, 0.0f};
+    input->pinch = (henka_input_pinch){0};
     return true;
 }
 
@@ -542,6 +544,7 @@ void henka_platform_release_input_on_focus_loss(henka_input_state* input)
 
     input->mouse_delta = (henka_vec2){0.0f, 0.0f};
     input->mouse_wheel_delta = (henka_vec2){0.0f, 0.0f};
+    input->pinch = (henka_input_pinch){0};
     input->text_input_size = 0U;
     input->text_input[0] = '\0';
     input->text_input_overflowed = false;
@@ -660,6 +663,7 @@ struct henka_platform
     bool automation_input_owned;
     bool multi_window_available;
     bool main_window_focused;
+    henka_platform_gamepad gamepad;
     henka_window_id next_tool_window_id;
     henka_platform_tool_window tool_windows[HENKA_MAX_TOOL_WINDOWS];
     SDL_Cursor* horizontal_resize_cursor;
@@ -1146,6 +1150,7 @@ henka_result henka_platform_create(
     platform->next_tool_window_id = 2U;
     platform->last_event_route = HENKA_WINDOW_EVENT_ROUTE_NONE;
     platform->last_tool_window_id = HENKA_INVALID_WINDOW_ID;
+    henka_platform_gamepad_initialize(&platform->gamepad);
     HENKA_LOG_INFO("platform window created");
 
     *out_platform = platform;
@@ -1162,6 +1167,7 @@ void henka_platform_destroy(struct henka_platform* platform)
     }
 
     HENKA_LOG_INFO("destroying platform");
+    henka_platform_gamepad_destroy(&platform->gamepad);
 
     for (index = 0U; index < HENKA_MAX_TOOL_WINDOWS; ++index)
     {
@@ -1190,6 +1196,43 @@ void henka_platform_destroy(struct henka_platform* platform)
 
     henka_free(platform);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
+henka_result henka_platform_list_gamepads(const struct henka_platform* platform,uint32_t* ids,size_t capacity,size_t* out_count)
+{
+    return platform==NULL?HENKA_ERROR_INVALID_ARGUMENT:
+        henka_platform_gamepad_list(&platform->gamepad,ids,capacity,out_count);
+}
+
+henka_result henka_platform_select_gamepad(struct henka_platform* platform,uint32_t device_id)
+{
+    return platform==NULL?HENKA_ERROR_INVALID_ARGUMENT:
+        henka_platform_gamepad_select(&platform->gamepad,device_id);
+}
+
+void henka_platform_suspend_gamepad(struct henka_platform* platform)
+{
+    if(platform!=NULL)henka_platform_gamepad_disarm(&platform->gamepad);
+}
+
+henka_result henka_platform_list_controllers(const struct henka_platform* platform,uint32_t* ids,size_t capacity,size_t* out_count)
+{
+    return platform==NULL?HENKA_ERROR_INVALID_ARGUMENT:
+        henka_platform_controller_list(&platform->gamepad,ids,capacity,out_count);
+}
+henka_result henka_platform_read_raw_controller(const struct henka_platform* platform,bool input_owned,
+    uint32_t id,henka_raw_controller_info* info,int16_t* axes,size_t axis_capacity,
+    uint8_t* buttons,size_t button_capacity,uint8_t* hats,size_t hat_capacity)
+{
+    return platform==NULL?HENKA_ERROR_INVALID_ARGUMENT:
+        henka_platform_controller_read(&platform->gamepad,platform->main_window_focused&&!input_owned,
+            id,info,axes,axis_capacity,buttons,button_capacity,hats,hat_capacity);
+}
+henka_result henka_platform_select_raw_controller(struct henka_platform* platform,
+    uint32_t id,const henka_raw_controller_layout* layout)
+{
+    return platform==NULL?HENKA_ERROR_INVALID_ARGUMENT:
+        henka_platform_controller_select_raw(&platform->gamepad,id,layout);
 }
 
 void henka_platform_set_multi_window_available(
@@ -1579,6 +1622,8 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
 
     while (SDL_PollEvent(&event))
     {
+        henka_platform_gamepad_event(&platform->gamepad,&event,
+            platform->main_window_focused && !input->automation_input_owned);
         switch (event.type)
         {
             case SDL_EVENT_QUIT:
@@ -1670,6 +1715,7 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
                     if (!focused)
                     {
                         henka_platform_release_input_on_focus_loss(input);
+                        henka_platform_gamepad_disarm(&platform->gamepad);
                     }
                 }
                 else if ((tool_window = henka_platform_find_tool_window_by_native_id(platform, event.window.windowID)) != NULL)
@@ -1937,6 +1983,51 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
                 break;
             }
 
+            case SDL_EVENT_PINCH_BEGIN:
+            case SDL_EVENT_PINCH_UPDATE:
+            case SDL_EVENT_PINCH_END:
+            {
+                /* Some SDL backends leave windowID zero. Admit these only
+                 * with current main-window mouse focus, never by guessing
+                 * that a global event belongs to this application. */
+                const bool main_pinch = henka_platform_event_is_main_window(platform, event.pinch.windowID) ||
+                    (event.pinch.windowID == 0U && SDL_GetMouseFocus() == platform->window);
+                if (input->automation_input_owned || !main_pinch || !platform->main_window_focused)
+                {
+                    input->pinch = (henka_input_pinch){0};
+                    break;
+                }
+                platform->last_event_route = HENKA_WINDOW_EVENT_ROUTE_MAIN;
+                if (event.type == SDL_EVENT_PINCH_BEGIN)
+                {
+                    /* A new gesture replaces stale state even if both
+                     * gestures began in the same frame. */
+                    input->pinch = (henka_input_pinch){0};
+                    float x, y;
+                    (void)SDL_GetMouseState(&x, &y);
+                    if (isfinite(x) && isfinite(y))
+                    {
+                        input->pinch.began = true;
+                        input->pinch.active = true;
+                        input->pinch.origin = (henka_vec2){x,y};
+                    }
+                }
+                else if (event.type == SDL_EVENT_PINCH_UPDATE && input->pinch.active)
+                {
+                    if (isfinite(event.pinch.scale) && event.pinch.scale > 0.0f)
+                    {
+                        const float next = input->pinch.logarithmic_scale + logf(event.pinch.scale);
+                        if (isfinite(next)) input->pinch.logarithmic_scale = next;
+                    }
+                }
+                else if (event.type == SDL_EVENT_PINCH_END && input->pinch.active)
+                {
+                    input->pinch.active = false;
+                    input->pinch.ended = true;
+                }
+                break;
+            }
+
             case SDL_EVENT_MOUSE_WHEEL:
                 if (!henka_platform_event_is_main_window(platform, event.wheel.windowID))
                 {
@@ -1975,6 +2066,8 @@ henka_result henka_platform_poll_events(struct henka_platform* platform, henka_i
     }
 
     henka_platform_poll_automation_event(input);
+    henka_platform_gamepad_sample(&platform->gamepad,
+        platform->main_window_focused && !input->automation_input_owned,&input->gamepad);
     out_state->close_requested = out_state->close_requested || input->close_requested;
 
     return HENKA_SUCCESS;

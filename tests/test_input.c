@@ -3,11 +3,80 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include <SDL3/SDL.h>
 
 #include <henka/engine.h>
 #include <henka/input.h>
 
 #include "../engine/src/henka_internal.h"
+
+static bool push_pinch(SDL_EventType type,SDL_WindowID window,float scale)
+{
+    SDL_Event e={0};
+    e.type=type;e.pinch.windowID=window;e.pinch.scale=scale;
+    return SDL_PushEvent(&e);
+}
+static bool push_focus(SDL_EventType type,SDL_WindowID window)
+{
+    SDL_Event e={0};e.type=type;e.window.windowID=window;
+    return SDL_PushEvent(&e);
+}
+static bool test_native_pinch_routing(henka_engine* engine)
+{
+    henka_platform_frame_state frame;
+    int windows_count=0;
+    SDL_Window** windows=SDL_GetWindows(&windows_count);
+    if (!windows || windows_count!=1)
+    {
+        SDL_free(windows);return false;
+    }
+    const SDL_WindowID id=SDL_GetWindowID(windows[0]);
+    SDL_free(windows);
+    if (id==0U || henka_platform_poll_events(engine->platform,&engine->input,&frame)!=HENKA_SUCCESS)
+        return false;
+    /* Route real SDL queue events through the native platform owner. No
+     * physical touchpad/Windows driver is inferred from synthetic events. */
+    if (!push_focus(SDL_EVENT_WINDOW_FOCUS_GAINED,id) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,1.2f) ||
+        henka_platform_poll_events(engine->platform,&engine->input,&frame)!=HENKA_SUCCESS ||
+        henka_input_get_pinch(engine).active)
+        return false;
+    if (!push_pinch(SDL_EVENT_PINCH_BEGIN,id,0.0f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,1.25f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,0.8f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,1.1f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,0.0f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,NAN) ||
+        henka_platform_poll_events(engine->platform,&engine->input,&frame)!=HENKA_SUCCESS)
+        return false;
+    henka_input_pinch pinch=henka_input_get_pinch(engine);
+    if (!pinch.began || !pinch.active || pinch.ended ||
+        fabsf(pinch.logarithmic_scale-logf(1.1f))>0.00001f)
+        return false;
+    const SDL_WindowID other=id==UINT32_MAX?id-1U:id+1U;
+    if (!push_pinch(SDL_EVENT_PINCH_UPDATE,other,4.0f) ||
+        henka_platform_poll_events(engine->platform,&engine->input,&frame)!=HENKA_SUCCESS ||
+        henka_input_get_pinch(engine).active || henka_input_get_pinch(engine).logarithmic_scale!=0.0f)
+        return false;
+    if (!push_pinch(SDL_EVENT_PINCH_BEGIN,id,0.0f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,1.5f) ||
+        !push_pinch(SDL_EVENT_PINCH_END,id,0.0f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,2.0f) ||
+        henka_platform_poll_events(engine->platform,&engine->input,&frame)!=HENKA_SUCCESS)
+        return false;
+    pinch=henka_input_get_pinch(engine);
+    if (!pinch.began || !pinch.ended || pinch.active ||
+        fabsf(pinch.logarithmic_scale-logf(1.5f))>0.00001f)
+        return false;
+    if (!push_pinch(SDL_EVENT_PINCH_BEGIN,id,0.0f) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,1.5f) ||
+        !push_focus(SDL_EVENT_WINDOW_FOCUS_LOST,id) ||
+        !push_pinch(SDL_EVENT_PINCH_UPDATE,id,3.0f) ||
+        henka_platform_poll_events(engine->platform,&engine->input,&frame)!=HENKA_SUCCESS)
+        return false;
+    pinch=henka_input_get_pinch(engine);
+    return !pinch.active && !pinch.began && !pinch.ended && pinch.logarithmic_scale==0.0f;
+}
 
 static void test_default_interaction_binding(void)
 {
@@ -27,7 +96,8 @@ static void test_default_interaction_binding(void)
             henka_input_get_action_key_binding(engine, HENKA_INPUT_ACTION_INTERACT, 0U) == HENKA_KEY_ENTER &&
             henka_input_clear_action_bindings(engine, HENKA_INPUT_ACTION_INTERACT) == HENKA_SUCCESS &&
             henka_input_get_action_key_binding_count(engine, HENKA_INPUT_ACTION_INTERACT) == 0U &&
-            henka_input_get_action_key_binding(engine, HENKA_INPUT_ACTION_MOVE_UP, 0U) == HENKA_KEY_E;
+            henka_input_get_action_key_binding(engine, HENKA_INPUT_ACTION_MOVE_UP, 0U) == HENKA_KEY_E &&
+            test_native_pinch_routing(engine);
     }
     henka_engine_destroy(engine);
     HENKA_TEST_ASSERT(passed);
@@ -106,6 +176,7 @@ void henka_test_input(void)
     input.mouse_buttons_pressed[HENKA_MOUSE_BUTTON_LEFT] = true;
     input.mouse_delta = (henka_vec2){4.0f, -3.0f};
     input.mouse_wheel_delta = (henka_vec2){1.0f, 2.0f};
+    input.pinch = (henka_input_pinch){true,true,false,{10,20},0.5f};
     memcpy(input.text_input, "focus", 6U);
     input.text_input_size = 5U;
     henka_platform_release_input_on_focus_loss(&input);
@@ -119,6 +190,7 @@ void henka_test_input(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(input.mouse_delta.y, 0.0f, 0.0001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(input.mouse_wheel_delta.x, 0.0f, 0.0001f);
     HENKA_TEST_ASSERT_FLOAT_CLOSE(input.mouse_wheel_delta.y, 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT(!input.pinch.active && !input.pinch.began && !input.pinch.ended && input.pinch.logarithmic_scale==0.0f);
     HENKA_TEST_ASSERT(input.text_input_size == 0U);
     HENKA_TEST_ASSERT(input.text_input[0] == '\0');
 

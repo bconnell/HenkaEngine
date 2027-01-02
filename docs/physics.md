@@ -357,3 +357,23 @@ CCD now reuses the previous committed contact impulse estimate at most once, dur
 ## Staged indexed coplanar sphere seam handling
 
 Final-pose advanced mesh manifold collection can suppress a redundant sphere-child contact at the interior of a shared indexed edge. Suppression requires exactly one adjacent triangle, opposite sides of the edge, a coplanar surface, and an actual face-aligned sphere witness strictly inside the adjacent triangle. The remaining face witness is generated normally, not fabricated or blended. The adjacency scan charges every inspected triangle to the existing surface visit budget. Nonmanifold edges, vertices, unmatched indices, open edges, folds and unsupported cases retain their original contacts. Impact-time and public cast witnesses remain unchanged, and capsule/box adjacency handling is not included. Regression sources contrast two sphere children straddling a coplanar indexed diagonal with the genuine exposed edge after removing a triangle. Native and performance acceptance pending.
+
+## Grounded transport and character stride
+
+On a continuous kinematic contact the controller inherits horizontal
+translation and the supported upright box yaw chord. Movement tuning uses
+the previous solved velocity relative to that transport. Horizontal
+damping acts on relative motion. A jump retains the existing instantaneous
+departure calculation. Static contacts keep their original response.
+
+Call henka_character_controller_get_planar_carry after the usual single
+prepare, fixed step and sync sequence. This reads the synchronized XZ
+transport without advancing anything. Translation uses the difference
+between support positions. Rotation uses the same fixed step chord as
+the velocity command. Keep the support command and timestep stable between
+prepare and the physics step. A changed contact, cleared transform or
+unprepared sync has no carry sample.
+
+Play subtracts this displacement from solved travel for stride phase and
+heading. It still reports world velocity for camera and gameplay consumers.
+This does not plant individual feet or apply platform yaw to the view.

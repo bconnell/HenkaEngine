@@ -47,6 +47,29 @@ The current foundation provides:
 
 The API allocates only within caller-selected bounded capacities. Invalid faces and capacity failures preserve prior topology. Render buffers remain caller-owned.
 
+An editable mesh is not permanently restricted to the capacities with which
+it was created or loaded. First-party callers may use
+`henka_authoring_mesh_desc_storage_bytes()` to estimate a requested reserve
+and `henka_authoring_mesh_reserve()` to grow vertex, edge, face and corner
+capacity transactionally. It never shrinks existing reserve. Growth preserves
+logical component IDs, lineage, material slots and regions, corner UVs,
+hard/seam state and exact geometric topology. An already sufficient reserve
+is allocation-free. Invalid/overflowing capacity and allocation failure
+retain the original mesh. A caller that intends to change topology can
+reserve only the extra space it requires, then invoke the existing modeling
+operation. Undo/redo checkpoints include the reserve. Existing topology
+operations still reject insufficient capacity unless the caller explicitly
+prepares it; the editor does not yet automatically grow every operator.
+
+
+The connected face-region extrusion result can return one authoritative cap
+identity per input face through `henka_authoring_mesh_extrude_face_region_with_caps()`.
+Both direct editor extrusion and the modal Preview/Apply path consume those
+identities instead of inferring new caps from active counts or physical slots.
+The focused native regression exercises sparse/deleted face slots and cap
+identity in source order for both newly created and retained caps. Native
+editor graphical acceptance of the changed routes remains separate.
+
 ## Topology analysis and repair
 
 `<henka/authoring_topology.h>` provides non-destructive analysis and explicit candidate-based repair.

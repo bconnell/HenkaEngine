@@ -678,6 +678,11 @@ try
         throw "MCP diagnostics stderr did not close before the hard deadline."
     }
     $stderr_text = $stderr_task.Result
+    if ($stderr_text -match 'possible memory leak detected' -or
+        $stderr_text -notmatch 'memory shutdown clean: no active allocations tracked')
+    {
+        throw "MCP exit did not confirm a clean engine allocation count."
+    }
     if ($null -ne $marketRoot -and $MarketView -notin @('market','capacity-shop') -and
         $stderr_text -notmatch 'HENKA_AUTOMATION_DIAGNOSTIC app_frame_capture status=requested')
     {

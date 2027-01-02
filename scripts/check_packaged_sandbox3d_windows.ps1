@@ -1572,8 +1572,11 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
         Write-Output "[pass] Packaged Object Details hid the canonical '$Name' object"
     }
 
-    $row = Wait-LastLogRegexMatch -Path $StdoutPath -Pattern $rowPattern `
-        -GroupName 'hidden' -ExpectedValue '1' -TimeoutMilliseconds 5000
+    $row = Find-HenkaSceneObjectsHiddenRowAfterHide `
+        -Name $Name -Entity $entity -Handle $Handle `
+        -FramebufferWidth $FramebufferWidth -FramebufferHeight $FramebufferHeight `
+        -SceneObjects $topology.SceneObjects -StdoutPath $StdoutPath `
+        -StartingOffset $hideOffset
     if ($null -eq $row -or $row.Groups['entity'].Value -ne $entity -or
         $row.Groups['hidden'].Value -ne '1') {
         throw "The product Hide Object action did not preserve '$Name' as the same hidden canonical entity."
@@ -1595,20 +1598,6 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     $alternateEntity = $alternateIdentity.Groups['entity'].Value
     if ($alternateEntity -eq $entity) {
         throw "The alternate row resolved to the same canonical entity as '$Name'."
-    }
-    if (-not (Wait-HenkaSceneObjectsRowDrawAfterOffset -Path $StdoutPath `
-            -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
-        throw "No fresh Scene Objects row draw followed the real Hide action."
-    }
-    $postHideLayout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
-    if ($null -eq $postHideLayout) { throw "No current Scene Objects layout after hiding '$Name'." }
-    if ($postHideLayout.PageCount -gt 1) {
-        $pagerPattern = '^HENKA_AUTOMATION_DIAGNOSTIC scene_objects_pager page=' +
-            $postHideLayout.Page + ' page_count=' + $postHideLayout.PageCount + ' .+\.$'
-        if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $pagerPattern `
-                -StartingOffset $hideOffset -TimeoutMilliseconds 5000)) {
-            throw "The hidden-row reflow did not report its current pager."
-        }
     }
     $alternate = Find-HenkaSceneObjectsRowAuthorityThroughPager `
         -Name $AlternateName -Entity $alternateEntity -Handle $Handle `
@@ -1667,11 +1656,17 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
 
     $rowStartY = [double]$row.Groups['y'].Value
     $preCompactRowHeight = [double]$row.Groups['height'].Value
-    $minimumOneLineRowHeight = 28.0
+    # Derive the actual hierarchy bottom and measured font height from
+    # the current production layout, not the historical fixed footer.
+    $currentLayout = Get-HenkaSceneObjectsLayoutReport -Path $StdoutPath
+    if ($null -eq $currentLayout -or $currentLayout.Line -notmatch 'row_start_y=(?<hierarchyY>[-0-9.]+) footer_y=[-0-9.]+ available_row_height=(?<hierarchyHeight>[-0-9.]+) line_height=(?<lineHeight>[-0-9.]+)') {
+        throw "The current product hierarchy height and font metrics were not reported."
+    }
+    $hierarchyBottom = [double]$Matches['hierarchyY'] + [double]$Matches['hierarchyHeight']
+    $minimumOneLineRowHeight = [Math]::Max(28.0, [double]$Matches['lineHeight'] + 12.0)
     $targetOneLineRowCapacity = $minimumOneLineRowHeight + 2.0
-    $panelFooterHeight = 34.0
-    $preCompactAvailableRowHeight =
-        $SceneObjectsY + $SceneObjectsHeight - $panelFooterHeight - $rowStartY
+    $panelFooterHeight = $SceneObjectsY + $SceneObjectsHeight - $hierarchyBottom
+    $preCompactAvailableRowHeight = $hierarchyBottom - $rowStartY
     if ([int]$row.Groups['lines'].Value -ne 2 -or
         $preCompactRowHeight -le $minimumOneLineRowHeight -or
         $preCompactAvailableRowHeight -lt $preCompactRowHeight) {
@@ -1683,10 +1678,17 @@ function Assert-HenkaPackagedHiddenNamedObjectSelectable {
     # above the existing minimum row height: the prior exact-minimum target
     # rounded to 27.96 px and correctly caused layout rejection, rather than
     # producing a row that could classify the formatter/draw boundary.
+    # The action viewport now shrinks before the hierarchy loses its
+    # second line. Derive the compact target from its actual content top
+    # and font-scaled minimum, rather than freezing the baseline row Y.
+    if ($currentLayout.Line -notmatch 'actions_viewport=[-0-9.]+,(?<actionsY>[-0-9.]+),[-0-9.]+,[-0-9.]+') {
+        throw "The current product actions viewport was not reported."
+    }
+    $compactRowStartY = [double]$Matches['actionsY'] + [Math]::Max(48.0, $minimumOneLineRowHeight + 4.0) + 6.0
     $compactPanelHeight =
-        ($rowStartY - $SceneObjectsY) + $panelFooterHeight + $targetOneLineRowCapacity
+        ($compactRowStartY - $SceneObjectsY) + $panelFooterHeight + $targetOneLineRowCapacity
     $compactAvailableRowHeight =
-        $SceneObjectsY + $compactPanelHeight - $panelFooterHeight - $rowStartY
+        $SceneObjectsY + $compactPanelHeight - $panelFooterHeight - $compactRowStartY
     if ($compactPanelHeight -lt 180.0 -or
         $compactPanelHeight -ge $SceneObjectsHeight -or
         $compactAvailableRowHeight -lt ($minimumOneLineRowHeight + 1.0) -or
@@ -3389,6 +3391,60 @@ try {
                 throw "The packaged camera uses an unsupported projection for viewport zoom validation."
             }
             Write-Output ("[pass] Fractional viewport wheel input changed authoritative {0} camera state ({1:F4} -> {2:F4})" -f $cameraZoomProjection, $beforeMetric, $afterMetric)
+
+            Write-Step "Checking two-axis fractional scroll orbit and pan without a held mouse button"
+            $scrollNumber = '[-+0-9.eE]+'
+            $scrollPattern = "^HENKA_AUTOMATION_DIAGNOSTIC scroll_navigation mode=(?<mode>orbit|pan) wheel_x=(?<x>$scrollNumber) wheel_y=(?<y>$scrollNumber) yaw_before=(?<yb>$scrollNumber) yaw_after=(?<ya>$scrollNumber) pitch_before=(?<pb>$scrollNumber) pitch_after=(?<pa>$scrollNumber) target_delta=(?<target>$scrollNumber) distance_before=(?<db>$scrollNumber) distance_after=(?<da>$scrollNumber) applied=(?<applied>[01])$"
+            foreach ($scrollCase in @(
+                [PSCustomObject]@{ Mode = 'orbit'; Modifier = 'LeftAlt' },
+                [PSCustomObject]@{ Mode = 'pan'; Modifier = 'LeftShift' }
+            )) {
+                Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine ("key {0} down" -f $scrollCase.Modifier)
+                try {
+                    # The previous admitted viewport zoom positioned the
+                    # synthetic pointer at the same unobstructed location.
+                    $scrollOffset = Get-FileLengthSafe -Path $stdoutPath
+                    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "wheel 0.25 -0.5"
+                    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $scrollPattern -StartingOffset $scrollOffset -TimeoutMilliseconds 3500)) {
+                        throw "The packaged viewport did not acknowledge the fractional $($scrollCase.Mode) input."
+                    }
+                    $scrollMatch = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $scrollPattern
+                    if ($null -eq $scrollMatch -or $scrollMatch.Groups['mode'].Value -ne $scrollCase.Mode -or
+                        $scrollMatch.Groups['applied'].Value -ne '1' -or
+                        [Math]::Abs([double]$scrollMatch.Groups['x'].Value - 0.25) -gt 0.00001 -or
+                        [Math]::Abs([double]$scrollMatch.Groups['y'].Value + 0.5) -gt 0.00001 -or
+                        [Math]::Abs([double]$scrollMatch.Groups['da'].Value - [double]$scrollMatch.Groups['db'].Value) -gt 0.001) {
+                        throw "The packaged scroll action did not retain its authored camera distance and exact input."
+                    }
+                    $yawDelta = [Math]::Abs([double]$scrollMatch.Groups['ya'].Value - [double]$scrollMatch.Groups['yb'].Value)
+                    $pitchDelta = [Math]::Abs([double]$scrollMatch.Groups['pa'].Value - [double]$scrollMatch.Groups['pb'].Value)
+                    $targetDelta = [double]$scrollMatch.Groups['target'].Value
+                    if ($scrollCase.Mode -eq 'orbit') {
+                        if ($yawDelta -le 0.0001 -or $pitchDelta -le 0.0001 -or $targetDelta -gt 0.00001) {
+                            throw "The packaged two-axis orbit did not rotate about a retained target."
+                        }
+                    }
+                    elseif ($yawDelta -gt 0.00001 -or $pitchDelta -gt 0.00001 -or $targetDelta -le 0.0001) {
+                        throw "The packaged two-axis pan did not translate the camera and target without rotating."
+                    }
+                    $undoScrollOffset = Get-FileLengthSafe -Path $stdoutPath
+                    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "wheel -0.25 0.5"
+                    if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $scrollPattern -StartingOffset $undoScrollOffset -TimeoutMilliseconds 3500)) {
+                        throw "The inverse scroll action was not acknowledged."
+                    }
+                    $inverse = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $scrollPattern
+                    if ($null -eq $inverse -or $inverse.Groups['applied'].Value -ne '1' -or
+                        $inverse.Groups['mode'].Value -ne $scrollCase.Mode -or
+                        [Math]::Abs([double]$inverse.Groups['ya'].Value - [double]$scrollMatch.Groups['yb'].Value) -gt 0.001 -or
+                        [Math]::Abs([double]$inverse.Groups['pa'].Value - [double]$scrollMatch.Groups['pb'].Value) -gt 0.001) {
+                        throw "The inverse scroll action did not restore the original camera orientation."
+                    }
+                }
+                finally {
+                    Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine ("key {0} up" -f $scrollCase.Modifier)
+                }
+                Write-Output ("[pass] Fractional two-axis {0} traversed the real product viewport input path" -f $scrollCase.Mode)
+            }
 
             Write-Step "Selecting the product-native Ground row to inspect long Object Details text"
             $groundRowPattern = '^Default scene Ground row: x=(?<x>[-0-9.]+) y=(?<y>[-0-9.]+) width=(?<width>[-0-9.]+) height=(?<height>[-0-9.]+) selected=(?<selected>[01])\.'

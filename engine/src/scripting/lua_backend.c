@@ -97,6 +97,28 @@ static void henka_lua_set_diagnostic(
             sizeof(diagnostic->message),
             "%s",
             message);
+        /* Lua syntax diagnostics identify the fixed chunk name and a line,
+         * but not an exact token span. Parse only compiler-generated syntax
+         * messages, not runtime messages that scripts can supply themselves. */
+        static const char prefix[] = "henka-lua-behavior:";
+        if (code == HENKA_LUA_DIAGNOSTIC_COMPILE &&
+            strncmp(message, prefix, sizeof(prefix) - 1U) == 0)
+        {
+            const char* cursor = message + sizeof(prefix) - 1U;
+            uint32_t line = 0U;
+            while (*cursor >= '0' && *cursor <= '9')
+            {
+                const uint32_t digit = (uint32_t)(*cursor - '0');
+                if (line > (UINT32_MAX - digit) / 10U)
+                {
+                    line = 0U;
+                    break;
+                }
+                line = line * 10U + digit;
+                ++cursor;
+            }
+            if (line > 0U && *cursor == ':') diagnostic->line = line;
+        }
     }
 }
 

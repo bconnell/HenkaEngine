@@ -347,3 +347,49 @@ bool sandbox3d_camera_apply_zoom_delta(
     *camera = candidate;
     return true;
 }
+
+bool sandbox3d_camera_apply_scroll_navigation(henka_camera* camera,
+    henka_vec3* target, sandbox3d_scroll_navigation mode, henka_vec2 steps,
+    float orbit_sensitivity, float viewport_height)
+{
+    henka_camera candidate;
+    henka_vec3 next_target;
+    const float logical_pixels_per_step = 48.0f;
+    /* Match the existing protective per-frame camera zoom input bound.
+     * A finite burst must not cause a discontinuous camera teleport. */
+    const float maximum_step = 8.0f;
+    if (!henka_camera_is_valid(camera) || target == NULL ||
+        !isfinite(target->x) || !isfinite(target->y) || !isfinite(target->z) ||
+        !isfinite(steps.x) || !isfinite(steps.y) ||
+        (steps.x == 0.0f && steps.y == 0.0f) ||
+        !isfinite(orbit_sensitivity) || orbit_sensitivity <= 0.0f ||
+        !isfinite(viewport_height) || viewport_height <= 0.0f)
+        return false;
+    steps.x = fmaxf(-maximum_step, fminf(maximum_step, steps.x));
+    steps.y = fmaxf(-maximum_step, fminf(maximum_step, steps.y));
+    candidate = *camera;
+    next_target = *target;
+    if (mode == SANDBOX3D_SCROLL_NAVIGATION_ORBIT)
+    {
+        if (!henka_camera_orbit_target(&candidate, next_target,
+                -steps.x * logical_pixels_per_step * orbit_sensitivity,
+                -steps.y * logical_pixels_per_step * orbit_sensitivity))
+            return false;
+    }
+    else if (mode == SANDBOX3D_SCROLL_NAVIGATION_PAN)
+    {
+        const float distance = henka_vec3_length(henka_vec3_subtract(next_target, candidate.position));
+        const float height = candidate.projection_mode == HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC ?
+            candidate.orthographic_height :
+            2.0f * distance * tanf(candidate.field_of_view_radians * 0.5f);
+        const float scale = height * logical_pixels_per_step / viewport_height;
+        if (!(scale > 0.0f) || !isfinite(scale) ||
+            !henka_camera_pan_target(&candidate, &next_target, -steps.x * scale, steps.y * scale))
+            return false;
+    }
+    else return false;
+    if (!henka_camera_is_valid(&candidate)) return false;
+    *camera = candidate;
+    *target = next_target;
+    return true;
+}

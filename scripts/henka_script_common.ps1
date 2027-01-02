@@ -2661,8 +2661,13 @@ function Invoke-HenkaNativeCapture {
             if (!$isCTest -or (!$progress.LastStarted -and !$progress.Completed.Count)) {
                 $timeoutOutput = $timeoutStdout + "`n" + (Read-HenkaSharedText -Path $stderrPath)
                 $timeoutDiagnostic = (($timeoutOutput -replace "\s+", " ").Trim())
-                if ($timeoutDiagnostic.Length -gt 512) {
-                    $timeoutDiagnostic = $timeoutDiagnostic.Substring(0, 512)
+                if ($timeoutDiagnostic.Length -gt 2048) {
+                    # Keep both startup identity and the last progress/failure
+                    # evidence. A prefix alone obscures where a long native run
+                    # actually stopped. The combined excerpt remains bounded.
+                    $timeoutDiagnostic = $timeoutDiagnostic.Substring(0, 512) +
+                        " ... [omitted middle] ... " +
+                        $timeoutDiagnostic.Substring($timeoutDiagnostic.Length - 1536)
                 }
             }
             throw "$Label exceeded timeout ${TimeoutMilliseconds}ms and its process tree was terminated. Diagnostics: $timeoutDiagnostic"

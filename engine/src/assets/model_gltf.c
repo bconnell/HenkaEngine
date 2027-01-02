@@ -1949,7 +1949,8 @@ static bool henka_gltf_parse_scene_nodes(
         float matrix_values[16];
         bool has_matrix;
         bool has_trs;
-        henka_vec4 rotation_values;
+        /* glTF's default is identity only when the rotation member is absent. */
+        henka_vec4 rotation_values = {0.0f, 0.0f, 0.0f, 1.0f};
         henka_quat rotation;
         float rotation_length;
 
@@ -1972,7 +1973,6 @@ static bool henka_gltf_parse_scene_nodes(
             !henka_gltf_member_vec3(node, node_end, "translation", &output->local_transform.position)) return false;
         if (henka_gltf_find_member(node, node_end, "rotation", &value, &value_end) &&
             !henka_gltf_member_vec4(node, node_end, "rotation", &rotation_values)) return false;
-        else rotation_values = (henka_vec4){0.0f, 0.0f, 0.0f, 1.0f};
         rotation = (henka_quat){rotation_values.x, rotation_values.y, rotation_values.z, rotation_values.w};
         rotation_length = sqrtf(rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w);
         if (!isfinite(rotation_length) || rotation_length <= FLT_EPSILON) return false;

@@ -9836,6 +9836,8 @@ cleanup:
 typedef struct modeling_face_region_face
 {
     henka_authoring_face_id face_id;
+    henka_authoring_face_id cap_id;
+    size_t selection_index;
     size_t corner_count;
     henka_authoring_vertex_id* vertices;
     henka_authoring_vertex_id* duplicate_vertices;
@@ -9903,11 +9905,13 @@ static bool modeling_face_region_has_boundary_edge(
     return false;
 }
 
-henka_result henka_authoring_mesh_extrude_face_region(
+static henka_result modeling_extrude_face_region(
     henka_authoring_mesh* mesh,
     const henka_authoring_face_id* face_ids,
     size_t face_count,
     float distance,
+    henka_authoring_face_id* out_cap_ids,
+    size_t cap_capacity,
     henka_authoring_modeling_report* out_report)
 {
     henka_authoring_mesh_desc desc = {0};
@@ -9949,6 +9953,8 @@ henka_result henka_authoring_mesh_extrude_face_region(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (out_cap_ids != NULL && cap_capacity < face_count)
+        return HENKA_ERROR_LIMIT;
     desc = henka_authoring_mesh_get_desc(mesh);
     if (face_count > desc.max_faces || desc.max_face_corners == 0U)
     {
@@ -10015,6 +10021,17 @@ henka_result henka_authoring_mesh_extrude_face_region(
     memset(vertices, 0, vertices_bytes);
     memset(boundaries, 0, boundaries_bytes);
     memset(updates, 0, updates_bytes);
+    if (out_cap_ids != NULL)
+    {
+        for (face_index = 0U; face_index < face_count; ++face_index)
+        {
+            const henka_authoring_face_id* sorted_id = bsearch(
+                &face_ids[face_index], sorted_face_ids, face_count,
+                sizeof(*sorted_face_ids), modeling_vertex_id_compare);
+            if (sorted_id == NULL) { result = HENKA_ERROR_INVALID_ARGUMENT; goto cleanup; }
+            faces[(size_t)(sorted_id - sorted_face_ids)].selection_index = face_index;
+        }
+    }
     for (face_index = 0U; face_index < face_count; ++face_index)
     {
         const henka_authoring_face* source = henka_authoring_mesh_get_face(
@@ -10143,6 +10160,7 @@ henka_result henka_authoring_mesh_extrude_face_region(
         for (face_index = 0U; face_index < face_count; ++face_index)
         {
             size_t corner;
+            faces[face_index].cap_id = faces[face_index].face_id;
             updates[face_index].face_id = faces[face_index].face_id;
             updates[face_index].vertices = faces[face_index].duplicate_vertices;
             updates[face_index].uvs = faces[face_index].uvs;
@@ -10193,6 +10211,7 @@ henka_result henka_authoring_mesh_extrude_face_region(
                     candidate, cap_face_id, corner, faces[face_index].uvs[corner]);
                 if (result != HENKA_SUCCESS) goto cleanup;
             }
+            faces[face_index].cap_id = cap_face_id;
             if (primary_face_id == HENKA_AUTHORING_INVALID_ID) primary_face_id = cap_face_id;
         }
     }
@@ -10258,6 +10277,11 @@ henka_result henka_authoring_mesh_extrude_face_region(
     {
         modeling_report_count_delta(&before, &after, out_report);
         if (out_report != NULL) out_report->primary_face_id = primary_face_id;
+        if (out_cap_ids != NULL)
+        {
+            for (face_index = 0U; face_index < face_count; ++face_index)
+                out_cap_ids[faces[face_index].selection_index] = faces[face_index].cap_id;
+        }
     }
 
 cleanup:
@@ -10271,6 +10295,35 @@ cleanup:
     henka_free(faces);
     henka_free(sorted_face_ids);
     return result;
+}
+
+henka_result henka_authoring_mesh_extrude_face_region(
+    henka_authoring_mesh* mesh,
+    const henka_authoring_face_id* face_ids,
+    size_t face_count,
+    float distance,
+    henka_authoring_modeling_report* out_report)
+{
+    return modeling_extrude_face_region(mesh, face_ids, face_count,
+        distance, NULL, 0U, out_report);
+}
+
+henka_result henka_authoring_mesh_extrude_face_region_with_caps(
+    henka_authoring_mesh* mesh,
+    const henka_authoring_face_id* face_ids,
+    size_t face_count,
+    float distance,
+    henka_authoring_face_id* out_cap_ids,
+    size_t cap_capacity,
+    henka_authoring_modeling_report* out_report)
+{
+    if (out_cap_ids == NULL)
+    {
+        modeling_report_reset(out_report);
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    return modeling_extrude_face_region(mesh, face_ids, face_count,
+        distance, out_cap_ids, cap_capacity, out_report);
 }
 
 typedef struct modeling_vertex_fan_face

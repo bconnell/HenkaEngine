@@ -24,6 +24,8 @@ function Get-RepositoryText {
 }
 
 $readme = Get-RepositoryText "README.md"
+$documentationGuide = Get-RepositoryText "docs/README.md"
+$contributing = Get-RepositoryText "CONTRIBUTING.md"
 $capabilities = Get-RepositoryText "docs/current-capabilities.md"
 $roadmap = Get-RepositoryText "docs/roadmap.md"
 $editorUi = Get-RepositoryText "docs/ui.md"
@@ -56,6 +58,13 @@ $externalProjectDocs = Get-RepositoryText "docs/external-game-projects.md"
 $packageProvenanceDocs = Get-RepositoryText "docs/package-provenance.md"
 $securityPolicy = Get-RepositoryText "SECURITY.md"
 $complianceIndex = Get-RepositoryText "docs/compliance-and-accessibility.md"
+
+if ($readme -cnotmatch '\]\(docs/README\.md\)') {
+    Add-Finding "README.md: the task-based documentation guide must be directly linked"
+}
+if ($contributing -cnotmatch '\]\(docs/README\.md#contributor-orientation\)') {
+    Add-Finding "CONTRIBUTING.md: contributor orientation must be directly linked"
+}
 
 if ($readme -notmatch '\]\(docs/compliance-and-accessibility\.md\)') {
     Add-Finding "README.md: the public compliance and accessibility status must be directly linked"
@@ -733,6 +742,18 @@ $trackedMarkdown = @(& (Get-HenkaGitPath) -C $repoRoot ls-files --cached --other
 if ($LASTEXITCODE -ne 0) {
     throw "Unable to enumerate Markdown files."
 }
+# Keep root-level live documentation discoverable without repeating its
+# capability claims. Nested design and help records have their own navigation.
+foreach ($rawPath in $trackedMarkdown) {
+    $guidePath = ([string]$rawPath).Trim().Replace("\", "/")
+    if ($guidePath -cmatch '^docs/([^/]+\.md)$' -and $guidePath -cne "docs/README.md") {
+        $guideTarget = [regex]::Escape($Matches[1])
+        if ($documentationGuide -cnotmatch ("\]\(" + $guideTarget + "(?:#[^)]+)?\)")) {
+            Add-Finding "docs/README.md: live document has no task entry: $guidePath"
+        }
+    }
+}
+
 foreach ($rawPath in $trackedMarkdown) {
     $relativePath = ([string]$rawPath).Trim().Replace("\", "/")
     if ([string]::IsNullOrWhiteSpace($relativePath)) {

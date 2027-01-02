@@ -83,6 +83,8 @@ struct sandbox3d_play_session
     size_t door_state_count;
     henka_scene_behavior_runtime* behavior_runtime;
     sandbox3d_play_input_query input_query;
+    henka_vec2 movement_stick;
+    bool gamepad_jump;
     void* input_user_data;
     henka_vec3 observer_position;
     bool observer_position_valid;
@@ -1173,13 +1175,27 @@ henka_result sandbox3d_play_session_set_input_context(
     void* input_user_data,
     henka_vec3 observer_position)
 {
+    return sandbox3d_play_session_set_input_context_with_stick(session,input_query,input_user_data,
+        observer_position,(henka_vec2){0.0f,0.0f},false);
+}
+
+henka_result sandbox3d_play_session_set_input_context_with_stick(
+    sandbox3d_play_session* session,
+    sandbox3d_play_input_query input_query,
+    void* input_user_data,
+    henka_vec3 observer_position, henka_vec2 movement_stick, bool gamepad_jump)
+{
     if (session == NULL ||
+        !isfinite(movement_stick.x) || !isfinite(movement_stick.y) ||
+        hypot((double)movement_stick.x,(double)movement_stick.y)>1.000001 ||
         !isfinite(observer_position.x) ||
         !isfinite(observer_position.y) ||
         !isfinite(observer_position.z))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    session->movement_stick = movement_stick;
+    session->gamepad_jump = gamepad_jump;
     session->input_query = input_query;
     session->input_user_data = input_user_data;
     session->observer_position = observer_position;
@@ -2172,6 +2188,14 @@ static henka_result sandbox3d_play_session_prepare_character_controllers(
                 session, HENKA_INPUT_ACTION_MOVE_BACK) ? 1.0 : 0.0) -
             (sandbox3d_play_session_input_is_down(
                 session, HENKA_INPUT_ACTION_MOVE_FORWARD) ? 1.0 : 0.0);
+        /* Digital actions take precedence when held. Mapped analog input
+         * applies only to the explicitly owned player, never other actors. */
+        if (session->player_controller_id != HENKA_INVALID_SCENE_DOCUMENT_ID &&
+            direction_x == 0.0 && direction_z == 0.0)
+        {
+            direction_x = (double)session->movement_stick.x;
+            direction_z = (double)session->movement_stick.y;
+        }
         direction_length = hypot(direction_x, direction_z);
         if (!isfinite(direction_length))
         {
@@ -2199,8 +2223,9 @@ static henka_result sandbox3d_play_session_prepare_character_controllers(
             (float)(direction_z * (double)snapshot->character_controller_max_speed)};
         result = henka_character_controller_set_planar_velocity(
             snapshot->character_controller, desired_velocity);
-        if (result == HENKA_SUCCESS && sandbox3d_play_session_input_is_down(
-                session, HENKA_INPUT_ACTION_MOVE_UP))
+        if (result == HENKA_SUCCESS &&
+            (sandbox3d_play_session_input_is_down(session,HENKA_INPUT_ACTION_MOVE_UP)||
+             (session->player_controller_id!=HENKA_INVALID_SCENE_DOCUMENT_ID&&session->gamepad_jump)))
         {
             result = henka_character_controller_queue_jump(
                 snapshot->character_controller);
@@ -2245,10 +2270,15 @@ static henka_result sandbox3d_play_session_sync_character_controllers(
             const henka_vec3 previous=snapshot->last_ground_sample;
             /* Measure horizontal travel after collision resolution. Vertical
              * snapping and airborne motion never generate a walking stride. */
-            snapshot->grounded_distance=state.grounded?
-                hypot((double)p.x-previous.x,(double)p.z-previous.z):0.0;
+            henka_vec3 carry;
+            const henka_result transport = henka_character_controller_get_planar_carry(
+                snapshot->character_controller, &carry);
+            if (transport != HENKA_SUCCESS) return transport;
+            const double dx = (double)p.x - previous.x - carry.x;
+            const double dz = (double)p.z - previous.z - carry.z;
+            snapshot->grounded_distance=state.grounded ? hypot(dx,dz) : 0.0;
             if (snapshot->grounded_distance>0.0)
-                snapshot->travel_heading=atan2((double)p.x-previous.x,(double)previous.z-p.z);
+                snapshot->travel_heading=atan2(dx,-dz);
             snapshot->last_ground_sample=p;
         }
     }
@@ -2476,6 +2506,9 @@ henka_result sandbox3d_play_session_stop(sandbox3d_play_session* session)
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+
+    session->movement_stick=(henka_vec2){0.0f,0.0f};
+    session->gamepad_jump=false;
 
     /* Cleanup is deliberately attempted in full even if authored-state
      * restoration fails. Play scenes may be discarded by the coordinator, so

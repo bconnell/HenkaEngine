@@ -222,66 +222,6 @@ static bool sandbox3d_modeling_operator_faces_share_vertex(
     return false;
 }
 
-static bool sandbox3d_modeling_operator_face_selection_contains(
-    const henka_authoring_face_id* face_ids,
-    size_t face_count,
-    henka_authoring_face_id face_id)
-{
-    size_t index;
-
-    for (index = 0U; index < face_count; ++index)
-    {
-        if (face_ids[index] == face_id)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool sandbox3d_modeling_operator_face_region_touches_unselected_surface(
-    const henka_authoring_mesh* mesh,
-    const henka_authoring_face_id* face_ids,
-    size_t face_count)
-{
-    size_t face_index;
-
-    if (mesh == NULL || face_ids == NULL || face_count == 0U)
-    {
-        return true;
-    }
-    for (face_index = 0U; face_index < face_count; ++face_index)
-    {
-        const henka_authoring_face* face = henka_authoring_mesh_get_face(
-            mesh, face_ids[face_index]);
-        size_t corner;
-        if (face == NULL)
-        {
-            return true;
-        }
-        for (corner = 0U; corner < face->corner_count; ++corner)
-        {
-            const henka_authoring_edge* edge = henka_authoring_mesh_get_edge(
-                mesh, face->edges[corner]);
-            size_t incident;
-            if (edge == NULL)
-            {
-                return true;
-            }
-            for (incident = 0U; incident < edge->face_count; ++incident)
-            {
-                if (edge->faces[incident] != face->id &&
-                    !sandbox3d_modeling_operator_face_selection_contains(
-                        face_ids, face_count, edge->faces[incident]))
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
 static henka_result sandbox3d_modeling_operator_apply_face_normals(
     const henka_authoring_mesh* source,
     henka_authoring_mesh* candidate,
@@ -1301,13 +1241,11 @@ henka_result sandbox3d_modeling_operator_preview(
     size_t bevel_result_capacity = 0U;
     size_t extrude_result_face_count = 0U;
     size_t fill_result_count = 0U;
-    size_t previous_face_max_id = 0U;
     size_t index;
     float next_amount;
     float applied_amount;
     bool use_loose_edge_batch = false;
     bool use_face_edge_batch = false;
-    bool extrude_face_region_touches_unselected = false;
     henka_vec3 offset = {0.0f, 0.0f, 0.0f};
     henka_result result = HENKA_SUCCESS;
 
@@ -1551,8 +1489,6 @@ henka_result sandbox3d_modeling_operator_preview(
     if (result == HENKA_SUCCESS && session->kind == SANDBOX3D_MODELING_OPERATOR_EXTRUDE &&
         session->selection_mode == SANDBOX3D_AUTHORING_SELECTION_FACE)
     {
-        const henka_authoring_mesh_counts source_counts =
-            henka_authoring_mesh_get_counts(session->source_snapshot);
         if (session->selection_count > SIZE_MAX / sizeof(*extrude_result_faces))
         {
             result = HENKA_ERROR_LIMIT;
@@ -1565,27 +1501,6 @@ henka_result sandbox3d_modeling_operator_preview(
             {
                 result = HENKA_ERROR_OUT_OF_MEMORY;
             }
-        }
-        for (index = 0U; result == HENKA_SUCCESS && index < source_counts.faces; ++index)
-        {
-            henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
-            if (henka_authoring_mesh_get_face_id_at(
-                    session->source_snapshot, index, &face_id) != HENKA_SUCCESS)
-            {
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-            }
-            else if ((size_t)face_id > previous_face_max_id)
-            {
-                previous_face_max_id = face_id;
-            }
-        }
-        if (result == HENKA_SUCCESS && session->selection_count > 1U)
-        {
-            extrude_face_region_touches_unselected =
-                sandbox3d_modeling_operator_face_region_touches_unselected_surface(
-                    session->source_snapshot,
-                    (const henka_authoring_face_id*)session->selection_ids,
-                    session->selection_count);
         }
     }
     if (result == HENKA_SUCCESS &&
@@ -2596,11 +2511,13 @@ henka_result sandbox3d_modeling_operator_preview(
         }
         else
         {
-            result = henka_authoring_mesh_extrude_face_region(
+            result = henka_authoring_mesh_extrude_face_region_with_caps(
                 candidate,
                 (const henka_authoring_face_id*)session->selection_ids,
                 session->selection_count,
                 applied_amount,
+                extrude_result_faces,
+                session->selection_count,
                 &report);
         }
     }
@@ -2653,40 +2570,9 @@ henka_result sandbox3d_modeling_operator_preview(
             extrude_result_faces[0U] = extrude_result_face;
             extrude_result_face_count = 1U;
         }
-        else if (extrude_face_region_touches_unselected)
-        {
-            memcpy(
-                extrude_result_faces,
-                session->selection_ids,
-                session->selection_count * sizeof(*extrude_result_faces));
-            extrude_result_face_count = session->selection_count;
-        }
         else
         {
-            const henka_authoring_mesh_counts candidate_counts =
-                henka_authoring_mesh_get_counts(candidate);
-            for (index = 0U;
-                 index < candidate_counts.faces &&
-                     extrude_result_face_count < session->selection_count;
-                 ++index)
-            {
-                henka_authoring_face_id face_id = HENKA_AUTHORING_INVALID_ID;
-                if (henka_authoring_mesh_get_face_id_at(
-                        candidate, index, &face_id) != HENKA_SUCCESS)
-                {
-                    result = HENKA_ERROR_INVALID_ARGUMENT;
-                    break;
-                }
-                if ((size_t)face_id > previous_face_max_id)
-                {
-                    extrude_result_faces[extrude_result_face_count++] = face_id;
-                }
-            }
-            if (result == HENKA_SUCCESS &&
-                extrude_result_face_count != session->selection_count)
-            {
-                result = HENKA_ERROR_INVALID_ARGUMENT;
-            }
+            extrude_result_face_count = session->selection_count;
         }
         if (result == HENKA_SUCCESS)
         {

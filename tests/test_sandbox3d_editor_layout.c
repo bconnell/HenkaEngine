@@ -730,6 +730,26 @@ void henka_test_sandbox3d_editor_layout(void)
     }
 
     {
+        /* More action rows must scroll rather than starving the normal
+         * hierarchy of the status line for a hidden object. The measured
+         * two-line row (44px) and a second ordinary row (28px) fit 360px. */
+        const henka_ui_rect normal_split = {8.0f,8.0f,280.0f,360.0f};
+        HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_objects_regions(
+            normal_split,16.0f,38.0f,50.0f,540.0f,28.0f,&scene_objects_layout)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(scene_objects_layout.hierarchy_viewport.height>=72.0f);
+        HENKA_TEST_ASSERT(scene_objects_layout.actions_viewport.height<540.0f);
+        /* A truly small panel remains usable; one-line hidden formatting
+         * is still reachable instead of rejecting the entire hierarchy. */
+        HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_objects_regions(
+            (henka_ui_rect){8,8,280,220},16.0f,38.0f,50.0f,540.0f,28.0f,&scene_objects_layout)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(scene_objects_layout.hierarchy_viewport.height>=28.0f &&
+            scene_objects_layout.hierarchy_viewport.height<44.0f);
+        HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_objects_regions(
+            (henka_ui_rect){8,8,280,235},16.0f,38.0f,50.0f,540.0f,28.0f,&scene_objects_layout)==HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(scene_objects_layout.hierarchy_viewport.height>=44.0f);
+    }
+
+    {
         const henka_ui_rect tall_panel = {0.0f, 0.0f, 300.0f, 700.0f};
         const float line_height = 14.0f;
 
@@ -1503,6 +1523,41 @@ void henka_test_sandbox3d_editor_layout(void)
                 HENKA_TEST_ASSERT(
                     narrow_tabs[item_index].height == narrow_tabs_before[item_index].height);
             }
+        }
+
+        {
+            const char* action_labels[] = {"Cylinder", "Cone"};
+            const char* sphere_labels[] = {"UV Sphere", "Quad Sphere"};
+            const char* mixed_labels[] = {"Grid", "Tube", "Create Revolved Profile", "Tree", "Grass"};
+            const henka_ui_rect bounds = {20.0f, 40.0f, 228.0f, 150.0f};
+            henka_ui_rect grid[5] = {0};
+            henka_ui_rect old_grid[5] = {0};
+            size_t rows = 0U;
+
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_action_grid_for_context(
+                ui_context, bounds, action_labels, 2U, grid, 5U, &rows) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(rows == 1U && grid[0].width == 111.0f && grid[1].width == 111.0f);
+            HENKA_TEST_ASSERT(grid[0].x == 20.0f && grid[1].x == 137.0f);
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_action_grid_for_context(
+                ui_context, bounds, sphere_labels, 2U, grid, 5U, &rows) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(rows == 1U && grid[0].width == 111.0f && grid[1].width == 111.0f);
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_action_grid_for_context(
+                ui_context, bounds, mixed_labels, 5U, grid, 5U, &rows) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(rows == 3U && grid[2].width == 228.0f && grid[2].y == 70.0f);
+            HENKA_TEST_ASSERT(grid[3].x == 20.0f && grid[4].x == 137.0f && grid[3].y == 100.0f);
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_action_grid_for_context(
+                ui_context, (henka_ui_rect){20.0f, 40.0f, 112.0f, 150.0f},
+                action_labels, 2U, grid, 5U, &rows) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(rows == 2U && grid[0].width == 112.0f && grid[1].width == 53.0f);
+            HENKA_TEST_ASSERT(grid[1].y == 70.0f);
+            memcpy(old_grid, grid, sizeof(grid));
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_action_grid_for_context(
+                ui_context, (henka_ui_rect){20.0f, 40.0f, 12.0f, 150.0f},
+                action_labels, 2U, grid, 5U, &rows) == HENKA_ERROR_NUMERIC_RANGE);
+            HENKA_TEST_ASSERT(rows == 0U && memcmp(old_grid, grid, sizeof(grid)) == 0);
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_action_grid_for_context(
+                ui_context, bounds, action_labels, 1U, grid, 5U, &rows) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(rows == 1U && grid[0].width == 228.0f);
         }
 
         {

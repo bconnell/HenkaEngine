@@ -829,13 +829,22 @@ henka_result sandbox3d_script_editor_draw_preview(
             "%s%s",
             sandbox3d_script_editor_model_is_dirty(model) ? "Modified" : "Saved",
             play_active ? " | Play locked" : "");
-        (void)snprintf(
-            diagnostic_text,
-            sizeof(diagnostic_text),
-            "Line %u, column %u: %s",
-            source_diagnostic.line,
-            source_diagnostic.column,
-            source_diagnostic.message);
+        if (source_diagnostic.line > 0U && source_diagnostic.column > 0U)
+        {
+            (void)snprintf(diagnostic_text, sizeof(diagnostic_text),
+                "Line %u, column %u: %s", source_diagnostic.line,
+                source_diagnostic.column, source_diagnostic.message);
+        }
+        else if (source_diagnostic.line > 0U)
+        {
+            (void)snprintf(diagnostic_text, sizeof(diagnostic_text),
+                "Line %u: %s", source_diagnostic.line, source_diagnostic.message);
+        }
+        else
+        {
+            (void)snprintf(diagnostic_text, sizeof(diagnostic_text),
+                "%s", source_diagnostic.message);
+        }
     }
     if (source_switch_blocked)
     {

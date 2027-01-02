@@ -199,6 +199,12 @@ target_link_libraries(henka_route_exhaust_contract_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_route_exhaust_contract_tests)
 add_test(NAME henka_route_exhaust_contract_tests COMMAND henka_route_exhaust_contract_tests)
 if(HENKA_BUILD_CLIENT)
+    add_executable(henka_gamepad_tests test_gamepad.c)
+    target_link_libraries(henka_gamepad_tests PRIVATE henka)
+    target_include_directories(henka_gamepad_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+    henka_enable_project_warnings(henka_gamepad_tests)
+    add_test(NAME henka_gamepad_tests COMMAND henka_gamepad_tests)
+
     add_executable(henka_camera_path_render_tests test_camera_path_render.c)
     target_link_libraries(henka_camera_path_render_tests PRIVATE henka)
     henka_enable_project_warnings(henka_camera_path_render_tests)
@@ -648,6 +654,7 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_scene_catalog.c
     ../examples/sandbox3d/project_progress.c
@@ -703,6 +710,7 @@ add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_native_geometry.c)
@@ -720,6 +728,16 @@ henka_enable_project_warnings(henka_weather_temporal_history_tests)
 add_test(NAME henka_weather_temporal_history_tests COMMAND henka_weather_temporal_history_tests)
 set_tests_properties(henka_weather_temporal_history_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 
+# Compare settled temporal edge reconstruction with its current-only
+# control and an independently rendered higher-resolution reference.
+add_executable(henka_temporal_edge_quality_tests test_temporal_edge_quality.c)
+target_include_directories(henka_temporal_edge_quality_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_temporal_edge_quality_tests PRIVATE henka)
+henka_enable_project_warnings(henka_temporal_edge_quality_tests)
+add_test(NAME henka_temporal_edge_quality_tests COMMAND henka_temporal_edge_quality_tests)
+set_tests_properties(henka_temporal_edge_quality_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+
 # Native HDR saturation and nonnegative bloom radiance regression.
 add_executable(henka_bloom_radiance_tests test_bloom_radiance.c)
 target_include_directories(henka_bloom_radiance_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
@@ -735,6 +753,7 @@ add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/script_editor_model.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -777,6 +796,7 @@ add_executable(henka_sandbox3d_game_authoring_camera_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_camera.c
@@ -800,6 +820,7 @@ add_executable(henka_sandbox3d_game_authoring_hierarchy_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_hierarchy.c
@@ -823,6 +844,7 @@ add_executable(henka_sandbox3d_project_manifest_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_project_manifest.c
@@ -847,6 +869,7 @@ if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
         ../examples/sandbox3d/game_authoring.c
+        ../examples/sandbox3d/gait_playback.c
         ../examples/sandbox3d/project_path.c
         ../examples/sandbox3d/project_save_transaction.c
         ../examples/sandbox3d/project_scene_catalog.c
@@ -912,6 +935,7 @@ add_executable(henka_sandbox3d_game_authoring_identity_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_game_authoring_identity.c
@@ -1704,6 +1728,11 @@ endif()
 endif()
 
 if(HENKA_BUILD_CLIENT)
+add_executable(henka_gltf_scene_rotation_tests test_gltf_scene_rotation.c)
+target_link_libraries(henka_gltf_scene_rotation_tests PRIVATE henka)
+henka_enable_project_warnings(henka_gltf_scene_rotation_tests)
+add_test(NAME henka_gltf_scene_rotation_tests COMMAND henka_gltf_scene_rotation_tests)
+
 add_executable(henka_gltf_vertex_color_tests test_gltf_vertex_color.c)
 target_link_libraries(henka_gltf_vertex_color_tests PRIVATE henka)
 target_include_directories(henka_gltf_vertex_color_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/src)
@@ -1903,6 +1932,11 @@ add_test(
     NAME henka_authoring_quad_recovery_tests
     COMMAND henka_authoring_quad_recovery_tests
 )
+
+add_executable(henka_authoring_tessellation_tests test_authoring_tessellation.c)
+target_link_libraries(henka_authoring_tessellation_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_tessellation_tests)
+add_test(NAME henka_authoring_tessellation_tests COMMAND henka_authoring_tessellation_tests)
 
 add_executable(henka_subdivision_boundary_tests test_subdivision_boundary.c)
 target_link_libraries(henka_subdivision_boundary_tests PRIVATE henka_runtime)

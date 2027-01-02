@@ -189,6 +189,20 @@ henka_result henka_authoring_mesh_extrude_face_region(
     size_t face_count,
     float distance,
     henka_authoring_modeling_report* out_report);
+/* Same region extrusion, returning one cap face identity per source face
+ * in caller selection order. The caller provides face_count result slots;
+ * insufficient capacity fails before editing. The outputs are unchanged on
+ * failure. Existing caps retain source identities where the operation moves
+ * the original region. New caps are reported directly, never inferred from
+ * physical slots or wall face IDs. */
+henka_result henka_authoring_mesh_extrude_face_region_with_caps(
+    henka_authoring_mesh* mesh,
+    const henka_authoring_face_id* face_ids,
+    size_t face_count,
+    float distance,
+    henka_authoring_face_id* out_cap_ids,
+    size_t cap_capacity,
+    henka_authoring_modeling_report* out_report);
 /* Creates an inner planar face and connecting ring. The factor in (0,1)
  * scales both positions and per-corner UVs about their source face centers;
  * unchanged outer corners retain their original face-local UVs. */

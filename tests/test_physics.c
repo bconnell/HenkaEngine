@@ -2810,7 +2810,9 @@ static void henka_test_physics_traversal_snap_publishes_support_contact(void)
     HENKA_TEST_PHYSICS_ASSERT_CLEANUP(henka_physics_prepare_character_motion(
         world, character, (henka_vec3){0.0f, 0.0f, 0.0f},
         (henka_physics_traversal_request){
-            true, 0.0f, 0.3f, 0.70710677f, {0.0f, 0.0f, 0.0f}}) == HENKA_SUCCESS);
+            .active = true, .step_height = 0.0f, .snap_distance = 0.3f,
+            .slope_cosine = 0.70710677f, .drive = {0.0f, 0.0f, 0.0f},
+            .carry_x = 0.0f, .carry_z = 0.0f}) == HENKA_SUCCESS);
     HENKA_TEST_PHYSICS_ASSERT_CLEANUP(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
     HENKA_TEST_PHYSICS_ASSERT_CLEANUP(henka_physics_body_get_state(
         world, character, &state) == HENKA_SUCCESS);
@@ -2882,7 +2884,9 @@ static void henka_test_physics_traversal_support_does_not_rebound_case(
     HENKA_TEST_PHYSICS_ASSERT_CLEANUP(henka_physics_prepare_character_motion(
         world, character, downward_velocity,
         (henka_physics_traversal_request){
-            true, 0.0f, 0.3f, 0.70710677f, {0.0f, 0.0f, 0.0f}}) == HENKA_SUCCESS);
+            .active = true, .step_height = 0.0f, .snap_distance = 0.3f,
+            .slope_cosine = 0.70710677f, .drive = {0.0f, 0.0f, 0.0f},
+            .carry_x = 0.0f, .carry_z = 0.0f}) == HENKA_SUCCESS);
     HENKA_TEST_PHYSICS_ASSERT_CLEANUP(henka_physics_world_step_fixed(world) == HENKA_SUCCESS);
     HENKA_TEST_PHYSICS_ASSERT_CLEANUP(henka_physics_body_get_state(
         world, character, &state) == HENKA_SUCCESS);

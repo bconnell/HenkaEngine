@@ -18,6 +18,12 @@ typedef struct henka_script_source_diagnostic
     uint32_t line;
     uint32_t column;
     char message[HENKA_SCRIPT_SOURCE_MAX_DIAGNOSTIC_BYTES];
+    /* Source byte offsets, not display columns. A zero-length known range
+     * is a caret position (such as EOF). Line-only diagnostics may lack
+     * an exact range; consumers must not silently invent one. */
+    size_t byte_offset;
+    size_t byte_length;
+    bool has_byte_range;
 } henka_script_source_diagnostic;
 
 henka_result henka_script_source_create(

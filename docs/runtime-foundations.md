@@ -1528,3 +1528,31 @@ Rain does not emit its own light. Its scattered-light estimate uses authored env
 ### Explicit weather and astronomical clock assets
 
 The caller-owned HWTK track and playback cursor evaluate weather on integer ticks; HCLK stores an explicit astronomical clock. Applications select one owner for each advancing quantity: do not simultaneously advance independent scene weather phases and publish authored track phases. Clock evaluation supplies approximate solar/lunar lighting and phase; the equatorial geometry helper does not yet orient the rendered procedural starfield. See [advanced sky and weather](advanced-sky-weather.md) for the asset, cache, rendering and acceptance boundaries. No automatic HSCN track/clock binding or production editor control is implied.
+
+
+### Mapped gamepad input (native foundation)
+
+The SDL client owns its optional gamepad subsystem reference and one active
+mapped device. The public input snapshot reports connection-scoped identity,
+vendor/product, raw and radial-conditioned stick values, triggers and button
+levels/edges. The device enumeration supports count-only queries and explicit
+selection without an arbitrary device-count ceiling. Connection identity is
+not a persistent calibration key. Invalid selection preserves the current
+device. Focus loss, hotplug, mapped-device replacement and remapping disarm
+input until neutral, and automation-owned keyboard/mouse input excludes
+unrequested physical gamepad input. An application-owned suspend operation
+clears admitted gameplay input without disconnecting the device and requires
+the same neutral rearming at modal and tool boundaries. The headless runtime does not depend on
+gamepads. Native virtual-device and fixed-step actor tests establish mapped
+input mechanics. The explicit raw-controller fallback enumerates all SDL
+joystick connections, reports their family GUID and measured axis/button/hat
+counts, and samples caller-owned buffers only during admitted focus. An
+instance-owned calibrated layout requires four distinct centered axis
+indices with optional inversions, unique button bindings and an optional
+D-pad hat. An invalid layout preserves active ownership. The raw path shares
+conditioning and neutral rearming with the mapped path, does not mutate
+SDL's global mapping database, and does not guess analog trigger semantics.
+Virtual legacy devices verify reordered axes, inversion, button and hat
+edges, insufficient buffer rejection and focus containment. Persistence of
+calibration, a graphical mapping UI and physical Windows controller
+acceptance remain open.

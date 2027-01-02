@@ -156,13 +156,22 @@ henka_result sandbox3d_play_session_set_input_context(
     sandbox3d_play_input_query input_query,
     void* input_user_data,
     henka_vec3 observer_position);
+/* A conditioned movement stick is copied with the admitted input context.
+ * Non-finite or non-unit-disc input is rejected without changing context.
+ * The legacy setter above supplies a neutral stick. */
+henka_result sandbox3d_play_session_set_input_context_with_stick(
+    sandbox3d_play_session* session,
+    sandbox3d_play_input_query input_query,
+    void* input_user_data,
+    henka_vec3 observer_position, henka_vec2 movement_stick, bool gamepad_jump);
 /* Explicit opt-in: one authored root controller receives camera-relative input.
  * ID zero retains historical free-fly/world-relative behavior. */
 henka_result sandbox3d_play_session_set_player_controller(
     sandbox3d_play_session* session, henka_scene_document_id id, float eye_height);
 /* Resolved physics motion, never requested input. Forward and right use
  * the same yaw basis as movement for the player and world axes otherwise.
- * Speed is uncapped, in world units per second. */
+ * Speed is uncapped, in world units per second. Velocity includes transport.
+ * Grounded distance and travel heading exclude kinematic support carry. */
 typedef struct sandbox3d_character_motion
 {
     henka_vec3 velocity;

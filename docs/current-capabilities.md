@@ -68,7 +68,7 @@ See [advanced sky and weather](advanced-sky-weather.md).
 
 ### Available
 
-- Bounded glTF/GLB import covers scene roots, node transforms, meshes, cameras, punctual lights, and shared PBR material dependencies.
+- Bounded glTF/GLB import covers scene roots, node transforms, meshes, cameras, punctual lights, and shared PBR material dependencies. Authored node quaternion rotations are retained, and hierarchical TRS and equivalent matrix transforms are covered by a native loader regression; missing rotations use identity, while zero and malformed rotations are rejected without replacing an already loaded scene.
 - OBJ loading supports bounded local files, finite positions, optional UVs/normals, positive and negative indices, and basic fan triangulation.
 - Asset metadata and texture dependencies are manager-owned.
 - Missing textures and supported OBJ failures use visible, validated fallbacks; hard failures propagate when a safe fallback is not valid.
@@ -303,9 +303,9 @@ Play uses a bounded clone of the Edit baseline, so runtime state cannot leak bac
 
 ### Saved skeletal slots in Play
 
-For a saved native mesh with a current skin binding, start Play and use the object's **Play saved clip** control or its authored startup clip. To blend, select the destination saved slot (one based), choose the runtime mode, enter a positive duration in **Runtime fade ms** and press **Fade to saved slot**. The destination starts at zero. Step advances the fade while paused. A completed Once clip can fade out from its final pose. An immediate start replaces the runtime player.
+For a saved native mesh with a current skin binding, start Play and use the object's **Play saved clip** control or its authored startup clip. To blend, select the destination saved slot (one based), choose the runtime mode, enter a positive duration in **Runtime fade ms** and press **Fade to saved slot**. The destination starts at zero. Step advances the fade while paused. A completed Once clip can fade out from its final pose. Override gait with clip explicitly replaces controller animation until the next Play. Manual fades become available after replacement.
 
-The MCP scene summary reports the zero based destination slot, destination phase, elapsed time and duration under `native_play_clip.fade` during a transition. Each activated actor keeps the validated clip set from activation until replacement or Stop. The displayed slot changes when the destination pose commits. Empty slots and overlapping fades are rejected. This operation does not edit keys or create an undo entry. Saving the animation cursor, automatic locomotion and foot locking remain open.
+The MCP scene summary reports the zero based destination slot, destination phase, elapsed time and duration under `native_play_clip.fade` during a transition. Each activated actor keeps the validated clip set from activation until replacement or Stop. The displayed slot changes when the destination pose commits. Empty slots and overlapping fades are rejected. This operation does not edit keys or create an undo entry. Automatic locomotion requires a saved gait profile. Live cursor persistence, profile editing and foot locking remain open.
 
 ### Routed project guards and in-world media
 
@@ -897,12 +897,12 @@ scope:
 
 - broader non-manifold or incompatible-normal fan handling;
 - broader topology tooling and generalized branching or batch split workflows;
-- broader automatic UV unwrap beyond bounded planar charts, cylindrical side
-  surfaces, and spherical/ellipsoidal surfaces;
+- broader automatic UV unwrap beyond bounded planar, cylindrical,
+  spherical/ellipsoidal, convex automatic atlas and harmonic disk charts;
 - texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
-- rigging;
-- skinning;
-- animation authoring;
+- complete production rigging, skinning and animation authoring beyond the
+  [native character foundations](character-authoring.md#current-scope-and-reading-order),
+  including current viewport authoring and saved rig/binding/clip gameplay paths;
 - source export beyond HAMS, OBJ, binary PLY, and binary STL, and broader
   interchange guarantees beyond their documented representation limits;
 - production-quality showcase anatomy/mechanical topology.
@@ -1318,10 +1318,10 @@ Major open areas include:
 - mature Game/Play workflows;
 - advanced asset authoring;
 - hierarchy and prefab authoring;
-- animation and rigging;
+- complete production animation and rigging beyond the native persisted and viewport authoring foundations;
 - texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
-- broader automatic UV unwrap beyond bounded planar charts, cylindrical side
-  surfaces, and spherical/ellipsoidal surfaces;
+- broader automatic UV unwrap beyond bounded planar, cylindrical,
+  spherical/ellipsoidal, convex automatic atlas and harmonic disk charts;
 - complete scene serialization;
 - remaining renderer and Terrain visual validation.
 
