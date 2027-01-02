@@ -4976,6 +4976,102 @@ cleanup:
     return result ? 1 : fail("triangulate vertex-touching planar faces operation");
 }
 
+static int test_sparse_region_extrude_cap_identity(void)
+{
+    const henka_authoring_mesh_desc desc = {32U,64U,32U,8U};
+    const henka_vec3 positions[] = {
+        {0,0,0},{1,0,0},{2,0,0},{0,1,0},{1,1,0},{2,1,0},
+        {4,0,0},{5,0,0},{4,1,0}};
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_authoring_mesh* mesh=NULL;
+    henka_authoring_mesh* snapshot=NULL;
+    henka_authoring_mesh_history* history=NULL;
+    henka_authoring_vertex_id v[9];
+    henka_authoring_face_id removed=0U, first=0U, second=0U, slot_id=0U;
+    henka_authoring_face_id caps[2]={123U,456U};
+    henka_authoring_modeling_report report;
+    int passed=0;
+    if (henka_authoring_mesh_create(&desc,&mesh)!=HENKA_SUCCESS) goto cleanup;
+    for (size_t i=0U;i<9U;++i)
+        if (henka_authoring_mesh_add_vertex(mesh,positions[i],(henka_vec2){0,0},0U,&v[i])!=HENKA_SUCCESS)
+            goto cleanup;
+    const henka_authoring_vertex_id unrelated[]={v[6],v[7],v[8]};
+    const henka_authoring_vertex_id f0[]={v[0],v[1],v[4],v[3]};
+    const henka_authoring_vertex_id f1[]={v[1],v[2],v[5],v[4]};
+    if (henka_authoring_mesh_add_face(mesh,unrelated,3U,0U,false,&removed)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_add_face(mesh,f0,4U,7U,false,&first)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_add_face(mesh,f1,4U,8U,false,&second)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_remove_face(mesh,removed)!=HENKA_SUCCESS ||
+        !henka_authoring_mesh_validate(mesh) ||
+        henka_authoring_mesh_get_face_id_at(mesh,0U,&slot_id)==HENKA_SUCCESS ||
+        henka_authoring_mesh_get_counts(mesh).faces!=2U) goto cleanup;
+    const henka_authoring_face_id selected[]={second,first};
+    if (henka_authoring_mesh_history_create(mesh,8U,&history)!=HENKA_SUCCESS) goto cleanup;
+    const size_t live=henka_memory_get_allocation_count();
+    if (henka_authoring_mesh_extrude_face_region_with_caps(mesh,selected,2U,.5f,caps,1U,&report)!=HENKA_ERROR_LIMIT ||
+        caps[0]!=123U||caps[1]!=456U||henka_authoring_mesh_get_counts(mesh).faces!=2U ||
+        henka_memory_get_allocation_count()!=live) goto cleanup;
+    const henka_authoring_face_id duplicate[]={first,first};
+    if (henka_authoring_mesh_extrude_face_region_with_caps(mesh,duplicate,2U,.5f,caps,2U,&report)==HENKA_SUCCESS ||
+        caps[0]!=123U||caps[1]!=456U||henka_authoring_mesh_get_counts(mesh).faces!=2U ||
+        henka_memory_get_allocation_count()!=live) goto cleanup;
+    if (henka_authoring_mesh_clone(mesh,&snapshot)!=HENKA_SUCCESS) goto cleanup;
+    size_t rejected=0U;
+    bool succeeded=false;
+    for (size_t failure=0U;failure<512U;++failure)
+    {
+        const size_t before_failure=henka_memory_get_allocation_count();
+        henka_memory_test_fail_after(failure);
+        const henka_result edit=henka_authoring_mesh_extrude_face_region_with_caps(
+            mesh,selected,2U,.5f,caps,2U,&report);
+        henka_memory_test_disable_failures();
+        if (edit==HENKA_SUCCESS) { succeeded=true; break; }
+        ++rejected;
+        if (caps[0]!=123U || caps[1]!=456U || report.changed ||
+            henka_memory_get_allocation_count()!=before_failure ||
+            !test_authoring_mesh_content_equal(snapshot,mesh)) goto cleanup;
+    }
+    if (!succeeded || rejected==0U) goto cleanup;
+    printf("Sparse cap identity: %zu rejected allocation checkpoints retained state\n",rejected);
+    henka_authoring_mesh_destroy(snapshot); snapshot=NULL;
+    if (caps[0]==caps[1] || caps[0]<=second || caps[1]<=second ||
+        report.primary_face_id!=caps[1] || henka_authoring_mesh_get_counts(mesh).faces!=10U ||
+        !henka_authoring_mesh_validate(mesh)) goto cleanup;
+    for (size_t i=0U;i<2U;++i)
+    {
+        const henka_authoring_face* face=henka_authoring_mesh_get_face(mesh,caps[i]);
+        if (face==NULL || face->corner_count!=4U || face->material_region!=(i==0U?8U:7U)) goto cleanup;
+        for(size_t corner=0U;corner<face->corner_count;++corner)
+        {
+            const henka_authoring_vertex* vertex=henka_authoring_mesh_get_vertex(mesh,face->vertices[corner]);
+            if(vertex==NULL||fabsf(vertex->position.z-.5f)>0.0001f)goto cleanup;
+        }
+    }
+    if (henka_authoring_mesh_history_checkpoint(history,mesh)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_history_undo(history,mesh)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_get_counts(mesh).faces!=2U ||
+        henka_authoring_mesh_get_face(mesh,caps[0])!=NULL ||
+        henka_authoring_mesh_get_face_id_at(mesh,0U,&slot_id)==HENKA_SUCCESS ||
+        henka_authoring_mesh_history_redo(history,mesh)!=HENKA_SUCCESS ||
+        henka_authoring_mesh_get_face(mesh,caps[0])==NULL ||
+        henka_authoring_mesh_get_face(mesh,caps[1])==NULL) goto cleanup;
+    henka_authoring_mesh_history_destroy(history); history=NULL;
+    henka_authoring_mesh_destroy(mesh); mesh=NULL;
+    /* A region joined to unselected faces retains the exact selected cap IDs. */
+    if (henka_authoring_mesh_create_box(&desc,2,2,2,&mesh)!=HENKA_SUCCESS) goto cleanup;
+    const henka_authoring_face_id box_selection[]={3U,1U};
+    if (henka_authoring_mesh_extrude_face_region_with_caps(mesh,box_selection,2U,.25f,caps,2U,&report)!=HENKA_SUCCESS ||
+        caps[0]!=box_selection[0]||caps[1]!=box_selection[1]||!henka_authoring_mesh_validate(mesh)) goto cleanup;
+    passed=1;
+cleanup:
+    henka_memory_test_disable_failures();
+    henka_authoring_mesh_destroy(snapshot);
+    henka_authoring_mesh_history_destroy(history);
+    henka_authoring_mesh_destroy(mesh);
+    return passed&&henka_memory_get_allocation_count()==baseline ? 1 :
+        fail("sparse region extrusion authoritative cap identities");
+}
+
 static int test_face_region_extrude_operation(void)
 {
     const henka_authoring_mesh_desc desc = {
@@ -18057,6 +18153,7 @@ int main(void)
         test_expandable_mesh_history() &&
         test_history_and_persistence() && test_modeling_operations() && test_face_flip_operation() &&
         test_face_flip_batch_operation() &&
+        test_sparse_region_extrude_cap_identity() &&
         test_face_region_extrude_operation() &&
         test_face_region_extrude_allocation_tracks_selected_corners() &&
         test_poke_face_operation() &&

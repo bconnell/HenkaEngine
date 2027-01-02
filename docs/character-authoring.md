@@ -1,9 +1,30 @@
 # Native 3D character production
 
 > **Status:** Native morph, skeleton, skinning and animation foundations are
-> available within their documented scope. Complete character creation, general
-> rig/animation persistence, product workflow and visual-quality acceptance
-> remain open.
+> available within their documented scope. The native scene and standalone
+> editable project paths persist rest rigs, current skin bindings, clip slots
+> and explicit gameplay-start choices. Full character creation and production
+> asset workflows, complete graphical and hardware acceptance, and generalized
+> runtime animation remain open.
+
+## Current scope and reading order
+
+The implementation milestones below retain their original acceptance boundaries.
+An early milestone's statement that a later feature is absent or pending is not
+the current product limitation; read the current supported path alongside the
+later milestone and exact candidate evidence.
+
+| Current implemented path | Relevant contract and remaining boundary |
+| --- | --- |
+| Numeric and viewport bone editing | [Viewport rig selection](#viewport-rig-selection) and [direct joint translation and rotation](#direct-joint-translation-and-rotation); complete graphical and unified rig/pose history acceptance remains open. |
+| Weights and preview | [Viewport weight painting](#viewport-weight-painting), [transactional weight edit history](#transactional-weight-edit-history) and [expandable skin influences](#expandable-skin-influences); dense surface heatmaps, representative latency and GPU skinning remain open. |
+| Clip timeline and file assets | [Native animation timeline](#native-animation-timeline-and-clip-draft-ownership), [self-contained skin binding assets](#self-contained-skin-binding-assets-hskn-v1v2) and [expandable clip libraries](#expandable-character-clip-libraries); full production animation authoring is separate. |
+| File-backed authoring and gameplay | [Explicit authored gameplay animation startup](#explicit-authored-gameplay-animation-startup) describes native metadata v7 and the shared Play coordinator. The [completion matrix](engine-completion-matrix.md#animation-scene-metadata) records the earlier scene metadata checks, and [saved skeletal slots in Play](current-capabilities.md#saved-skeletal-slots-in-play) records explicit runtime fades. |
+| Remaining production work | Complete anatomy, garments, character creator and rig migration; physically credible contacts and turning, general animation graphs, live cursor persistence, representative graphics, hardware and packaged user workflow acceptance. |
+
+The editor's session-owned live cursor, preview and undo history are distinct
+from the durable authored rig, weights, clip slots and startup binding. No claim
+of full production character completion follows from the native playback path.
 
 ## Safe character generation acceptance
 
@@ -105,7 +126,7 @@ The headless runtime now exports `henka/skin_binding.h`. A binding owns a privat
 
 CPU linear blend deformation uses the pose's inverse bind palette and immutable rest source, not an earlier posed mesh. The output preserves topology, vertex identity, material regions and UVs; normal/tangent reconstruction uses the existing authoring evaluator. The null pose returns an exact rest clone. Finite mesh geometry is required, but global collision, triangle folding and deforming concave polygon correctness are not guaranteed by the skinning kernel.
 
-The Sandbox authoring object owns a session rig and skin binding. While bound, rest-rig edits are explicitly rejected. Successful geometry publications invalidate binding freshness by revision without silently deleting painted weights. A stale binding requires explicit unbind/rebind. Only current bindings may be painted or posed. Skin preview refresh uses the existing transactional mesh/render/bounds path, retains the last valid pose on failure and restores the rest scene on cancel. Generic preview replacement or baking a skin pose through the generic commit path is rejected. This is a CPU authoring preview, not animated scene/Play or GPU skinning. Binding/rig draft are authoring-session-owned, not yet serialized in the native asset manifest. Interactive controls and reusable skin weight persistence remain separate work.
+The Sandbox authoring object owns a session rig and skin binding. While bound, rest-rig edits are explicitly rejected. Successful geometry publications invalidate binding freshness by revision without silently deleting painted weights. A stale binding requires explicit unbind/rebind. Only current bindings may be painted or posed. Skin preview refresh uses the existing transactional mesh/render/bounds path, retains the last valid pose on failure and restores the rest scene on cancel. Generic preview replacement or baking a skin pose through the generic commit path is rejected. This is a CPU authoring preview, not animated scene/Play or GPU skinning. At this original preview milestone, binding/rig drafts were session-owned. The later file and scene/project metadata paths and viewport controls are now documented above and below; GPU skinning and full graphical/production acceptance remain separate.
 
 Regression sources cover analytic automatic weights, two-joint deformation, immutable snapshot isolation, weight normalization and influence retention, explicit rejection and overflow, and scene-connected pose preview rollback and geometry revision invalidation. Native skin-binding runtime regressions pass in Windows Debug and Release; feature-specific graphical acceptance remains outstanding.
 
@@ -119,13 +140,13 @@ The native version 1 clip file embeds its complete rest skeleton through the ske
 
 Object Details now has a Rig & Skin disclosure for the existing selected native authoring object. The form exposes bounded numeric joint names, earlier parent indices or root, positive length, local XYZ and unit quaternion XYZW. Bone navigation loads the selected joint; append, replace and remove-last publish only validated drafts. Auto Bind exposes a positive influence count or all bones; four is the editable starting value, not an engine limit. Bound hierarchies are locked; unbind requires a second explicit discard confirmation. Invalid geometry revisions keep stale weights but refuse painting and posing. Selected-vertex weight inspection displays the actual normalized influences and the radial brush controls target the selected joint. Joint preview edits operate on the last visible pose or rest pose, preserve other joints, reset a joint to rest, and cancel back to the committed rest render. Generic Apply controls exclude skin previews. Form ownership is scoped to the selected object and revision and reset on unregister and selection change.
 
-This is numeric native authoring with actual CPU-deformed mesh preview, not viewport bone gizmos or freehand/heatmap weight painting. Rig and binding data remain session-owned, with no asset manifest persistence or rig/weight undo stack yet. The scene-connected regression covers authored weight changes, posed vertex movement, painting lock during pose preview and source restoration. Registered native regression execution is covered by the baseline above; screenshot and full interaction acceptance remain open.
+This milestone established numeric native authoring with actual CPU-deformed mesh preview. Later sections cover viewport bone gizmos, radial weight painting, transaction history and persistence. The original numeric controls remain a supported alternative; dense surface heatmaps and unified persistent editing history remain open. The scene-connected regression covers authored weight changes, posed vertex movement, painting lock during pose preview and source restoration. Registered native regression execution is covered by the baseline above; screenshot and full interaction acceptance remain open.
 
 ## Deterministic skeletal player and crossfades
 
 The headless skeletal player is a copyable cursor borrowing immutable, caller-owned clips. It starts, seeks, pauses, resumes, advances and crossfades between clips with exactly compatible ordered rest rigs. Clamp playback pauses at its last endpoint, while loop and ping-pong use bounded canonical phase arithmetic; even UINT64_MAX elapsed ticks cannot overflow the phase or fade clocks. A positive-duration transition advances both clocks and blends local poses, then adopts the incoming clip when the fade completes. Paused fades do not advance; nested transitions and seeking during a fade are rejected. The caller must keep both clips alive and unchanged while referenced. The cursor itself owns no heap storage; sampling reuses a correctly sized initialized output, and crossfades directly combine two sparse track streams without allocating intermediate poses.
 
-The native object authoring bridge samples clips or players only for a current skin binding with the exact rest rig. Advancing a player evaluates a copy of its cursor and publishes the visible skin preview first; if evaluation or render publication fails, the previous cursor and last valid visible geometry remain. Native regressions include analytic sampling and crossfades, wrong-rig rejection, extreme clock values, visible animated vertex movement, scene revision exhaustion and cancellation back to rest. Registered native skeletal-player and object-authoring regression execution is covered by the baseline above. This is a preview bridge, not a Scene Document animation component, automatic editor timeline, Play integration, or animation state graph.
+The native object authoring bridge samples clips or players only for a current skin binding with the exact rest rig. Advancing a player evaluates a copy of its cursor and publishes the visible skin preview first; if evaluation or render publication fails, the previous cursor and last valid visible geometry remain. Native regressions include analytic sampling and crossfades, wrong-rig rejection, extreme clock values, visible animated vertex movement, scene revision exhaustion and cancellation back to rest. Registered native skeletal-player and object-authoring regression execution is covered by the baseline above. This preview bridge alone does not establish broader runtime or production acceptance. Later sections cover the actual editor timeline, persisted scene metadata and explicitly authored Play integration; general animation state graphs remain open.
 
 ## Native animation timeline and clip draft ownership
 

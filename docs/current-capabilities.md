@@ -68,7 +68,7 @@ See [advanced sky and weather](advanced-sky-weather.md).
 
 ### Available
 
-- Bounded glTF/GLB import covers scene roots, node transforms, meshes, cameras, punctual lights, and shared PBR material dependencies.
+- Bounded glTF/GLB import covers scene roots, node transforms, meshes, cameras, punctual lights, and shared PBR material dependencies. Authored node quaternion rotations are retained, and hierarchical TRS and equivalent matrix transforms are covered by a native loader regression; missing rotations use identity, while zero and malformed rotations are rejected without replacing an already loaded scene.
 - OBJ loading supports bounded local files, finite positions, optional UVs/normals, positive and negative indices, and basic fan triangulation.
 - Asset metadata and texture dependencies are manager-owned.
 - Missing textures and supported OBJ failures use visible, validated fallbacks; hard failures propagate when a safe fallback is not valid.
@@ -897,12 +897,12 @@ scope:
 
 - broader non-manifold or incompatible-normal fan handling;
 - broader topology tooling and generalized branching or batch split workflows;
-- broader automatic UV unwrap beyond bounded planar charts, cylindrical side
-  surfaces, and spherical/ellipsoidal surfaces;
+- broader automatic UV unwrap beyond bounded planar, cylindrical,
+  spherical/ellipsoidal, convex automatic atlas and harmonic disk charts;
 - texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
-- rigging;
-- skinning;
-- animation authoring;
+- complete production rigging, skinning and animation authoring beyond the
+  [native character foundations](character-authoring.md#current-scope-and-reading-order),
+  including current viewport authoring and saved rig/binding/clip gameplay paths;
 - source export beyond HAMS, OBJ, binary PLY, and binary STL, and broader
   interchange guarantees beyond their documented representation limits;
 - production-quality showcase anatomy/mechanical topology.
@@ -1318,10 +1318,10 @@ Major open areas include:
 - mature Game/Play workflows;
 - advanced asset authoring;
 - hierarchy and prefab authoring;
-- animation and rigging;
+- complete production animation and rigging beyond the native persisted and viewport authoring foundations;
 - texture painting beyond the bounded UV Atlas Paint 64 pixel tile;
-- broader automatic UV unwrap beyond bounded planar charts, cylindrical side
-  surfaces, and spherical/ellipsoidal surfaces;
+- broader automatic UV unwrap beyond bounded planar, cylindrical,
+  spherical/ellipsoidal, convex automatic atlas and harmonic disk charts;
 - complete scene serialization;
 - remaining renderer and Terrain visual validation.
 

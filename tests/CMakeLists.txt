@@ -1728,6 +1728,11 @@ endif()
 endif()
 
 if(HENKA_BUILD_CLIENT)
+add_executable(henka_gltf_scene_rotation_tests test_gltf_scene_rotation.c)
+target_link_libraries(henka_gltf_scene_rotation_tests PRIVATE henka)
+henka_enable_project_warnings(henka_gltf_scene_rotation_tests)
+add_test(NAME henka_gltf_scene_rotation_tests COMMAND henka_gltf_scene_rotation_tests)
+
 add_executable(henka_gltf_vertex_color_tests test_gltf_vertex_color.c)
 target_link_libraries(henka_gltf_vertex_color_tests PRIVATE henka)
 target_include_directories(henka_gltf_vertex_color_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/src)

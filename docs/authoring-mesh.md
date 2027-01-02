@@ -62,6 +62,14 @@ operations still reject insufficient capacity unless the caller explicitly
 prepares it; the editor does not yet automatically grow every operator.
 
 
+The connected face-region extrusion result can return one authoritative cap
+identity per input face through `henka_authoring_mesh_extrude_face_region_with_caps()`.
+Both direct editor extrusion and the modal Preview/Apply path consume those
+identities instead of inferring new caps from active counts or physical slots.
+The focused native regression exercises sparse/deleted face slots and cap
+identity in source order for both newly created and retained caps. Native
+editor graphical acceptance of the changed routes remains separate.
+
 ## Topology analysis and repair
 
 `<henka/authoring_topology.h>` provides non-destructive analysis and explicit candidate-based repair.

@@ -313,9 +313,9 @@ function Test-IndependentValidationLanes([string]$Workflow) {
         Where-Object { $_ -match '^Run tests\r?\n' })
     if ($debugTestSteps.Count -ne 1 -or
         $main -notmatch '(?m)^    timeout-minutes: 75\r?$' -or
-        $debugTestSteps[0] -notmatch '(?m)^        timeout-minutes: 30\r?$' -or
+        $debugTestSteps[0] -notmatch '(?m)^        timeout-minutes: 37\r?$' -or
         $debugTestSteps[0] -match '(?m)^        (if|continue-on-error):' -or
-        $debugTestSteps[0] -notmatch '(?m)^          \.\\scripts\\test_windows\.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1680\r?$') {
+        $debugTestSteps[0] -notmatch '(?m)^          \.\\scripts\\test_windows\.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2100\r?$') {
         return $false
     }
     $required = @(
@@ -365,9 +365,11 @@ function Test-IndependentValidationLanes([string]$Workflow) {
     return $true
 }
 if (-not (Test-IndependentValidationLanes $windowsCiWorkflowText) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 1680','-CommandTimeoutSeconds 1500'))) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1680','-SkipBuild -CommandTimeoutSeconds 1680'))) -or
-    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('        timeout-minutes: 30','        timeout-minutes: 27'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2100','-CommandTimeoutSeconds 1680'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2100','-SkipBuild -CommandTimeoutSeconds 2100'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2100','-CommandTimeoutSeconds 2100 -PerTestTimeoutSeconds 600'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 2100','-CommandTimeoutSeconds 2100 -TestFilter renderer'))) -or
+    (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('        timeout-minutes: 37','        timeout-minutes: 35'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('    timeout-minutes: 75','    timeout-minutes: 76'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-modeling-soak:', '  optional-modeling:'))) -or
     (Test-IndependentValidationLanes ($windowsCiWorkflowText.Replace('  packaged-runtime-smoke-stress:', '  optional-runtime:'))) -or
