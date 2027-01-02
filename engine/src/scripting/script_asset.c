@@ -14,6 +14,8 @@
 #define HENKA_ENABLE_LUA 1
 #endif
 
+#include "script_source_internal.h"
+
 struct henka_script_behavior_asset
 {
     henka_script_language language;
@@ -345,43 +347,6 @@ static void henka_script_asset_set_diagnostic_message(
         message);
 }
 
-static void henka_script_asset_set_hks_diagnostic(
-    henka_script_source_diagnostic* destination,
-    henka_result result,
-    const henka_hks_diagnostic* source)
-{
-    henka_script_asset_set_diagnostic_message(destination, result, NULL);
-    if (destination != NULL && source != NULL)
-    {
-        destination->line = source->line;
-        destination->column = source->column;
-        henka_script_asset_copy_diagnostic_message(
-            destination->message,
-            sizeof(destination->message),
-            source->message);
-    }
-}
-
-#if HENKA_ENABLE_LUA
-static void henka_script_asset_set_lua_diagnostic(
-    henka_script_source_diagnostic* destination,
-    henka_result result,
-    const henka_lua_diagnostic* source)
-{
-    henka_script_asset_set_diagnostic_message(destination, result, NULL);
-    if (destination != NULL && source != NULL)
-    {
-        destination->line = source->line;
-        destination->column = source->column;
-        henka_script_asset_copy_diagnostic_message(
-            destination->message,
-            sizeof(destination->message),
-            source->message);
-    }
-}
-
-#endif
-
 henka_result henka_script_behavior_asset_create_with_diagnostic(
     const char* project_root,
     const henka_scene_document_behavior* behavior,
@@ -479,7 +444,7 @@ henka_result henka_script_behavior_asset_create_with_diagnostic(
         if (behavior->language == HENKA_SCRIPT_LANGUAGE_LUA)
         {
 #if HENKA_ENABLE_LUA
-            henka_script_asset_set_lua_diagnostic(
+            henka_script_source_set_lua_diagnostic(
                 out_diagnostic, result, &lua_diagnostic);
 #else
             henka_script_asset_set_diagnostic_message(
@@ -488,7 +453,7 @@ henka_result henka_script_behavior_asset_create_with_diagnostic(
         }
         else
         {
-            henka_script_asset_set_hks_diagnostic(
+            henka_script_source_set_hks_diagnostic(
                 out_diagnostic, result, &hks_diagnostic);
         }
         if (out_diagnostic != NULL && out_diagnostic->message[0] == '\0')

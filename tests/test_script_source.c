@@ -88,6 +88,8 @@ static void test_lua_source_document_validation(void)
     assert(henka_script_source_validate(document, &diagnostic) != HENKA_SUCCESS);
     assert(diagnostic.result != HENKA_SUCCESS);
     assert(diagnostic.message[0] != '\0');
+    assert(diagnostic.line == 2U && diagnostic.column == 0U);
+    assert(!diagnostic.has_byte_range);
     henka_script_source_destroy(document);
 }
 
@@ -156,8 +158,41 @@ static void test_bounded_source_range_editing(void)
     henka_script_source_destroy(document);
 }
 
+
+static void test_exact_hks_diagnostic_byte_range(void)
+{
+    static const char source[] =
+        "fn OnCreate() {\r\n"
+        "    // UTF-8 text: \xC3\xA9\r\n"
+        "    i32 result = missingName;\r\n"
+        "}\r\n";
+    static const char truncated[] = "fn OnCreate() {\n";
+    henka_script_source_document* doc = NULL;
+    henka_script_source_diagnostic diagnostic, copied;
+    assert(henka_script_source_create(HENKA_SCRIPT_LANGUAGE_HENKASCRIPT, &doc) == HENKA_SUCCESS);
+    assert(henka_script_source_set_text(doc, source, strlen(source)) == HENKA_SUCCESS);
+    assert(henka_script_source_validate(doc, &diagnostic) != HENKA_SUCCESS);
+    assert(diagnostic.has_byte_range);
+    assert(diagnostic.byte_offset == (size_t)(strstr(source, "missingName") - source));
+    assert(diagnostic.byte_length == strlen("missingName"));
+    assert(henka_script_source_get_diagnostic(doc, &copied) == HENKA_SUCCESS);
+    assert(copied.has_byte_range && copied.byte_offset == diagnostic.byte_offset &&
+        copied.byte_length == diagnostic.byte_length);
+    assert(henka_script_source_set_text(doc, truncated, strlen(truncated)) == HENKA_SUCCESS);
+    assert(henka_script_source_get_diagnostic(doc, &copied) == HENKA_SUCCESS);
+    assert(!copied.has_byte_range);
+    assert(henka_script_source_validate(doc, &diagnostic) != HENKA_SUCCESS);
+    assert(diagnostic.has_byte_range && diagnostic.byte_offset == strlen(truncated) &&
+        diagnostic.byte_length == 0U);
+    assert(henka_script_source_set_text(doc, "fn OnCreate() { }", strlen("fn OnCreate() { }")) == HENKA_SUCCESS);
+    assert(henka_script_source_validate(doc, &diagnostic) == HENKA_SUCCESS);
+    assert(!diagnostic.has_byte_range && diagnostic.byte_offset == 0U && diagnostic.byte_length == 0U);
+    henka_script_source_destroy(doc);
+}
+
 int main(void)
 {
+    test_exact_hks_diagnostic_byte_range();
     test_henkascript_source_document_contract();
     test_lua_source_document_validation();
     test_source_document_argument_contracts();

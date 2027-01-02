@@ -2,6 +2,8 @@
 
 Henka Engine is in an early foundation phase. Contributions should favor clarity, scoped changes, and honest documentation over feature sprawl.
 
+Start with the [contributor documentation guide](docs/README.md#contributor-orientation) to find subsystem ownership, build instructions, and validation requirements.
+
 ## Ground rules
 
 - Build from the repository root with CMake.

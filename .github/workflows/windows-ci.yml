@@ -444,9 +444,9 @@ jobs:
     # on its own stable Windows image so it does not extend the Debug critical
     # path, while retaining the same pinned software OpenGL fallback contract.
     runs-on: windows-2022
-    timeout-minutes: 60
-    # The additional bounded budget is for clean Release delivery, not a
-    # longer test timeout. The same tested build supplies the package.
+    # Allow the measured Release suite budget plus its independent build,
+    # package, playback and artifact steps. The tested build supplies delivery.
+    timeout-minutes: 70
     outputs:
       delivery-artifact-id: ${{ steps.delivery_upload.outputs.artifact-id }}
       delivery-artifact-digest: ${{ steps.delivery_upload.outputs.artifact-digest }}
@@ -476,9 +476,14 @@ jobs:
 
       - name: Run Release tests
         shell: powershell
-        # Build completed in its own bounded step. Test all registered cases.
-        timeout-minutes: 27
-        run: .\scripts\test_windows.ps1 -Configuration Release -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1500
+        # The preceding green full suite took 1150 seconds. A later runner
+        # reported 215 of 264 passing tests at the 1500-second deadline;
+        # multiple unchanged graphical cases took about 30–40% longer.
+        # Allow 1800 seconds for the complete inventory, with 120 seconds
+        # for the surrounding step. Retain CTest's 300-second per-test limit,
+        # exact prepared-inventory verification and all required delivery gates.
+        timeout-minutes: 32
+        run: .\scripts\test_windows.ps1 -Configuration Release -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1800
 
       - name: Assemble and verify clean Release runtime packages
         id: delivery_prepare

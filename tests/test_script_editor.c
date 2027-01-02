@@ -60,6 +60,8 @@ static void test_editor_model_stages_invalid_text_and_reverts(void)
     assert(sandbox3d_script_editor_model_validate(
                model, &diagnostic) != HENKA_SUCCESS);
     assert(diagnostic.line > 0U && diagnostic.message[0] != '\0');
+    assert(diagnostic.has_byte_range &&
+           diagnostic.byte_offset == strlen(replacement) && diagnostic.byte_length == 0U);
     assert(sandbox3d_script_editor_model_revert(model) == HENKA_SUCCESS);
     assert(!sandbox3d_script_editor_model_is_dirty(model));
     assert(sandbox3d_script_editor_model_get_source(

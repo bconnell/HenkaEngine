@@ -378,6 +378,36 @@ if (-not (Test-IndependentValidationLanes $windowsCiWorkflowText) -or
 }
 Write-Output "[pass] Independent exact-source Windows modeling/soak and external consumer lanes retain required gates and lifecycle checks."
 
+function Test-ReleaseSuiteBudget([string]$Workflow) {
+    $jobs = [regex]::Matches($Workflow, '(?ms)^  release-tests:\r?\n(?<body>.*?)(?=^  [\w-]+:\r?$|\z)')
+    if ($jobs.Count -ne 1) { return $false }
+    $body = $jobs[0].Groups['body'].Value
+    $steps = @([regex]::Split($body, '(?m)^      - name: ') |
+        Where-Object { $_ -match '^Run Release tests\r?\n' })
+    if ($steps.Count -ne 1 -or
+        $body -notmatch '(?m)^    timeout-minutes: 70\r?$' -or
+        $body -match '(?m)^    (if|continue-on-error):' -or
+        $steps[0] -match '(?m)^        (if|continue-on-error):' -or
+        $steps[0] -notmatch '(?m)^        timeout-minutes: 32\r?$' -or
+        $steps[0] -notmatch '(?m)^        run: \.\\scripts\\test_windows\.ps1 -Configuration Release -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 1800\r?$') {
+        return $false
+    }
+    return $body.Contains('delivery_candidate_windows.ps1 -Mode Create') -and
+        $body.Contains('delivery_candidate_windows.ps1 -Mode Verify')
+}
+if (-not (Test-ReleaseSuiteBudget $windowsCiWorkflowText) -or
+    (Test-ReleaseSuiteBudget ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 1800','-CommandTimeoutSeconds 1500'))) -or
+    (Test-ReleaseSuiteBudget ($windowsCiWorkflowText.Replace('-RequireExactPreparedBuild -CommandTimeoutSeconds 1800','-CommandTimeoutSeconds 1800'))) -or
+    (Test-ReleaseSuiteBudget ($windowsCiWorkflowText.Replace('        timeout-minutes: 32','        timeout-minutes: 27'))) -or
+    (Test-ReleaseSuiteBudget ($windowsCiWorkflowText.Replace('    timeout-minutes: 70','    timeout-minutes: 60'))) -or
+    (Test-ReleaseSuiteBudget ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 1800','-CommandTimeoutSeconds 1800 -PerTestTimeoutSeconds 600'))) -or
+    (Test-ReleaseSuiteBudget ($windowsCiWorkflowText.Replace('-CommandTimeoutSeconds 1800','-CommandTimeoutSeconds 1800 -TestFilter renderer'))) -or
+    (Test-ReleaseSuiteBudget ($windowsCiWorkflowText.Replace('delivery_candidate_windows.ps1 -Mode Verify','delivery_candidate_windows.ps1 -Mode Inspect')))) {
+    throw "Independent exact Release suite budget or delivery contract regression."
+}
+Write-Output "[pass] Release retains complete exact tests, per-test defaults and bounded suite/delivery budgets."
+
+
 Write-Output "[pass] Native modeling baseline and focused lanes have independent required deadlines; dispatch and negative controls passed."
 
 Write-Output "[pass] Sandbox3D residency fixtures are excluded from normal builds and generated only by the explicit stress target."

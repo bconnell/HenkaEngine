@@ -70,6 +70,39 @@ try {
         throw "Documentation truth baseline unexpectedly failed."
     }
 
+    $withoutNavigation = $readmeSource.Replace("docs/README.md", "docs/current-capabilities.md")
+    if ($withoutNavigation -eq $readmeSource) { throw "Documentation navigation fixture is missing." }
+    [System.IO.File]::WriteAllText($readmePath, $withoutNavigation)
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted missing documentation navigation." }
+    Write-Host "[pass] Documentation truth rejected missing documentation navigation."
+    [System.IO.File]::WriteAllText($readmePath, $readmeSource)
+
+    $contributingPath = Join-Path $probeRoot "CONTRIBUTING.md"
+    $contributingSource = [System.IO.File]::ReadAllText($contributingPath)
+    $withoutOrientation = $contributingSource.Replace("docs/README.md#contributor-orientation", "docs/architecture.md")
+    if ($withoutOrientation -eq $contributingSource) { throw "Contributor navigation fixture is missing." }
+    [System.IO.File]::WriteAllText($contributingPath, $withoutOrientation)
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted missing contributor orientation." }
+    Write-Host "[pass] Documentation truth rejected missing contributor orientation."
+    [System.IO.File]::WriteAllText($contributingPath, $contributingSource)
+
+    $guidePath = Join-Path $probeRoot "docs\README.md"
+    $guideSource = [System.IO.File]::ReadAllText($guidePath)
+    $withoutAssetEntry = $guideSource.Replace("(model-loading.md)", "(current-capabilities.md)")
+    if ($withoutAssetEntry -eq $guideSource) { throw "Documentation guide fixture is missing." }
+    [System.IO.File]::WriteAllText($guidePath, $withoutAssetEntry.Replace("(model-loading.md#shared-import-model)", "(current-capabilities.md)"))
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted an unmapped live document." }
+    Write-Host "[pass] Documentation truth rejected an unmapped live document."
+    [System.IO.File]::WriteAllText($guidePath, $guideSource)
+
+    $newTopic = Join-Path $probeRoot "docs\new-live-topic-fixture.md"
+    if (Test-Path -LiteralPath $newTopic) { throw "Unexpected preexisting documentation fixture." }
+    [System.IO.File]::WriteAllText($newTopic, "# New live topic fixture")
+    if ((Invoke-TruthCheck) -eq 0) { throw "Documentation truth accepted an unindexed new live document." }
+    Write-Host "[pass] Documentation truth rejected an unindexed new live document."
+    Remove-Item -LiteralPath $newTopic
+
+
     $withoutComplianceLink = $readmeSource.Replace("docs/compliance-and-accessibility.md", "docs/current-capabilities.md")
     if ($withoutComplianceLink -eq $readmeSource) { throw "Public compliance link fixture is missing." }
     [System.IO.File]::WriteAllText($readmePath, $withoutComplianceLink)

@@ -244,6 +244,8 @@ current public Audio workflow. Complete game project serialization remains futur
 
 ## Documentation
 
+[Browse documentation by task](docs/README.md) for editor users, game authors, and contributors.
+
 ### Start here
 
 - [Detailed current capabilities](docs/current-capabilities.md)
