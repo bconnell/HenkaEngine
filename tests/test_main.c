@@ -1,5 +1,6 @@
 #include "test_suite.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 typedef void (*henka_test_group_fn)(void);
@@ -59,7 +60,7 @@ static const size_t g_henka_test_group_count =
 
 int g_henka_test_failures = 0;
 
-static int henka_test_run_group(const char* requested_name)
+static size_t henka_test_find_group(const char* requested_name)
 {
     size_t index;
 
@@ -67,47 +68,94 @@ static int henka_test_run_group(const char* requested_name)
     {
         if (strcmp(requested_name, g_henka_test_groups[index].name) == 0)
         {
-            g_henka_test_groups[index].run();
-            return 0;
+            return index;
         }
     }
-    fprintf(stderr, "unknown test group: %s\n", requested_name);
+    return g_henka_test_group_count;
+}
+
+static void henka_test_admit_group(size_t index, bool list_only)
+{
+    if (list_only)
+    {
+        printf("%s\n", g_henka_test_groups[index].name);
+    }
+    else
+    {
+        g_henka_test_groups[index].run();
+    }
+}
+
+static int henka_test_usage(void)
+{
+    fprintf(stderr,
+        "usage: henka_tests [--list-groups] [--group <name> ... | --all-except-group <name>]\n");
     return 2;
 }
 
 int main(int argc, char** argv)
 {
+    const bool list_only = argc > 1 && strcmp(argv[1], "--list-groups") == 0;
+    const int first_argument = list_only ? 2 : 1;
     size_t index;
 
-    if (argc > 1)
+    if (argc <= first_argument)
     {
-        int argument_index;
-        if (((argc - 1) % 2) != 0)
+        for (index = 0U; index < g_henka_test_group_count; ++index)
         {
-            fprintf(stderr, "usage: henka_tests [--group <name>]...\n");
+            henka_test_admit_group(index, list_only);
+        }
+    }
+    else if (strcmp(argv[first_argument], "--all-except-group") == 0)
+    {
+        size_t excluded;
+        if (argc != first_argument + 2)
+        {
+            return henka_test_usage();
+        }
+        excluded = henka_test_find_group(argv[first_argument + 1]);
+        if (excluded == g_henka_test_group_count)
+        {
+            fprintf(stderr, "unknown test group: %s\n", argv[first_argument + 1]);
             return 2;
         }
-        for (argument_index = 1; argument_index < argc; argument_index += 2)
+        for (index = 0U; index < g_henka_test_group_count; ++index)
         {
-            int result;
-            if (strcmp(argv[argument_index], "--group") != 0)
+            if (index != excluded)
             {
-                fprintf(stderr, "usage: henka_tests [--group <name>]...\n");
-                return 2;
-            }
-            result = henka_test_run_group(argv[argument_index + 1]);
-            if (result != 0)
-            {
-                return result;
+                henka_test_admit_group(index, list_only);
             }
         }
     }
     else
     {
-        for (index = 0U; index < g_henka_test_group_count; ++index)
+        int argument_index;
+        if (((argc - first_argument) % 2) != 0)
         {
-            g_henka_test_groups[index].run();
+            return henka_test_usage();
         }
+        /* Validate the entire request before executing any group. In
+         * particular, mixing inclusion and exclusion cannot partially run. */
+        for (argument_index = first_argument; argument_index < argc; argument_index += 2)
+        {
+            if (strcmp(argv[argument_index], "--group") != 0)
+            {
+                return henka_test_usage();
+            }
+            if (henka_test_find_group(argv[argument_index + 1]) == g_henka_test_group_count)
+            {
+                fprintf(stderr, "unknown test group: %s\n", argv[argument_index + 1]);
+                return 2;
+            }
+        }
+        for (argument_index = first_argument; argument_index < argc; argument_index += 2)
+        {
+            henka_test_admit_group(henka_test_find_group(argv[argument_index + 1]), list_only);
+        }
+    }
+    if (list_only)
+    {
+        return 0;
     }
     if (g_henka_test_failures > 0)
     {

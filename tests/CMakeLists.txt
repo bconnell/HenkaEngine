@@ -2122,7 +2122,15 @@ endif()
 
 henka_enable_project_warnings(henka_tests)
 
-add_test(NAME henka_tests COMMAND henka_tests)
+# The complete object-authoring group already has a dedicated CTest entry
+# below. Running it again inside the aggregate consumes most of the Debug
+# timeout without adding assertions. The unfiltered command-line aggregate
+# remains available for full same-process/manual validation.
+add_test(NAME henka_tests COMMAND henka_tests --all-except-group sandbox3d_object_authoring)
+add_test(NAME henka_test_group_partition_tests
+    COMMAND ${CMAKE_COMMAND}
+        "-DTEST_EXECUTABLE=$<TARGET_FILE:henka_tests>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_group_partition.cmake")
 add_executable(henka_ktx2_mips_tests test_ktx2_mips.c)
 target_link_libraries(henka_ktx2_mips_tests PRIVATE henka)
 target_include_directories(henka_ktx2_mips_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
@@ -2159,8 +2167,9 @@ add_test(NAME henka_sandbox3d_automation_frame_capture_tests COMMAND henka_tests
 add_test(NAME henka_sandbox3d_editor_layout_tests COMMAND henka_tests --group sandbox3d_editor_layout)
 add_test(NAME henka_sandbox3d_transform_inspector_tests COMMAND henka_tests --group sandbox3d_transform_inspector)
 add_test(NAME henka_platform_display_scale_tests COMMAND henka_tests --group platform_display_scale)
-# These two invocations run the same object-authoring fixtures, some
-# with shared relative paths. Unrelated focused groups may still run in parallel.
+# Keep the fixture lock for the aggregate and its dedicated authoring
+# partition; other groups can also use shared relative authoring paths.
+# Unrelated focused groups may still run in parallel.
 set_tests_properties(henka_tests henka_sandbox3d_object_authoring_tests
     PROPERTIES RESOURCE_LOCK henka_object_authoring_fixtures)
 set_tests_properties(henka_ui_font_tests henka_sandbox3d_editor_layout_tests PROPERTIES

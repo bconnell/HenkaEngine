@@ -196,26 +196,40 @@ jobs:
           if-no-files-found: error
 
       - name: Run tests
+        id: debug_ctest
         shell: powershell
-        # The preceding green 264-case Debug suite took 1023 seconds; an
-        # earlier 261-case green run took 1195. On the slower runner 219 of
-        # 264 cases passed before 1680 seconds with no individual failure.
-        # Matched cases took 1677 versus 1012 seconds previously (1.66x).
-        # The slower-run factor applied to the longer successful baseline
-        # projects about 1985 seconds. Allow bounded 2100 seconds for the
-        # complete inventory, with 120 seconds for the enclosing step.
-        # Keep CTest's 300-second per-test limit, exact prepared-inventory
-        # check, required native captures and overall job deadline unchanged.
-        timeout-minutes: 37
+        # Exact 293-case Debug attempt reported 241 cases in 2100s, including
+        # one 300.03s per-test timeout. The other 240 cases took 1796.86s
+        # versus 1421.62s in the matching successful Release run (1.264x).
+        # Remaining Release cases took 43.82s; applying the observed factor
+        # projects ~2155s total even retaining the timed-out case. Admit
+        # 2400s, with 120s for surrounding cleanup/evidence. Keep tests
+        # sequential, individual 300s timeout and overall job limit intact.
+        timeout-minutes: 42
         run: |
+          $ErrorActionPreference = 'Stop'
           $env:HENKA_STORE_FRAMES = Join-Path $env:RUNNER_TEMP "henka-store-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           New-Item -ItemType Directory -Path $env:HENKA_STORE_FRAMES -ErrorAction Stop | Out-Null
-          .\scripts\test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2100
+          $evidence = Join-Path $env:RUNNER_TEMP "henka-ctest-debug-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $evidence -ErrorAction Stop | Out-Null
+          "root=$($evidence.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "source=$env:GITHUB_SHA configuration=Debug command_timeout_seconds=2400 per_test_timeout_seconds=300" |
+            Out-File -FilePath (Join-Path $evidence 'receipt.txt') -Encoding utf8
+          .\scripts\test_windows.ps1 -SkipBuild -RequireExactPreparedBuild -CommandTimeoutSeconds 2400 -CTestEvidenceDirectory $evidence
           foreach ($view in 'shop','aisle','checkout','forecourt','aisle-edit') {
             if (!(Test-Path -LiteralPath (Join-Path $env:HENKA_STORE_FRAMES "$view.png") -PathType Leaf)) {
               throw "Missing native store frame $view"
             }
           }
+
+      - name: Preserve Debug CTest attempt evidence
+        if: (success() || failure()) && steps.debug_ctest.outputs.root != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: debug-ctest-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ steps.debug_ctest.outputs.root }}/*
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Preserve native store editor captures
         if: success() || failure()
@@ -341,7 +355,14 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: native-modeling-${{ github.sha }}
-          path: ${{ steps.visible_modeling.outputs.frames }}/runtime-*/model-*.png
+          # Baseline can fail before model-* focused captures exist. Retain
+          # only owned generic CI evidence, including actual input and logs,
+          # so the failing native operation is independently diagnosable.
+          path: |
+            ${{ steps.visible_modeling.outputs.frames }}/runtime-*/*.png
+            ${{ steps.visible_modeling.outputs.frames }}/runtime-*/stdout.log
+            ${{ steps.visible_modeling.outputs.frames }}/runtime-*/stderr.log
+            ${{ steps.visible_modeling.outputs.frames }}/runtime-*/automation-input.events
           retention-days: 1
           if-no-files-found: error
 

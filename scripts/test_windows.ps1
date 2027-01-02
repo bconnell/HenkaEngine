@@ -18,7 +18,9 @@ param(
 
     [switch]$SkipBuild,
 
-    [switch]$RequireExactPreparedBuild
+    [switch]$RequireExactPreparedBuild,
+
+    [string]$CTestEvidenceDirectory = ""
 )
 
 Set-StrictMode -Version Latest
@@ -47,6 +49,20 @@ if ($RequireExactPreparedBuild -and (!$SkipBuild -or
     ![string]::IsNullOrWhiteSpace($TestFilter) -or ![string]::IsNullOrWhiteSpace($BuildTarget))) {
     throw "Exact prepared CI mode requires SkipBuild and the complete unfiltered test inventory."
 }
+if (![string]::IsNullOrWhiteSpace($CTestEvidenceDirectory)) {
+    if (!$RequireExactPreparedBuild -or !(Test-Path -LiteralPath $CTestEvidenceDirectory -PathType Container)) {
+        throw "CTest evidence requires an existing directory and exact prepared CI mode."
+    }
+    $CTestEvidenceDirectory = (Resolve-Path -LiteralPath $CTestEvidenceDirectory).Path
+    if (@(Get-ChildItem -LiteralPath $CTestEvidenceDirectory -Filter 'ctest-output.log.tmp*').Count -ne 0) {
+        throw "CTest evidence destination already contains partial output."
+    }
+    foreach ($name in 'ctest-output.log','LastTest.log','LastTest.log.tmp','LastTestsFailed.log','CTestCostData.txt','CTestCheckpoint.txt') {
+        if (Test-Path -LiteralPath (Join-Path $CTestEvidenceDirectory $name)) {
+            throw "CTest evidence destination already contains $name."
+        }
+    }
+}
 if ($SkipBuild) {
     $prepared = $null
     if ($RequireExactPreparedBuild) {
@@ -68,12 +84,40 @@ if ($SkipBuild) {
     if ($RequireExactPreparedBuild) { $ctestArguments += "--no-tests=error" }
     Write-Host "Build: skipped; executing tests against the already-proven candidate outputs"
     Write-Host "ctest: $ctest"
-    Invoke-HenkaNative `
-        -FilePath $ctest `
-        -Arguments $ctestArguments `
-        -WorkingDirectory $repoRoot `
-        -Label "Run Henka Engine tests without rebuild" `
-        -TimeoutMilliseconds $commandTimeoutMilliseconds
+    if (![string]::IsNullOrWhiteSpace($CTestEvidenceDirectory)) {
+        $ctestArguments += @('--output-log', (Join-Path $CTestEvidenceDirectory 'ctest-output.log'))
+    }
+    $ctestStartedUtc = [DateTime]::UtcNow
+    $ctestSucceeded = $false
+    try {
+        Invoke-HenkaNative `
+            -FilePath $ctest `
+            -Arguments $ctestArguments `
+            -WorkingDirectory $repoRoot `
+            -Label "Run Henka Engine tests without rebuild" `
+            -TimeoutMilliseconds $commandTimeoutMilliseconds
+        $ctestSucceeded = $true
+    } finally {
+        if (![string]::IsNullOrWhiteSpace($CTestEvidenceDirectory)) {
+            try {
+                $retained = @(Copy-HenkaCTestAttemptEvidence -BuildRoot $buildRoot `
+                    -EvidenceDirectory $CTestEvidenceDirectory -StartedUtc $ctestStartedUtc)
+                # CTest itself may leave its atomic --output-log temporary
+                # directly in the evidence directory; the upload includes it.
+                $partialOutput = @(Get-ChildItem -LiteralPath $CTestEvidenceDirectory -Filter 'ctest-output.log.tmp*' -File |
+                    ForEach-Object { $_.Name })
+                Write-Host "CTest attempt evidence: $((@($retained) + $partialOutput) -join ', ')"
+                if ($ctestSucceeded -and ('LastTest.log' -notin $retained -or
+                    !(Test-Path -LiteralPath (Join-Path $CTestEvidenceDirectory 'ctest-output.log') -PathType Leaf))) {
+                    throw "Successful CTest attempt is missing required logs."
+                }
+            } catch {
+                if ($ctestSucceeded) { throw }
+                # Do not replace the original failed-test/timeout exception.
+                Write-Warning "Could not preserve all CTest evidence: $($_.Exception.Message)"
+            }
+        }
+    }
     if ($RequireExactPreparedBuild) {
         $after = Get-HenkaPreparedValidationSnapshot -RepoRoot $repoRoot -BuildRoot $buildRoot -Configuration $Configuration
         if ($after.Identity -cne $prepared.Identity) {
