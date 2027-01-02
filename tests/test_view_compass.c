@@ -412,6 +412,89 @@ static void henka_test_compass_readable_compact_position(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(preferences.scale, 1.15f, 0.001f);
 }
 
+static void henka_test_compass_laptop_footprint(void)
+{
+    /* Exact scene aperture from the 1280x720 native editor visual witness. */
+    const henka_viewport viewport = {302, 136, 612, 568};
+    sandbox3d_view_compass_preferences preferences;
+    sandbox3d_view_compass_layout layout;
+    sandbox3d_view_compass_state state = {0};
+    henka_camera camera = henka_camera_create_perspective(60.0f * HENKA_DEG_TO_RAD, 612.0f / 568.0f, 0.1f, 1000.0f);
+    henka_ui_context* ui = NULL;
+    henka_ui_frame_desc frame = {0};
+    henka_vec3 target = {0};
+    bool target_valid = true;
+    float min_x = 10000.0f, max_x = -10000.0f, min_y = 10000.0f, max_y = -10000.0f;
+    sandbox3d_view_compass_preferences_defaults(&preferences);
+    HENKA_TEST_ASSERT(sandbox3d_view_compass_compute_layout(viewport, &preferences, &layout));
+    camera.position = (henka_vec3){0.0f, 6.0f, 12.0f};
+    camera.yaw_radians = 270.0f * HENKA_DEG_TO_RAD;
+    camera.pitch_radians = -26.0f * HENKA_DEG_TO_RAD;
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    henka_ui_set_visible(ui, true);
+    frame.framebuffer_width = 1280;
+    frame.framebuffer_height = 720;
+    HENKA_TEST_ASSERT(henka_ui_begin_frame(ui, &frame) == HENKA_SUCCESS);
+    (void)sandbox3d_view_compass_draw(ui, viewport, &camera, &target, &target_valid, &state, &preferences, false, 0.0);
+    for (size_t i = 0U; i < ui->draw_line_count; ++i)
+    {
+        const henka_ui_draw_line* line = &ui->draw_lines[i];
+        const float half = line->thickness * .5f;
+        min_x = fminf(min_x, fminf(line->start.x, line->end.x) - half);
+        max_x = fmaxf(max_x, fmaxf(line->start.x, line->end.x) + half);
+        min_y = fminf(min_y, fminf(line->start.y, line->end.y) - half);
+        max_y = fmaxf(max_y, fmaxf(line->start.y, line->end.y) + half);
+    }
+    for (size_t i = 0U; i < ui->draw_quad_count; ++i)
+    {
+        const henka_ui_rect r = ui->draw_quads[i].bounds;
+        min_x = fminf(min_x, r.x); max_x = fmaxf(max_x, r.x + r.width);
+        min_y = fminf(min_y, r.y); max_y = fmaxf(max_y, r.y + r.height);
+    }
+    for (size_t i = 0U; i < ui->draw_triangle_count; ++i)
+        for (size_t j = 0U; j < 3U; ++j)
+        {
+            const henka_vec2 v = ui->draw_triangles[i].points[j];
+            min_x = fminf(min_x, v.x); max_x = fmaxf(max_x, v.x);
+            min_y = fminf(min_y, v.y); max_y = fmaxf(max_y, v.y);
+        }
+    const size_t vertices = 6U * (ui->draw_line_count + ui->draw_quad_count) +
+        3U * ui->draw_triangle_count;
+    HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    henka_ui_destroy(ui);
+    HENKA_TEST_ASSERT(max_x - min_x <= 160.0f);
+    HENKA_TEST_ASSERT(max_y - min_y <= 185.0f);
+    HENKA_TEST_ASSERT(vertices <= 7200U);
+    HENKA_TEST_ASSERT(min_x >= viewport.x && max_x <= viewport.x + viewport.width);
+    HENKA_TEST_ASSERT(min_y >= viewport.y && max_y <= viewport.y + viewport.height);
+
+    /* Compact geometry must not tax accessibility: retain the actual
+     * default marker's 26 logical-unit hit targets at this normal aperture.
+     * Probe oblique and axial views, including near-pole overlap cases. */
+    for (int yaw = 0; yaw < 360; yaw += 10)
+        for (int pitch = -85; pitch <= 85; pitch += 5)
+        {
+            sandbox3d_view_compass_marker markers[SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT];
+            camera.yaw_radians = (float)yaw * HENKA_DEG_TO_RAD;
+            camera.pitch_radians = (float)pitch * HENKA_DEG_TO_RAD;
+            HENKA_TEST_ASSERT(sandbox3d_view_compass_build_axis_markers(&camera, &layout, markers));
+            for (size_t i = 0U; i < SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT; ++i)
+            {
+                const henka_ui_rect r = markers[i].hit_bounds;
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(r.width, 26.0f, .001f);
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(r.height, 26.0f, .001f);
+                for (size_t j = 0U; j < i; ++j)
+                {
+                    const henka_ui_rect q = markers[j].hit_bounds;
+                    HENKA_TEST_ASSERT(r.x >= q.x + q.width || q.x >= r.x + r.width ||
+                        r.y >= q.y + q.height || q.y >= r.y + r.height);
+                }
+                HENKA_TEST_ASSERT(sandbox3d_view_compass_owns_point(viewport, &camera,
+                    &state, &preferences, markers[i].center));
+            }
+        }
+}
+
 void henka_test_view_compass(void)
 {
     sandbox3d_view_compass_layout layout;
@@ -434,4 +517,5 @@ void henka_test_view_compass(void)
     henka_test_compass_nonoverlapping_axis_pointer();
     henka_test_compass_prestage_pointer_ownership();
     henka_test_compass_readable_compact_position();
+    henka_test_compass_laptop_footprint();
 }

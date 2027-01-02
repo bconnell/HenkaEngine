@@ -1824,6 +1824,52 @@ henka_result sandbox3d_editor_layout_scene_action_grid_for_context(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_editor_layout_scene_primitive_palette(
+    const henka_ui_context* ui_context, henka_ui_rect viewport,
+    const char* const* labels, size_t count, henka_ui_rect* out_tiles,
+    size_t tile_capacity, float* out_content_height)
+{
+    const float gap = 6.0f;
+    float minimum_width = 48.0f;
+    float desired_height = 60.0f;
+    if (ui_context == NULL || labels == NULL || out_tiles == NULL ||
+        out_content_height == NULL || count == 0U || count > tile_capacity ||
+        count > SANDBOX3D_EDITOR_LAYOUT_MAX_TOOL_ITEMS ||
+        !isfinite(viewport.x) || !isfinite(viewport.y) ||
+        !isfinite(viewport.width) || !isfinite(viewport.height) ||
+        viewport.width < 48.0f || viewport.height < 44.0f)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0U; i < count; ++i)
+    {
+        int width, height;
+        if (labels[i] == NULL ||
+            henka_ui_measure_text_for_context(ui_context, labels[i], 0.85f,
+                &width, &height) != HENKA_SUCCESS || width <= 0 || height <= 0)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        minimum_width = fmaxf(minimum_width, (float)width + 8.0f);
+        desired_height = fmaxf(desired_height, (float)height + 44.0f);
+    }
+    /* A narrow dock still gets equal, full-size targets. The tile renderer
+     * fits the label to the available width and retains its full tooltip. */
+    size_t columns = 1U;
+    while (columns < count &&
+        (float)(columns + 1U) * minimum_width + (float)columns * gap <= viewport.width)
+        ++columns;
+    const float width = (viewport.width - (float)(columns - 1U) * gap) / (float)columns;
+    const float height = fminf(desired_height, viewport.height);
+    const size_t rows = (count + columns - 1U) / columns;
+    const float content_height = (float)rows * (height + gap);
+    if (!isfinite(content_height) || !isfinite(viewport.x + viewport.width) ||
+        !isfinite(viewport.y + content_height))
+        return HENKA_ERROR_NUMERIC_RANGE;
+    for (size_t i = 0U; i < count; ++i)
+        out_tiles[i] = (henka_ui_rect){
+            viewport.x + (float)(i % columns) * (width + gap),
+            viewport.y + (float)(i / columns) * (height + gap), width, height};
+    *out_content_height = content_height;
+    return HENKA_SUCCESS;
+}
+
 static bool sandbox3d_editor_layout_rect_contains_rect(
     henka_ui_rect outer,
     henka_ui_rect inner)

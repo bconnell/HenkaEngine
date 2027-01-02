@@ -204,7 +204,7 @@ if ($null -eq $scaleFacePickPatternFunction) {
 }
 . ([ScriptBlock]::Create($scaleEventFunction.Extent.Text))
 . ([ScriptBlock]::Create($scaleFacePickPatternFunction.Extent.Text))
-foreach ($componentFunctionName in @('Get-PackagedComponentScaleState','Assert-PackagedComponentScaleState')) {
+foreach ($componentFunctionName in @('Get-PackagedComponentScaleState','Assert-PackagedComponentScaleState','Get-PackagedScaleGizmoReport','Test-PackagedScaleUniformTarget')) {
     $componentFunction=$scaleGizmoAst.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
@@ -335,6 +335,28 @@ try {
         throw 'Scale workflow does not retain both authoritative selection state checks.'
     }
     Write-Output '[pass] Native toolbar current schema and both fresh Scale selection states; exact counts, mode, transform, authority and stale controls verified'
+
+    # The projected pivot is not an actual, pointer-available uniform
+    # handle. Preserve the native offscreen failure and framed control.
+    $uniformLog = Join-Path $temporaryRoot 'scale-uniform-visibility.log'
+    $uniformPrefix = 'HENKA_AUTOMATION_DIAGNOSTIC component_scale_gizmo entity=7 mode=Scale space=World viewport=302,84,612,620 center=608,474.8 dead_zone=41.6 scale=1,1,1 axis_x=1,653.6,474.8,805,474.8 axis_y=1,608,429.2,608,279.1 axis_z=1,608,520.5,608,642.7 uniform='
+    [IO.File]::WriteAllText($uniformLog, ($uniformPrefix + '1,608,474.8,8,8' + [Environment]::NewLine))
+    $uniformReport = Get-PackagedScaleGizmoReport -StdoutPath $uniformLog -EntityId 7 -Component
+    if ($null -eq $uniformReport -or -not (Test-PackagedScaleUniformTarget -Report $uniformReport)) {
+        throw 'An actual visible and in-viewport uniform box was rejected.'
+    }
+    foreach ($unavailableBox in @('0,608,474.8,8,8','1,1037.5,394,8,8','1,913,474.8,8,8','1,608,474.8,0,8')) {
+        [IO.File]::WriteAllText($uniformLog, ($uniformPrefix + $unavailableBox + [Environment]::NewLine))
+        $unavailableReport = Get-PackagedScaleGizmoReport -StdoutPath $uniformLog -EntityId 7 -Component
+        if ($null -eq $unavailableReport -or (Test-PackagedScaleUniformTarget -Report $unavailableReport)) {
+            throw "The Scale target accepted a hidden, clipped or degenerate handle: $unavailableBox."
+        }
+    }
+    [IO.File]::WriteAllText($uniformLog, ($uniformPrefix.TrimEnd('=') + [Environment]::NewLine))
+    if ($null -ne (Get-PackagedScaleGizmoReport -StdoutPath $uniformLog -EntityId 7 -Component)) {
+        throw 'The Scale target accepted an incomplete actual uniform visibility receipt.'
+    }
+    Write-Output '[pass] Visible actual uniform box accepted; hidden, offscreen, clipped, degenerate and incomplete receipts rejected.'
 
     # Component-scale receipts prove actual committed versus displayed
     # geometry, not a requested transform or an object-scale success.

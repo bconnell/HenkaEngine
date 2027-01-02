@@ -86,7 +86,11 @@ The current response includes:
 - imported linear thickness texture support;
 - profile widening from thickness data;
 - a bounded back-facing environment contribution;
-- reserved diffuse energy so the subsurface term does not stack on a full diffuse response.
+- reserved diffuse energy so the subsurface term does not stack on a full diffuse response;
+- directional, lunar, local-light and environment subsurface radiance restricted
+  to the dielectric material fraction after metallic texture or terrain-layer
+  evaluation. The existing diffuse partition applies that material fraction
+  once; it does not reserve it a second time.
 
 The shared material-instance/editor path can assign, clear, restore, inspect, and transactionally refresh the imported thickness texture while preserving the existing material authority.
 
@@ -124,6 +128,14 @@ Local-probe roughness lookup selects the supported seven-level 64x64 through
 1x1 prefilter chain. The resource-derived maximum LOD is authoritative for
 the shader lookup; probe quality and visual acceptance remain bounded by the
 current capture and blending contract.
+
+Box-projected primary and secondary reflection samples share one forward
+ray/box intersection. Parallel rays on a box face can still reach another
+face, while a ray that misses the authored volume retains its original
+sampling direction. Projection uses the actual authored box extent and
+normalizes the hit in probe-relative coordinates, including small probes.
+The native reflection projection regression executes both production GLSL
+paths against a double-precision ray/box interval oracle.
 
 The current probe system is a bounded local approximation. Production probe grids remain future work.
 

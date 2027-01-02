@@ -393,6 +393,57 @@ bool sandbox3d_camera_apply_zoom_delta(
     return true;
 }
 
+bool sandbox3d_camera_update_scroll_focus(bool viewport_focused,
+    bool window_focused, bool viewport_available, bool click_pressed,
+    bool pointer_in_viewport, bool ui_owns_pointer)
+{
+    if (!window_focused || !viewport_available)
+        return false;
+    if (click_pressed)
+        return pointer_in_viewport && !ui_owns_pointer;
+    return viewport_focused;
+}
+
+sandbox3d_scroll_action sandbox3d_camera_resolve_scroll_action(
+    sandbox3d_scroll_policy policy, henka_vec2 steps)
+{
+    if (policy.blocked || policy.ui_owns_pointer ||
+        (!policy.pointer_in_viewport && !policy.viewport_focused) ||
+        !isfinite(steps.x) || !isfinite(steps.y) ||
+        (steps.x == 0.0f && steps.y == 0.0f))
+        return SANDBOX3D_SCROLL_ACTION_NONE;
+
+    /* Pinch-emulating Ctrl+wheel always zooms. Explicit modifier/tool
+     * actions preserve the established hover and conventional mouse paths. */
+    if (policy.ctrl)
+        return steps.y != 0.0f ? SANDBOX3D_SCROLL_ACTION_ZOOM : SANDBOX3D_SCROLL_ACTION_NONE;
+    if (policy.alt)
+        return SANDBOX3D_SCROLL_ACTION_ORBIT;
+    if (policy.shift)
+        return SANDBOX3D_SCROLL_ACTION_PAN;
+    if (policy.orbit_tool)
+        return SANDBOX3D_SCROLL_ACTION_ORBIT;
+    if (policy.pan_tool)
+        return SANDBOX3D_SCROLL_ACTION_PAN;
+    if (policy.viewport_focused && !policy.focused_scroll_zoom)
+        return SANDBOX3D_SCROLL_ACTION_ORBIT;
+    return steps.y != 0.0f ? SANDBOX3D_SCROLL_ACTION_ZOOM : SANDBOX3D_SCROLL_ACTION_NONE;
+}
+
+henka_vec3 sandbox3d_camera_navigation_target(const henka_bounds* face_bounds,
+    const henka_bounds* selected_bounds, const henka_vec3* remembered_target,
+    henka_vec3 default_target)
+{
+    if (face_bounds != NULL && sandbox3d_camera_bounds_are_valid(*face_bounds))
+        return face_bounds->center;
+    if (selected_bounds != NULL && sandbox3d_camera_bounds_are_valid(*selected_bounds))
+        return selected_bounds->center;
+    if (remembered_target != NULL && isfinite(remembered_target->x) &&
+        isfinite(remembered_target->y) && isfinite(remembered_target->z))
+        return *remembered_target;
+    return default_target;
+}
+
 bool sandbox3d_camera_apply_scroll_navigation(henka_camera* camera,
     henka_vec3* target, sandbox3d_scroll_navigation mode, henka_vec2 steps,
     float orbit_sensitivity, float viewport_height)

@@ -317,26 +317,95 @@ float subsurfaceDirectProfile(
         edgeLobe);
 }
 
+/* Intersect a forward reflection ray with the authored probe box. Work in
+ * probe-relative coordinates to avoid reconstructing a large world-space
+ * hit before subtracting the center. The dominant ray axis gives a finite
+ * initial exit bound; clip the other slabs only when they narrow that
+ * interval, without dividing by a parallel or arbitrarily small component. */
+vec3 boxProjectedReflectionDirection(
+    vec3 direction,
+    vec3 probePosition,
+    vec3 probeExtents)
+{
+    vec3 origin = fragWorldPosition - probePosition;
+    vec3 magnitude = abs(direction);
+    int dominant = magnitude.x >= magnitude.y && magnitude.x >= magnitude.z ?
+        0 : (magnitude.y >= magnitude.z ? 1 : 2);
+    float rayScale = magnitude[dominant];
+    if (!(rayScale > 0.0) || isnan(rayScale) || isinf(rayScale) ||
+        any(isnan(origin)) || any(isinf(origin)))
+    {
+        return direction;
+    }
+    vec3 ray = direction / rayScale;
+    float nearDistance = 0.0;
+    float farDistance = probeExtents[dominant] -
+        (ray[dominant] > 0.0 ? origin[dominant] : -origin[dominant]);
+    int exitAxis = dominant;
+    if (!(farDistance > 0.0) || isinf(farDistance))
+    {
+        return direction;
+    }
+
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        float component = ray[axis];
+        if (component == 0.0)
+        {
+            if (abs(origin[axis]) > probeExtents[axis])
+            {
+                return direction;
+            }
+            continue;
+        }
+
+        float divisor = abs(component);
+        float signedOrigin = component > 0.0 ? origin[axis] : -origin[axis];
+        float nearOffset = -probeExtents[axis] - signedOrigin;
+        float farOffset = probeExtents[axis] - signedOrigin;
+        if (nearOffset > farDistance * divisor ||
+            farOffset < nearDistance * divisor)
+        {
+            return direction;
+        }
+        if (nearOffset > nearDistance * divisor)
+        {
+            nearDistance = nearOffset / divisor;
+        }
+        if (farOffset < farDistance * divisor)
+        {
+            farDistance = farOffset / divisor;
+            exitAxis = axis;
+        }
+    }
+
+    if (!(farDistance > 0.0) || farDistance < nearDistance)
+    {
+        return direction;
+    }
+    vec3 hit = origin + ray * farDistance;
+    /* The clipped exit is on this authored face exactly, including a tangent
+     * ray starting on an adjacent face. Preserve this coordinate despite
+     * floating-point cancellation. Normalize at the hit's scale so even a
+     * small valid probe is not mistaken for a zero-length direction. */
+    hit[exitAxis] = ray[exitAxis] > 0.0 ?
+        probeExtents[exitAxis] : -probeExtents[exitAxis];
+    float hitScale = max(max(abs(hit.x), abs(hit.y)), abs(hit.z));
+    if (!(hitScale > 0.0) || isnan(hitScale) || isinf(hitScale))
+    {
+        return direction;
+    }
+    return normalize(hit / hitScale);
+}
+
 vec3 parallaxCorrectReflectionDirection(vec3 direction)
 {
     if (!useReflectionProbe || !useReflectionProbeBoxProjection)
     {
         return direction;
     }
-    vec3 boxMin = reflectionProbePosition - reflectionProbeExtents;
-    vec3 boxMax = reflectionProbePosition + reflectionProbeExtents;
-    vec3 safeDirection = safeNormalize(direction, vec3(0.0, 0.0, 1.0));
-    vec3 firstIntersection = (boxMax - fragWorldPosition) / safeDirection;
-    vec3 secondIntersection = (boxMin - fragWorldPosition) / safeDirection;
-    vec3 furthestIntersection = max(firstIntersection, secondIntersection);
-    float distanceToBox = min(min(furthestIntersection.x, furthestIntersection.y), furthestIntersection.z);
-    if (!(distanceToBox > 0.0) || distanceToBox > 65536.0)
-    {
-        return direction;
-    }
-    return safeNormalize(
-        fragWorldPosition + safeDirection * distanceToBox - reflectionProbePosition,
-        direction);
+    return boxProjectedReflectionDirection(
+        direction, reflectionProbePosition, reflectionProbeExtents);
 }
 
 vec3 parallaxCorrectSecondaryReflectionDirection(vec3 direction)
@@ -345,20 +414,8 @@ vec3 parallaxCorrectSecondaryReflectionDirection(vec3 direction)
     {
         return direction;
     }
-    vec3 boxMin = reflectionProbePositionSecondary - reflectionProbeExtentsSecondary;
-    vec3 boxMax = reflectionProbePositionSecondary + reflectionProbeExtentsSecondary;
-    vec3 safeDirection = safeNormalize(direction, vec3(0.0, 0.0, 1.0));
-    vec3 firstIntersection = (boxMax - fragWorldPosition) / safeDirection;
-    vec3 secondIntersection = (boxMin - fragWorldPosition) / safeDirection;
-    vec3 furthestIntersection = max(firstIntersection, secondIntersection);
-    float distanceToBox = min(min(furthestIntersection.x, furthestIntersection.y), furthestIntersection.z);
-    if (!(distanceToBox > 0.0) || distanceToBox > 65536.0)
-    {
-        return direction;
-    }
-    return safeNormalize(
-        fragWorldPosition + safeDirection * distanceToBox - reflectionProbePositionSecondary,
-        direction);
+    return boxProjectedReflectionDirection(
+        direction, reflectionProbePositionSecondary, reflectionProbeExtentsSecondary);
 }
 
 vec3 fresnelSchlick(float cosTheta, vec3 f0)
@@ -1182,6 +1239,12 @@ void main()
      * original transmission factor in the diffuse partition below; that
      * partition already multiplies by (1 - surfaceMetallic). */
     float dielectricTransmission = surfaceTransmission * (1.0 - surfaceMetallic);
+    /* The bounded subsurface profile redistributes the dielectric diffuse
+     * response, not the metallic reflection lobe. Weight its outgoing
+     * radiance after the metallic texture/terrain blend. The diffuse
+     * reservation above remains based on the authored subsurface amount;
+     * every diffuse term already applies the dielectric fraction once. */
+    float dielectricSubsurface = surfaceSubsurface * (1.0 - surfaceMetallic);
 
     float occlusion = 1.0;
     if (useOcclusionTexture)
@@ -1314,7 +1377,7 @@ void main()
         if(scatterMode)scatterIncident += radiance*shadow*isotropicPhase;
 #endif
         color += (diffuse + specular) * baseLayerTransmission * radiance * nDotL * shadow;
-        color += albedo * surfaceSubsurfaceColor * surfaceSubsurface *
+        color += albedo * surfaceSubsurfaceColor * dielectricSubsurface *
             subsurfaceDirectProfile(normal, lightDir, viewDirection, surfaceThickness, surfaceCurvature) * radiance * shadow;
         float directTransmission = pow(
             saturate(dot(-normal, lightDir)),
@@ -1357,7 +1420,7 @@ void main()
                 moonRadiance * moonNDotL;
             float moonBackScatter = pow(saturate(dot(-normal, moonLightDir)), 2.0);
             float moonWrappedLight = saturate((dot(normal, moonLightDir) + 0.35) / 1.35);
-            color += albedo * surfaceSubsurfaceColor * surfaceSubsurface *
+            color += albedo * surfaceSubsurfaceColor * dielectricSubsurface *
                 (moonBackScatter * 0.90 + moonWrappedLight * 0.10) * moonRadiance;
         }
 
@@ -1496,7 +1559,7 @@ void main()
                     baseLayerTransmission * occlusion * 0.55 +
                 environmentSpecular * (environmentSpecularFresnel * brdf.x + brdf.y) * baseLayerTransmission * occlusion *
                     (0.35 + 0.65 * (1.0 - surfaceRoughness)) +
-                environmentBackScatter * albedo * surfaceSubsurfaceColor * surfaceSubsurface *
+                environmentBackScatter * albedo * surfaceSubsurfaceColor * dielectricSubsurface *
                     (0.08 + 0.12 * surfaceThickness) * occlusion +
                 (dielectricTransmission > 0.0 ?
                     (useDynamicIBL ? textureLod(iblPrefilterMap, transmissionDirection, 0.0).rgb *
@@ -1580,7 +1643,7 @@ void main()
             vec3 localSpecular = localMicrofacetResponse * localFresnel;
             vec3 localDiffuse = (1.0 - surfaceTransmission) * (1.0 - localFresnel) * (1.0 - surfaceMetallic) * albedo * diffuseEnergyWeight / PI;
             color += (localDiffuse + localSpecular) * localRadiance * localNDotL * localShadow;
-            color += albedo * surfaceSubsurfaceColor * surfaceSubsurface *
+            color += albedo * surfaceSubsurfaceColor * dielectricSubsurface *
                 subsurfaceDirectProfile(normal, localLightDirection, viewDirection, surfaceThickness, surfaceCurvature) * localRadiance * localShadow;
             float localDirectTransmission = pow(
                 saturate(dot(-normal, localLightDirection)),

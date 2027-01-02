@@ -434,6 +434,12 @@ bool sandbox3d_authoring_object_has_preview(
  * physics transaction. */
 henka_result sandbox3d_authoring_object_commit_preview(
     sandbox3d_authoring_object* object);
+/* Commit a face preview together with an exact, sorted, nonempty result
+ * selection and its history record. No fallible selection work follows
+ * publication; the first result face becomes active. */
+henka_result sandbox3d_authoring_object_commit_preview_with_face_selection(
+    sandbox3d_authoring_object* object,
+    const henka_authoring_face_id* face_ids, size_t face_count);
 /* Restores the authoritative source/render/bounds state and discards the
  * active preview without changing history. */
 henka_result sandbox3d_authoring_object_cancel_preview(

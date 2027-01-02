@@ -1561,6 +1561,43 @@ void henka_test_sandbox3d_editor_layout(void)
         }
 
         {
+            static const char* const labels[] = {
+                "Cube", "Cylinder", "Cone", "UV Sphere", "Quad Sphere", "Grid",
+                "Tube", "Torus", "Capsule", "Tree", "Grass", "Vessel"};
+            const henka_ui_rect cases[] = {
+                {12.0f,40.0f,228.0f,400.0f},
+                {12.0f,40.0f,148.0f,120.0f},
+                {12.0f,40.0f,90.0f,44.0f}};
+            henka_ui_rect tiles[12], before[12];
+            float content = 0.0f;
+            for (size_t c = 0U; c < sizeof(cases)/sizeof(cases[0]); ++c)
+            {
+                HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_primitive_palette(
+                    ui_context, cases[c], labels, 12U, tiles, 12U, &content) == HENKA_SUCCESS);
+                for (size_t i = 0U; i < 12U; ++i)
+                {
+                    HENKA_TEST_ASSERT(tiles[i].width == tiles[0].width);
+                    HENKA_TEST_ASSERT(tiles[i].height == tiles[0].height);
+                    HENKA_TEST_ASSERT(tiles[i].width >= 48.0f && tiles[i].height >= 44.0f);
+                    HENKA_TEST_ASSERT(tiles[i].x >= cases[c].x && tiles[i].x + tiles[i].width <=
+                        cases[c].x + cases[c].width + 0.01f);
+                    HENKA_TEST_ASSERT(tiles[i].y >= cases[c].y && tiles[i].y + tiles[i].height <=
+                        cases[c].y + content);
+                    for (size_t j = i + 1U; j < 12U; ++j)
+                        HENKA_TEST_ASSERT(!henka_test_rects_overlap(tiles[i], tiles[j]));
+                }
+                HENKA_TEST_ASSERT(content >= tiles[11].y + tiles[11].height - cases[c].y);
+                HENKA_TEST_ASSERT(c == 0U || content > cases[c].height);
+            }
+            memcpy(before, tiles, sizeof(tiles));
+            const float previous_content = content;
+            HENKA_TEST_ASSERT(sandbox3d_editor_layout_scene_primitive_palette(ui_context,
+                (henka_ui_rect){0.0f,0.0f,47.0f,44.0f}, labels,12U,tiles,12U,&content)
+                == HENKA_ERROR_INVALID_ARGUMENT);
+            HENKA_TEST_ASSERT(memcmp(before,tiles,sizeof(tiles)) == 0 && content == previous_content);
+        }
+
+        {
             const char* utility_labels[] = {
                 "Help", "Legend", "Info", "Terrain", "Assets",
                 "Paths", "Settings", "Diag", "T QA", "Physics QA"};

@@ -45,6 +45,40 @@ bool sandbox3d_camera_apply_zoom_delta(
     henka_vec3 target,
     float direction_scale);
 
+/* Scene View focus is an explicit click, not a device heuristic. Pointer
+ * hover still works; an interactive dock/overlay always owns its input. */
+typedef enum sandbox3d_scroll_action
+{
+    SANDBOX3D_SCROLL_ACTION_NONE = 0,
+    SANDBOX3D_SCROLL_ACTION_ZOOM,
+    SANDBOX3D_SCROLL_ACTION_ORBIT,
+    SANDBOX3D_SCROLL_ACTION_PAN
+} sandbox3d_scroll_action;
+
+typedef struct sandbox3d_scroll_policy
+{
+    bool viewport_focused;
+    bool pointer_in_viewport;
+    bool ui_owns_pointer;
+    bool blocked;
+    bool focused_scroll_zoom;
+    bool ctrl;
+    bool alt;
+    bool shift;
+    bool orbit_tool;
+    bool pan_tool;
+} sandbox3d_scroll_policy;
+
+bool sandbox3d_camera_update_scroll_focus(bool viewport_focused,
+    bool window_focused, bool viewport_available, bool click_pressed,
+    bool pointer_in_viewport, bool ui_owns_pointer);
+sandbox3d_scroll_action sandbox3d_camera_resolve_scroll_action(
+    sandbox3d_scroll_policy policy, henka_vec2 steps);
+
+henka_vec3 sandbox3d_camera_navigation_target(const henka_bounds* face_bounds,
+    const henka_bounds* selected_bounds, const henka_vec3* remembered_target,
+    henka_vec3 default_target);
+
 /* Wheel input from a mouse or touchpad is in fractional logical steps.
  * The editor selects an explicit camera action before calling this helper. */
 typedef enum sandbox3d_scroll_navigation

@@ -8,6 +8,8 @@
 
 #include <henka/memory.h>
 
+#include "../../engine/src/core/checked.h"
+
 static size_t sandbox3d_modeling_operator_selection_limit(
     const henka_authoring_mesh* mesh,sandbox3d_authoring_selection_mode mode)
 {
@@ -1240,6 +1242,7 @@ henka_result sandbox3d_modeling_operator_preview(
     size_t bevel_result_count = 0U;
     size_t bevel_result_capacity = 0U;
     size_t extrude_result_face_count = 0U;
+    size_t inset_result_count = 0U;
     size_t fill_result_count = 0U;
     size_t index;
     float next_amount;
@@ -1875,24 +1878,71 @@ henka_result sandbox3d_modeling_operator_preview(
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_TRIANGULATE)
     {
-        result = henka_authoring_mesh_triangulate_faces(
-            candidate,
-            (const henka_authoring_face_id*)session->selection_ids,
-            session->selection_count,
-            &report);
+        /* Each n-gon yields n-2 triangles, retaining the original face and
+         * adding n-3 faces and at most n-3 distinct diagonals. Grow only
+         * the privately owned preview candidate; the source and native
+         * bounded triangulation contract remain unchanged. */
+        henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+        size_t additions = 0U;
+        for (index = 0U; result == HENKA_SUCCESS && index < session->selection_count; ++index)
+        {
+            const henka_authoring_face* face = henka_authoring_mesh_get_face(
+                session->source_snapshot, (henka_authoring_face_id)session->selection_ids[index]);
+            if (face == NULL || face->corner_count < 3U)
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+            else if (!henka_checked_size_add(additions, face->corner_count - 3U, &additions))
+                result = HENKA_ERROR_LIMIT;
+        }
+        if (result == HENKA_SUCCESS &&
+            (!henka_checked_size_add(counts.edges, additions, &minimum.max_edges) ||
+             !henka_checked_size_add(counts.faces, additions, &minimum.max_faces)))
+            result = HENKA_ERROR_LIMIT;
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_reserve(candidate, &minimum);
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_triangulate_faces(
+                candidate,
+                (const henka_authoring_face_id*)session->selection_ids,
+                session->selection_count,
+                &report);
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_INSET)
     {
-        result = henka_authoring_mesh_inset_faces(
-            candidate,
-            (const henka_authoring_face_id*)session->selection_ids,
-            session->selection_count,
-            applied_amount,
-            inset_result_faces,
-            session->selection_count,
-            &session->inset_result_count,
-            &report);
+        /* An inset adds one inner vertex, two edges and one face per
+         * source corner. Ring quads also require four-corner storage.
+         * Only the privately owned preview candidate may grow. */
+        henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+        size_t corners = 0U;
+        size_t added_edges;
+        for (index = 0U; result == HENKA_SUCCESS && index < session->selection_count; ++index)
+        {
+            const henka_authoring_face* face = henka_authoring_mesh_get_face(
+                session->source_snapshot, (henka_authoring_face_id)session->selection_ids[index]);
+            if (face == NULL || face->corner_count < 3U)
+                result = HENKA_ERROR_INVALID_ARGUMENT;
+            else if (!henka_checked_size_add(corners, face->corner_count, &corners))
+                result = HENKA_ERROR_LIMIT;
+        }
+        if (result == HENKA_SUCCESS &&
+            (!henka_checked_size_multiply(corners, 2U, &added_edges) ||
+             !henka_checked_size_add(counts.vertices, corners, &minimum.max_vertices) ||
+             !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+             !henka_checked_size_add(counts.faces, corners, &minimum.max_faces)))
+            result = HENKA_ERROR_LIMIT;
+        if (minimum.max_face_corners < 4U) minimum.max_face_corners = 4U;
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_reserve(candidate, &minimum);
+        if (result == HENKA_SUCCESS)
+            result = henka_authoring_mesh_inset_faces(
+                candidate,
+                (const henka_authoring_face_id*)session->selection_ids,
+                session->selection_count,
+                applied_amount,
+                inset_result_faces,
+                session->selection_count,
+                &inset_result_count,
+                &report);
     }
     if (result == HENKA_SUCCESS &&
         session->kind == SANDBOX3D_MODELING_OPERATOR_FACE_NORMAL)
@@ -2560,6 +2610,7 @@ henka_result sandbox3d_modeling_operator_preview(
     {
         henka_free(session->inset_result_faces);
         session->inset_result_faces = inset_result_faces;
+        session->inset_result_count = inset_result_count;
         inset_result_faces = NULL;
     }
     if (session->kind == SANDBOX3D_MODELING_OPERATOR_EXTRUDE &&
@@ -2801,6 +2852,14 @@ henka_result sandbox3d_modeling_operator_commit(
         henka_free(replacement_ids);
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    if (session->kind == SANDBOX3D_MODELING_OPERATOR_INSET)
+    {
+        result = sandbox3d_authoring_object_commit_preview_with_face_selection(
+            session->object, session->inset_result_faces, session->inset_result_count);
+        henka_free(replacement_ids);
+        if (result == HENKA_SUCCESS) sandbox3d_modeling_operator_reset(session);
+        return result;
+    }
     result = sandbox3d_authoring_object_commit_preview(session->object);
     if (result != HENKA_SUCCESS)
     {
@@ -2846,18 +2905,6 @@ henka_result sandbox3d_modeling_operator_commit(
         if (result != HENKA_SUCCESS)
         {
             henka_free(replacement_ids);
-            return result;
-        }
-    }
-    if (session->kind == SANDBOX3D_MODELING_OPERATOR_INSET)
-    {
-        result = sandbox3d_authoring_object_replace_component_selection(
-            session->object,
-            (const uint32_t*)session->inset_result_faces,
-            session->inset_result_count,
-            session->inset_result_faces[0U]);
-        if (result != HENKA_SUCCESS)
-        {
             return result;
         }
     }
@@ -2936,7 +2983,6 @@ henka_result sandbox3d_modeling_operator_commit(
     }
     if (session->kind == SANDBOX3D_MODELING_OPERATOR_SPLIT_EDGE ||
         session->kind == SANDBOX3D_MODELING_OPERATOR_FLIP_EDGE ||
-        session->kind == SANDBOX3D_MODELING_OPERATOR_INSET ||
         session->kind == SANDBOX3D_MODELING_OPERATOR_SUBDIVIDE ||
         session->kind == SANDBOX3D_MODELING_OPERATOR_POKE ||
         (session->kind == SANDBOX3D_MODELING_OPERATOR_EXTRUDE &&
