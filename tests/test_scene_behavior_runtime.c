@@ -359,6 +359,9 @@ static void test_scene_behavior_runtime_reload_fails_closed(void)
     assert(diagnostic.result == reload_result &&
            diagnostic.line > 0U && diagnostic.column > 0U &&
            diagnostic.message[0] != '\0');
+    assert(diagnostic.has_byte_range &&
+           diagnostic.byte_offset == strlen("fn OnStart(\n") &&
+           diagnostic.byte_length == 0U);
     assert(remove("tests/fixtures/scripts/reload-invalid.hks") == 0);
 
     (void)snprintf(

@@ -433,7 +433,7 @@ Reload uses the shared candidate-first coordinator seam:
 - active Play sessions replace the persisted backend only after candidate success;
 - inactive Play state reloads the persisted source through the same coordinator contract;
 - failed candidates preserve the active behavior;
-- failed candidates retain bounded line, column, and source diagnostics.
+- failed candidates retain bounded source diagnostics. HenkaScript preserves the original token byte range (including an EOF caret); Lua syntax diagnostics report the compiler-provided line when available, without inventing a token range or column. Script asset creation and editor source validation use the same conversion. Exact byte ranges are source metadata; visual editor highlighting remains separate.
 
 ## External-project validation
 

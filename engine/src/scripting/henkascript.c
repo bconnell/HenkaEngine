@@ -166,6 +166,8 @@ static henka_result henka_hks_fail(
         va_list arguments;
         diagnostic->code = code;
         diagnostic->offset = token == NULL ? 0U : token->offset;
+        diagnostic->length = token == NULL ? 0U : token->length;
+        diagnostic->has_byte_range = token != NULL;
         diagnostic->line = token == NULL ? 0U : token->line;
         diagnostic->column = token == NULL ? 0U : token->column;
         va_start(arguments, format);

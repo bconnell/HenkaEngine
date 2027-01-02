@@ -173,6 +173,10 @@ typedef struct henka_hks_diagnostic
     uint32_t line;
     uint32_t column;
     char message[HENKA_HKS_MAX_DIAGNOSTIC_BYTES];
+    /* Exact source-byte range when the diagnostic has a lexer/parser token.
+     * EOF is a valid zero-length range. No token means range unavailable. */
+    size_t length;
+    bool has_byte_range;
 } henka_hks_diagnostic;
 
 typedef struct henka_hks_binding_info
