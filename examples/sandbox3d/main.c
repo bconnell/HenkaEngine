@@ -22472,6 +22472,10 @@ static void sandbox3d_frame_selected_object(sandbox3d_state* state, bool print_s
             }
         }
         sandbox3d_set_view_navigation_target(state, navigation_target);
+        /* An owned automation frame command requests fresh actual gizmo
+         * geometry even if the reframed camera equals the prior pose. */
+        if (sandbox3d_automation_input_is_owned())
+            state->automation_diagnostic_scale_gizmo_signature[0] = '\0';
         sandbox3d_report_automation_face_projection(state);
         if (print_status)
         {
@@ -23468,6 +23472,8 @@ static void sandbox3d_report_scale_gizmo_diagnostic(
 {
     char diagnostics_value[8];
     char signature[512];
+    bool uniform_available = false;
+    float uniform_box[4] = {0.0f};
     bool axis_visible[3] = {false, false, false};
     float axis_points[3][4] = {{0.0f}};
     size_t index;
@@ -23491,10 +23497,32 @@ static void sandbox3d_report_scale_gizmo_diagnostic(
         const henka_gizmo_handle_model* handle = &model->handles[index];
         size_t axis_index;
 
-        if (!handle->visible || handle->type != HENKA_GIZMO_HANDLE_SCALE_AXIS)
+        if (!handle->visible)
+            continue;
+        if (handle->type == HENKA_GIZMO_HANDLE_SCALE_UNIFORM)
         {
+            const henka_vec2 center = {
+                (float)model->viewport.x + handle->screen_center.x,
+                (float)model->viewport.y + handle->screen_center.y};
+            const float half_width = handle->screen_half_extents.x;
+            const float half_height = handle->screen_half_extents.y;
+            /* A projected pivot is not necessarily an available handle:
+             * report the actual surviving box and normal pointer ownership. */
+            uniform_box[0] = center.x;
+            uniform_box[1] = center.y;
+            uniform_box[2] = half_width;
+            uniform_box[3] = half_height;
+            uniform_available = isfinite(center.x) && isfinite(center.y) &&
+                isfinite(half_width) && isfinite(half_height) && half_width > 0.0f && half_height > 0.0f &&
+                center.x - half_width >= (float)model->viewport.x &&
+                center.y - half_height >= (float)model->viewport.y &&
+                center.x + half_width <= (float)model->viewport.x + (float)model->viewport.width &&
+                center.y + half_height <= (float)model->viewport.y + (float)model->viewport.height &&
+                !sandbox3d_ui_owns_mouse_at_point(state, center);
             continue;
         }
+        if (handle->type != HENKA_GIZMO_HANDLE_SCALE_AXIS)
+            continue;
         switch (handle->axis)
         {
             case HENKA_GIZMO_AXIS_X:
@@ -23530,7 +23558,7 @@ static void sandbox3d_report_scale_gizmo_diagnostic(
         "scale=%.7g,%.7g,%.7g "
         "axis_x=%u,%.1f,%.1f,%.1f,%.1f "
         "axis_y=%u,%.1f,%.1f,%.1f,%.1f "
-        "axis_z=%u,%.1f,%.1f,%.1f,%.1f",
+        "axis_z=%u,%.1f,%.1f,%.1f,%.1f uniform=%u,%.1f,%.1f,%.1f,%.1f",
         component ? "component_scale_gizmo" : "scale_gizmo",
         (unsigned int)model->target_entity,
         space,
@@ -23549,7 +23577,8 @@ static void sandbox3d_report_scale_gizmo_diagnostic(
         axis_visible[1] ? 1U : 0U,
         axis_points[1][0], axis_points[1][1], axis_points[1][2], axis_points[1][3],
         axis_visible[2] ? 1U : 0U,
-        axis_points[2][0], axis_points[2][1], axis_points[2][2], axis_points[2][3]);
+        axis_points[2][0], axis_points[2][1], axis_points[2][2], axis_points[2][3],
+        uniform_available ? 1U : 0U, uniform_box[0], uniform_box[1], uniform_box[2], uniform_box[3]);
     if (signature_length <= 0 || (size_t)signature_length >= sizeof(signature) ||
         state->automation_diagnostic_scale_gizmo_report_count >= 64U ||
         strcmp(signature, state->automation_diagnostic_scale_gizmo_signature) == 0)

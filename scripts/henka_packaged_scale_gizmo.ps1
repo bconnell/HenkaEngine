@@ -19,7 +19,7 @@ function Get-PackagedScaleGizmoReport {
         ') axis_y=(?<y_visible>[01]),(?<x3>' + $number + '),(?<y3>' + $number +
         '),(?<x4>' + $number + '),(?<y4>' + $number +
         ') axis_z=(?<z_visible>[01]),(?<x5>' + $number + '),(?<y5>' + $number +
-        '),(?<x6>' + $number + '),(?<y6>' + $number + ')$'
+        '),(?<x6>' + $number + '),(?<y6>' + $number + ') uniform=(?<uniform_available>[01]),(?<ux>' + $number + '),(?<uy>' + $number + '),(?<uhw>' + $number + '),(?<uhh>' + $number + ')$'
     $match = Get-LastLogRegexMatch -Path $StdoutPath -Pattern $pattern
     if ($null -eq $match) {
         return $null
@@ -40,6 +40,11 @@ function Get-PackagedScaleGizmoReport {
         ViewportHeight = & $parse 'vh'
         CenterX = & $parse 'cx'
         CenterY = & $parse 'cy'
+        UniformAvailable = $match.Groups['uniform_available'].Value -eq '1'
+        UniformX = & $parse 'ux'
+        UniformY = & $parse 'uy'
+        UniformHalfWidth = & $parse 'uhw'
+        UniformHalfHeight = & $parse 'uhh'
         ScaleX = & $parse 'sx'
         ScaleY = & $parse 'sy'
         ScaleZ = & $parse 'sz'
@@ -49,6 +54,23 @@ function Get-PackagedScaleGizmoReport {
             Z = [pscustomobject]@{ Visible = $match.Groups['z_visible'].Value -eq '1'; X1 = (& $parse 'x5'); Y1 = (& $parse 'y5'); X2 = (& $parse 'x6'); Y2 = (& $parse 'y6') }
         }
     }
+}
+
+function Test-PackagedScaleUniformTarget {
+    param([Parameter(Mandatory = $true)]$Report)
+    if (-not $Report.UniformAvailable) { return $false }
+    $values = @($Report.UniformX, $Report.UniformY, $Report.UniformHalfWidth,
+        $Report.UniformHalfHeight, $Report.ViewportX, $Report.ViewportY,
+        $Report.ViewportWidth, $Report.ViewportHeight)
+    foreach ($value in $values) {
+        if ([double]::IsNaN([double]$value) -or [double]::IsInfinity([double]$value)) { return $false }
+    }
+    return ($Report.UniformHalfWidth -gt 0 -and $Report.UniformHalfHeight -gt 0 -and
+        $Report.ViewportWidth -gt 0 -and $Report.ViewportHeight -gt 0 -and
+        ($Report.UniformX - $Report.UniformHalfWidth) -ge $Report.ViewportX -and
+        ($Report.UniformY - $Report.UniformHalfHeight) -ge $Report.ViewportY -and
+        ($Report.UniformX + $Report.UniformHalfWidth) -le ($Report.ViewportX + $Report.ViewportWidth) -and
+        ($Report.UniformY + $Report.UniformHalfHeight) -le ($Report.ViewportY + $Report.ViewportHeight))
 }
 
 function Get-PackagedComponentScaleState {
@@ -545,12 +567,39 @@ function Invoke-PackagedScaleGizmoWorkflow {
     # First prove actual selected-face geometry. A planar face has no extent
     # along its normal, so require all meaningful axes (at least two) rather
     # than falsely demanding that the normal-axis scale alter its vertices.
+    # Prior Transform Inspector Apply can move the selected face outside
+    # the viewport while preserving selection. Frame it through the actual
+    # product F action after toolbar layout changes, even if already selected.
+    $reframeOffset = Get-FileLengthSafe -Path $StdoutPath
+    $reframeDown = Send-PackagedScaleEventAndWaitConsumed `
+        -EventPath $EventPath -StdoutPath $StdoutPath -EventLine 'key F down' `
+        -ExpectedType 'key-down' -ExpectedButton 'none' -ExpectedReleaseConsumed '0' `
+        -Description 'F key-down to frame the current component Scale target'
+    $reframeUp = Send-PackagedScaleEventAndWaitConsumed `
+        -EventPath $EventPath -StdoutPath $StdoutPath -EventLine 'key F up' `
+        -ExpectedType 'key-up' -ExpectedButton 'none' -ExpectedReleaseConsumed '0' `
+        -Description 'F key-up to frame the current component Scale target'
+    if ($reframeUp.Record -ne ($reframeDown.Record + 1L)) { throw 'Component reframe input was interleaved.' }
+    $completePattern = 'HENKA_AUTOMATION_DIAGNOSTIC input_frame_complete record={0} frame=[0-9]+' -f $reframeUp.Record
+    if (-not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $completePattern `
+            -StartingOffset $reframeOffset -TimeoutMilliseconds 5000) -or
+        -not (Wait-FileContainsAfterOffset -Path $StdoutPath -Pattern $scalePattern `
+            -StartingOffset $reframeOffset -TimeoutMilliseconds 5000)) {
+        throw 'Selected-component Scale did not provide fresh gizmo geometry after actual F framing.'
+    }
+    $ready=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
+        -Status ready -Axis None -StartingOffset $reframeOffset
+    if ($ready.Active -ne $FaceId -or $ready.Selected -ne 1) {
+        throw 'Framed component Scale target did not retain the required exact face identity.'
+    }
     $report=Get-PackagedScaleGizmoReport -StdoutPath $StdoutPath -EntityId $EntityId -Component
-    if ($null -eq $report) { throw 'Selected-component Scale geometry unavailable.' }
+    if ($null -eq $report -or -not (Test-PackagedScaleUniformTarget -Report $report)) {
+        throw 'Selected-component Scale has no visible, pointer-available uniform handle after framing.'
+    }
     $zeroOffset=Get-FileLengthSafe -Path $StdoutPath
     Send-PackagedScaleUiClick -Handle $Handle -FramebufferWidth $FramebufferWidth `
         -FramebufferHeight $FramebufferHeight -EventPath $EventPath -StdoutPath $StdoutPath `
-        -FramebufferX $report.CenterX -FramebufferY $report.CenterY -Description 'uniform component Scale zero-motion click'
+        -FramebufferX $report.UniformX -FramebufferY $report.UniformY -Description 'uniform component Scale zero-motion click'
     $zeroBefore=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
         -Status started -Axis Uniform -StartingOffset $zeroOffset
     $zeroAfter=Get-PackagedComponentScaleState -StdoutPath $StdoutPath -EntityId $EntityId `
