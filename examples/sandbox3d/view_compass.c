@@ -7,15 +7,15 @@
 #include <string.h>
 
 #define SANDBOX3D_VIEW_COMPASS_RING_SAMPLES 48U
-#define SANDBOX3D_VIEW_COMPASS_NORMAL_DIAMETER 160.0f
+#define SANDBOX3D_VIEW_COMPASS_NORMAL_DIAMETER 120.0f
 #define SANDBOX3D_VIEW_COMPASS_INFO_HEIGHT 29.0f
 #define SANDBOX3D_VIEW_COMPASS_POSITION_INFO_HEIGHT 54.0f
-#define SANDBOX3D_VIEW_COMPASS_INFO_WIDTH 156.0f
+#define SANDBOX3D_VIEW_COMPASS_INFO_WIDTH 140.0f
 #define SANDBOX3D_VIEW_COMPASS_INFO_PROJECTION_WIDTH 58.0f
-/* Envelope covers the projected marker hit rectangle and cardinal glyph:
- * 80 * 1.08 + 13 (marker) or 8 + 5.6 + 0.875 (label stroke).
- * It also covers the widest tick (80 * 1.14 + 2.5 + .7). */
-#define SANDBOX3D_VIEW_COMPASS_EXTENT 102.0f
+/* Compact globe, not smaller click targets: the logical envelope covers
+ * the projected 26-unit marker hit rectangles (60 * 1.08 + 13 = 77.8)
+ * and the widest ring tick (60 * 1.14 + 2.5 + .7 = 71.6). */
+#define SANDBOX3D_VIEW_COMPASS_EXTENT 80.0f
 #define SANDBOX3D_VIEW_COMPASS_MARGIN 6.0f
 #define SANDBOX3D_VIEW_COMPASS_INFO_GAP 5.0f
 /* Keep the text strip usable even as the globe contracts to fit a narrow
@@ -226,8 +226,8 @@ bool sandbox3d_view_compass_compute_layout(
      * responsive Normal baseline using the largest selectable preference,
      * so Small/Normal/Large remain genuinely distinct at each viewport.
      * Fit against the complete painted and interactive envelope. */
-    width_budget = fmaxf(SANDBOX3D_VIEW_COMPASS_MIN_INFO_WIDTH, (float)viewport.width * 0.55f);
-    height_budget = (float)viewport.height * 0.72f;
+    width_budget = fmaxf(SANDBOX3D_VIEW_COMPASS_MIN_INFO_WIDTH, (float)viewport.width * 0.40f);
+    height_budget = (float)viewport.height * 0.60f;
     minimum_base_scale = SANDBOX3D_VIEW_COMPASS_MIN_GLOBE_SCALE / minimum_preference;
     maximum_base_scale = fminf(available_width /
         (SANDBOX3D_VIEW_COMPASS_EXTENT * 2.0f * maximum_preference),
@@ -613,20 +613,6 @@ static henka_vec3 sandbox3d_compass_meridian_sample(float angle)
     return (henka_vec3){0.0f, sinf(angle), cosf(angle)};
 }
 
-static henka_vec3 sandbox3d_compass_latitude_sample(float angle)
-{
-    const float latitude = 0.52f;
-    const float ring_radius = cosf(latitude);
-    return (henka_vec3){ring_radius * cosf(angle), sinf(latitude), ring_radius * sinf(angle)};
-}
-
-static henka_vec3 sandbox3d_compass_lower_latitude_sample(float angle)
-{
-    const float latitude = -0.52f;
-    const float ring_radius = cosf(latitude);
-    return (henka_vec3){ring_radius * cosf(angle), sinf(latitude), ring_radius * sinf(angle)};
-}
-
 static void sandbox3d_compass_draw_centered_label(
     henka_ui_context* ui,
     henka_ui_rect bounds,
@@ -837,9 +823,10 @@ bool sandbox3d_view_compass_build_axis_markers(
     /* Orthographic projection can put opposite directions at the same
      * screen point. Keep all six distinct clickable badges. The genuine
      * projected anchor remains unchanged; only overlapping badges move.
-     * The 28-unit lattice has 29 candidates within the 86.4-unit normal
-     * projection circle. Each previously placed badge excludes at most
-     * four lattice points, so six axes always fit. */
+     * The 28-unit lattice has 21 candidates within the compact 64.8-unit
+     * normal projection circle. Each previously placed badge excludes
+     * at most four lattice points, so five previous axes cannot exhaust
+     * the candidate set. The six 26-unit hit rectangles remain distinct. */
     for (i = 0U; i < SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT; ++i)
     {
         const henka_vec3 direction = sandbox3d_compass_direction_for_view((sandbox3d_view_compass_axis_view)i);
@@ -909,6 +896,23 @@ bool sandbox3d_view_compass_owns_point(
     return false;
 }
 
+static void sandbox3d_compass_draw_badge_outline(
+    henka_ui_context* ui, henka_vec2 center, float scale, henka_vec4 color)
+{
+    /* A ten-unit badge requires far fewer chords than the globe. A
+     * 24-sided circle stays within 0.086 logical pixels of the true
+     * outline at Normal size; the independently sized hit box is unchanged. */
+    henka_vec2 points[25];
+    for (size_t i = 0U; i < 24U; ++i)
+    {
+        const float angle = HENKA_PI * 2.0f * (float)i / 24.0f;
+        points[i] = (henka_vec2){center.x + cosf(angle) * 10.0f * scale,
+            center.y + sinf(angle) * 10.0f * scale};
+    }
+    points[24] = points[0];
+    (void)henka_ui_overlay_polyline(ui, points, 25U, 1.2f * scale, color);
+}
+
 static bool sandbox3d_compass_draw_marker(
     henka_ui_context* ui,
     const sandbox3d_view_compass_marker* marker,
@@ -941,12 +945,15 @@ static bool sandbox3d_compass_draw_marker(
         {
             (void)henka_ui_overlay_line(ui, marker->anchor, marker->center,
                 1.25f * scale, border);
-            (void)henka_ui_overlay_disc(ui, marker->anchor, 2.0f * scale, border);
+            (void)henka_ui_overlay_line(ui,
+                (henka_vec2){marker->anchor.x - 1.5f * scale, marker->anchor.y},
+                (henka_vec2){marker->anchor.x + 1.5f * scale, marker->anchor.y},
+                2.0f * scale, border);
         }
         (void)henka_ui_overlay_disc(ui, marker->center, 10.0f * scale,
             (henka_vec4){0.04f, 0.06f, 0.09f, 0.98f});
-        (void)henka_ui_overlay_circle(ui, marker->center, 10.0f * scale, 1.2f * scale, border);
-        sandbox3d_compass_draw_cardinal_glyph(ui, marker->center, label, 1.80f * scale, glyph);
+        sandbox3d_compass_draw_badge_outline(ui, marker->center, scale, border);
+        sandbox3d_compass_draw_cardinal_glyph(ui, marker->center, label, 1.65f * scale, glyph);
     }
     if (interaction.released && target_valid &&
         sandbox3d_view_compass_begin_snap(state, in_out_camera, target, view, smooth_navigation))
@@ -1005,99 +1012,33 @@ bool sandbox3d_view_compass_draw(
         layout.center,
         layout.radius * 0.94f);
 
-    /* The UI line list is ordered, so the rear ring is emitted first, the
-     * layered sphere then masks it, and the front ring is emitted last. */
-    (void)henka_ui_overlay_disc(
-        ui,
-        (henka_vec2){layout.center.x + 2.0f * scale, layout.center.y + 3.0f * scale},
-        layout.radius + 3.0f * scale,
-        (henka_vec4){0.0f, 0.0f, 0.0f, 0.34f});
+    /* One quietly shaded globe and two orientation meridians retain
+     * Henka's spherical navigation identity without layered scan lines
+     * and concentric decorative rings competing with the six badges.
+     * The ordered line stream masks the rear ring behind the opaque disc. */
     sandbox3d_compass_draw_world_ring_layer(
         ui, in_out_camera, layout.center, layout.radius * 1.14f,
         sandbox3d_compass_horizontal_sample, false,
-        (henka_vec4){0.10f, 0.15f, 0.20f, 0.78f}, 4.0f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 1.145f,
-        sandbox3d_compass_horizontal_sample, false,
-        (henka_vec4){0.12f, 0.32f, 0.52f, 0.34f}, 1.1f * scale);
-
+        (henka_vec4){0.16f, 0.30f, 0.43f, 0.70f}, 1.25f * scale);
     (void)henka_ui_overlay_disc(
-        ui,
-        layout.center,
-        layout.radius,
+        ui, layout.center, layout.radius,
         input_blocked
-            ? (henka_vec4){0.035f, 0.045f, 0.060f, 0.90f}
-            : (henka_vec4){0.055f, 0.075f, 0.105f, 0.98f});
-    (void)henka_ui_overlay_disc(
-        ui,
-        (henka_vec2){layout.center.x - 2.0f * scale, layout.center.y - 2.0f * scale},
-        layout.radius * 0.91f,
-        (henka_vec4){0.11f, 0.14f, 0.18f, 0.90f});
-    (void)henka_ui_overlay_disc(
-        ui,
-        (henka_vec2){layout.center.x - 9.0f * scale, layout.center.y - 11.0f * scale},
-        layout.radius * 0.66f,
-        (henka_vec4){0.25f, 0.31f, 0.38f, 0.13f});
-    (void)henka_ui_overlay_disc(
-        ui,
-        (henka_vec2){layout.center.x + 8.0f * scale, layout.center.y + 10.0f * scale},
-        layout.radius * 0.68f,
-        (henka_vec4){0.005f, 0.010f, 0.018f, 0.25f});
-
+            ? (henka_vec4){0.07f, 0.09f, 0.12f, 1.0f}
+            : (henka_vec4){0.10f, 0.13f, 0.17f, 1.0f});
     sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.80f,
-        sandbox3d_compass_horizontal_sample, false,
-        (henka_vec4){0.18f, 0.24f, 0.30f, 0.18f}, 1.0f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.74f,
-        sandbox3d_compass_longitude_sample, false,
-        (henka_vec4){0.16f, 0.22f, 0.28f, 0.13f}, 0.75f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.74f,
-        sandbox3d_compass_meridian_sample, false,
-        (henka_vec4){0.16f, 0.22f, 0.28f, 0.13f}, 0.75f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.66f,
-        sandbox3d_compass_latitude_sample, false,
-        (henka_vec4){0.18f, 0.25f, 0.32f, 0.12f}, 0.65f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.66f,
-        sandbox3d_compass_lower_latitude_sample, false,
-        (henka_vec4){0.18f, 0.25f, 0.32f, 0.12f}, 0.65f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.80f,
-        sandbox3d_compass_horizontal_sample, true,
-        (henka_vec4){0.55f, 0.67f, 0.78f, 0.40f}, 1.25f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.74f,
+        ui, in_out_camera, layout.center, layout.radius * 0.85f,
         sandbox3d_compass_longitude_sample, true,
-        (henka_vec4){0.56f, 0.67f, 0.77f, 0.25f}, 0.8f * scale);
+        (henka_vec4){0.42f, 0.55f, 0.66f, 0.32f}, 1.0f * scale);
     sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.74f,
+        ui, in_out_camera, layout.center, layout.radius * 0.85f,
         sandbox3d_compass_meridian_sample, true,
-        (henka_vec4){0.56f, 0.67f, 0.77f, 0.23f}, 0.8f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.66f,
-        sandbox3d_compass_latitude_sample, true,
-        (henka_vec4){0.48f, 0.59f, 0.69f, 0.22f}, 0.65f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 0.66f,
-        sandbox3d_compass_lower_latitude_sample, true,
-        (henka_vec4){0.48f, 0.59f, 0.69f, 0.22f}, 0.65f * scale);
-
+        (henka_vec4){0.42f, 0.55f, 0.66f, 0.32f}, 1.0f * scale);
     sandbox3d_compass_draw_world_ring_layer(
         ui, in_out_camera, layout.center, layout.radius * 1.14f,
-        sandbox3d_compass_horizontal_sample, true,
-        (henka_vec4){0.23f, 0.40f, 0.57f, 0.88f}, 4.0f * scale);
-    sandbox3d_compass_draw_world_ring_layer(
-        ui, in_out_camera, layout.center, layout.radius * 1.145f,
         sandbox3d_compass_horizontal_sample, true,
         compass_hovered || state->drag_active
             ? (henka_vec4){0.25f, 0.70f, 1.0f, 0.98f}
-            : (henka_vec4){0.24f, 0.53f, 0.78f, 0.82f}, 1.15f * scale);
-    sandbox3d_compass_draw_ring_ticks(
-        ui, in_out_camera, layout.center, layout.radius * 1.14f,
-        false, scale, compass_hovered || state->drag_active);
+            : (henka_vec4){0.24f, 0.53f, 0.78f, 0.82f}, 1.6f * scale);
     sandbox3d_compass_draw_ring_ticks(
         ui, in_out_camera, layout.center, layout.radius * 1.14f,
         true, scale, compass_hovered || state->drag_active);

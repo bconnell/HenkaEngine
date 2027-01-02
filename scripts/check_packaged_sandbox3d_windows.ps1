@@ -3552,6 +3552,47 @@ try {
             if ($null -eq $addCubeReadyMatch) {
                 throw "The packaged Add Cube workflow did not retain its canonical entity identity for Transform Inspector proof."
             }
+            Write-Step "Checking click-focused, vertical-only touchpad orbit around the selected native cube"
+            # The product just framed the new cube at Scene View center.
+            # Use the current rendered viewport geometry, not desktop center.
+            $focusViewport = Get-LastLogRegexMatch -Path $stdoutPath -Pattern 'Sandbox viewport: origin ([0-9]+),([0-9]+) size ([0-9]+)x([0-9]+)\.'
+            if ($null -eq $focusViewport) {
+                throw "The Scene View geometry needed for the focused click was not reported."
+            }
+            Click-FramebufferPoint -Handle $mainWindowHandle -FramebufferWidth $framebufferWidth -FramebufferHeight $framebufferHeight `
+                -FramebufferX ([double]$focusViewport.Groups[1].Value + [double]$focusViewport.Groups[3].Value * 0.5) `
+                -FramebufferY ([double]$focusViewport.Groups[2].Value + [double]$focusViewport.Groups[4].Value * 0.5)
+            $focusPattern = '^HENKA_AUTOMATION_DIAGNOSTIC focused_scroll focused=(?<focused>[01]) selected=(?<selected>[0-9]+) pivot=(?<px>[-+0-9.eE]+),(?<py>[-+0-9.eE]+),(?<pz>[-+0-9.eE]+)$'
+            $focusScrollOffset = Get-FileLengthSafe -Path $stdoutPath
+            # Windows touchpads may emit only vertical wheel events.
+            Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "wheel 0 0.25"
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $focusPattern -StartingOffset $focusScrollOffset -TimeoutMilliseconds 3500)) {
+                throw "The unmodified wheel event did not orbit after the real Scene View click."
+            }
+            $focusedTarget = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $focusPattern
+            $focusedMotion = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $scrollPattern
+            if ($focusedTarget.Groups['focused'].Value -ne '1' -or
+                $focusedTarget.Groups['selected'].Value -ne $addCubeReadyMatch.Groups['entity'].Value -or
+                $focusedMotion.Groups['mode'].Value -ne 'orbit' -or $focusedMotion.Groups['applied'].Value -ne '1' -or
+                [Math]::Abs([double]$focusedMotion.Groups['x'].Value) -gt 0.00001 -or
+                [Math]::Abs([double]$focusedMotion.Groups['y'].Value - 0.25) -gt 0.00001 -or
+                [Math]::Abs([double]$focusedMotion.Groups['pa'].Value - [double]$focusedMotion.Groups['pb'].Value) -le 0.0001 -or
+                [Math]::Abs([double]$focusedMotion.Groups['da'].Value - [double]$focusedMotion.Groups['db'].Value) -gt 0.001 -or
+                [Math]::Abs([double]$focusedMotion.Groups['target'].Value) -gt 0.00001) {
+                throw "Click-focused scroll did not preserve the selected cube identity, pivot and camera radius."
+            }
+            $focusInverseOffset = Get-FileLengthSafe -Path $stdoutPath
+            Send-HenkaAutomationEvent -EventPath $automationInputPath -EventLine "wheel 0 -0.25"
+            if (-not (Wait-FileContainsAfterOffset -Path $stdoutPath -Pattern $focusPattern -StartingOffset $focusInverseOffset -TimeoutMilliseconds 3500)) {
+                throw "The inverse click-focused scroll did not reach the product viewport."
+            }
+            $focusInverse = Get-LastLogRegexMatch -Path $stdoutPath -Pattern $scrollPattern
+            if ($focusInverse.Groups['applied'].Value -ne '1' -or
+                [Math]::Abs([double]$focusInverse.Groups['pa'].Value - [double]$focusedMotion.Groups['pb'].Value) -gt 0.001) {
+                throw "The inverse click-focused orbit did not restore camera pitch."
+            }
+            Write-Output "[pass] Click-focused vertical wheel orbit retained the native selected cube and camera radius; inverse restored orientation."
+
             if ($ScaleGizmoOnly) {
                 Write-Output "[skip] Transform Inspector is outside the targeted Scale gizmo profile; the full packaged workflow still validates it."
             }

@@ -2124,5 +2124,45 @@ void henka_test_ui(void)
                 (henka_ui_rect){20.0f, 20.0f, 24.0f, 24.0f},
                 (henka_vec4){1.0f, 1.0f, 1.0f, 1.0f}) == HENKA_ERROR_INVALID_ARGUMENT);
     }
+    {
+        const henka_ui_rect tile_bounds = {20.0f, 20.0f, 78.0f, 60.0f};
+        henka_ui_tool_button_desc descriptor = {
+            "test.primitive.tile", "Cube", "Add Cube", HENKA_UI_ICON_CUBE, true, false};
+        memset(&frame_desc, 0, sizeof(frame_desc));
+        frame_desc.framebuffer_width = 1280;
+        frame_desc.framebuffer_height = 720;
+        frame_desc.mouse_position = (henka_vec2){24.0f, 24.0f};
+        frame_desc.mouse_left_down = true;
+        frame_desc.mouse_left_pressed = true;
+        HENKA_TEST_ASSERT(henka_ui_begin_frame(ui,&frame_desc) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_ui_icon_tile(ui, tile_bounds, &descriptor));
+        for (int icon = HENKA_UI_ICON_CUBE; icon < HENKA_UI_ICON_COUNT; ++icon)
+        {
+            const size_t before = henka_ui_get_draw_line_count(ui);
+            HENKA_TEST_ASSERT(henka_ui_draw_icon(ui,(henka_ui_icon)icon,tile_bounds,
+                (henka_vec4){1,1,1,1}) == HENKA_SUCCESS);
+            HENKA_TEST_ASSERT(henka_ui_get_draw_line_count(ui) > before);
+        }
+        HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+        frame_desc.mouse_left_down = false;
+        frame_desc.mouse_left_pressed = false;
+        frame_desc.mouse_left_released = true;
+        HENKA_TEST_ASSERT(henka_ui_begin_frame(ui,&frame_desc) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_ui_icon_tile(ui, tile_bounds, &descriptor));
+        HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+        henka_ui_set_visible(ui, false);
+        henka_ui_set_visible(ui, true);
+        frame_desc.mouse_left_released = false;
+        frame_desc.mouse_position = (henka_vec2){0.0f,0.0f};
+        frame_desc.navigation_down_pressed = true;
+        HENKA_TEST_ASSERT(henka_ui_begin_frame(ui,&frame_desc) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(!henka_ui_icon_tile(ui,tile_bounds,&descriptor));
+        HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+        frame_desc.navigation_down_pressed = false;
+        frame_desc.navigation_enter_pressed = true;
+        HENKA_TEST_ASSERT(henka_ui_begin_frame(ui,&frame_desc) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(henka_ui_icon_tile(ui,tile_bounds,&descriptor));
+        HENKA_TEST_ASSERT(henka_ui_end_frame(ui) == HENKA_SUCCESS);
+    }
     henka_ui_destroy(ui);
 }

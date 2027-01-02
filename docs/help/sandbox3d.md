@@ -150,7 +150,7 @@ existing borrowers observe the recovered asset without pointer churn.
 
 ## Compass and camera
 
-The Scene View contains a procedural Compass overlay in the upper-right by default.
+The Scene View contains a compact procedural Compass overlay in the upper-right by default. The globe is smaller than its original presentation to leave more of the scene visible on laptops. Its six labeled axis targets retain their normal 26-unit hit rectangles; the globe responds to narrow and high-DPI logical viewports and the existing Small, Normal, and Large settings remain selectable.
 
 The Compass uses the active camera basis and provides:
 
@@ -158,7 +158,7 @@ The Compass uses the active camera basis and provides:
 - Top and Bottom targets;
 - canonical view snaps;
 - drag orbit around the current navigation target;
-- `P/O` projection toggle;
+- `Persp` / `Ortho` projection toggle;
 - an info strip for orientation, position, and target modes.
 
 Utility > Settings controls:
@@ -541,7 +541,12 @@ Help, Terrain, Settings, Diagnostics, Transform QA, and Physics QA scroll indepe
 
 ### Scene Objects panel
 
-Scene Objects lists current Sandbox examples by name.
+Scene Objects lists current scene objects by name. The twelve primitive
+creation tiles use native shape icons and readable labels, with full action
+names on hover. The responsive palette uses equal hit rectangles; scroll its
+action region for controls below the fold. Revolve Profile, Clone, Delete and
+native asset actions remain in the same action region, separate from hierarchy
+paging.
 
 - Clicking a row selects the object.
 - Hidden objects remain listed and show a hidden state.
@@ -884,7 +889,7 @@ Scene View remains the main viewport and is not detachable yet.
 - Studio and Assembly provide two additional bounded local layout snapshots.
 - Restoring a slot redocks detached panels before applying the snapshot.
 - `Tab` / `Shift+Tab` cycles focus across visible workspace panels.
-- With Scene Objects focused, Up and Down move the visible row focus without changing the active object. Enter selects the focused object through the same hierarchy action as a pointer click. At a page boundary, focus the available Prev or Next button and press Enter; the new page starts without a stale row focus. The hierarchy remains a parent-first view of the scene (row-level expand/collapse is not yet available).
+- With Scene Objects focused, Up and Down move keyboard focus without changing the active object. Hierarchy rows and reachable page buttons come first, followed by the visible creation tiles. Enter selects a focused row or creates the focused primitive through the same action as a pointer click. At a page boundary, focus the available Prev or Next button and press Enter; the new page starts without a stale row focus. The hierarchy remains a parent-first view of the scene (row-level expand/collapse is not yet available).
 - The focused header shows a green accent.
 - Merged workspace tabs can activate, reorder, and accept dropped panels.
 - Tools > Undo Layout / Redo Layout operate on bounded workspace history.

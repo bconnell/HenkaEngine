@@ -18,6 +18,18 @@ typedef enum henka_ui_icon
     HENKA_UI_ICON_BUILD,
     HENKA_UI_ICON_PLAY,
     HENKA_UI_ICON_WORLD,
+    HENKA_UI_ICON_CUBE,
+    HENKA_UI_ICON_CYLINDER,
+    HENKA_UI_ICON_CONE,
+    HENKA_UI_ICON_UV_SPHERE,
+    HENKA_UI_ICON_QUAD_SPHERE,
+    HENKA_UI_ICON_GRID,
+    HENKA_UI_ICON_TUBE,
+    HENKA_UI_ICON_TORUS,
+    HENKA_UI_ICON_CAPSULE,
+    HENKA_UI_ICON_TREE,
+    HENKA_UI_ICON_GRASS,
+    HENKA_UI_ICON_VESSEL,
     HENKA_UI_ICON_COUNT
 } henka_ui_icon;
 
@@ -40,6 +52,13 @@ typedef struct henka_ui_tool_button_desc
 } henka_ui_tool_button_desc;
 
 bool henka_ui_tool_button(
+    henka_ui_context* context,
+    henka_ui_rect bounds,
+    const henka_ui_tool_button_desc* desc);
+
+/* A larger centered glyph above a visible label; activation uses the normal
+ * shared button registry (including keyboard navigation). */
+bool henka_ui_icon_tile(
     henka_ui_context* context,
     henka_ui_rect bounds,
     const henka_ui_tool_button_desc* desc);

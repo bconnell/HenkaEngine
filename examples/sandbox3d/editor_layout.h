@@ -316,6 +316,13 @@ henka_result sandbox3d_editor_layout_scene_action_grid_for_context(
     size_t item_capacity,
     size_t* out_row_count);
 
+/* Equal-width primitive icon tiles. The available viewport height limits
+ * one tile, not the total scrollable content. Output is transactional. */
+henka_result sandbox3d_editor_layout_scene_primitive_palette(
+    const henka_ui_context* ui_context, henka_ui_rect viewport,
+    const char* const* labels, size_t count, henka_ui_rect* out_tiles,
+    size_t tile_capacity, float* out_content_height);
+
 henka_result sandbox3d_editor_layout_text_control_grid_for_context(
     const henka_ui_context* ui_context,
     henka_ui_rect bounds,

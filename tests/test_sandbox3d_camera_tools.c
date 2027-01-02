@@ -176,6 +176,96 @@ static void sandbox3d_camera_test_scroll_navigation(void)
     HENKA_TEST_ASSERT_FLOAT_CLOSE(camera.orthographic_height,10,.00001f);
 }
 
+static void sandbox3d_camera_test_click_scroll_focus(void)
+{
+    const henka_vec2 scroll = {0.25f, -0.5f};
+    sandbox3d_scroll_policy policy = {0};
+    policy.pointer_in_viewport = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_ZOOM); /* hover remains conventional */
+    policy.viewport_focused = sandbox3d_camera_update_scroll_focus(
+        false, true, true, true, true, false);
+    HENKA_TEST_ASSERT(policy.viewport_focused);
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_ORBIT);
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, (henka_vec2){0,1}) ==
+        SANDBOX3D_SCROLL_ACTION_ORBIT); /* Windows vertical-wheel fallback */
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, (henka_vec2){1,0}) ==
+        SANDBOX3D_SCROLL_ACTION_ORBIT);
+    policy.pointer_in_viewport = false;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_ORBIT); /* retained focus, no competing owner */
+    policy.ui_owns_pointer = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_NONE); /* panel takes priority */
+    policy.pointer_in_viewport = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_NONE); /* compass/toolbar takes priority */
+    HENKA_TEST_ASSERT(!sandbox3d_camera_update_scroll_focus(true, true, true, true, true, true));
+    HENKA_TEST_ASSERT(!sandbox3d_camera_update_scroll_focus(true, true, true, true, false, false));
+    HENKA_TEST_ASSERT(!sandbox3d_camera_update_scroll_focus(true, false, true, false, true, false));
+    HENKA_TEST_ASSERT(!sandbox3d_camera_update_scroll_focus(true, true, false, false, true, false));
+    HENKA_TEST_ASSERT(sandbox3d_camera_update_scroll_focus(true, true, true, false, false, true));
+    policy.ui_owns_pointer = false;
+    policy.blocked = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_NONE); /* active pinch, capture or authoring */
+    policy.blocked = false;
+    policy.ctrl = true;
+    policy.alt = true;
+    policy.shift = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_ZOOM); /* pinch emulation overrides all */
+    policy.ctrl = false;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_ORBIT);
+    policy.alt = false;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_PAN);
+    policy.shift = false;
+    policy.focused_scroll_zoom = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_ZOOM);
+    policy.orbit_tool = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_ORBIT);
+    policy.orbit_tool = false;
+    policy.pan_tool = true;
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, scroll) ==
+        SANDBOX3D_SCROLL_ACTION_PAN);
+    HENKA_TEST_ASSERT(sandbox3d_camera_resolve_scroll_action(policy, (henka_vec2){NAN,1}) ==
+        SANDBOX3D_SCROLL_ACTION_NONE);
+}
+
+static void sandbox3d_camera_test_selected_pivot(void)
+{
+    const henka_vec3 remembered = {17.0f, 6.0f, -3.0f};
+    const henka_vec3 fallback = {0.0f, 0.0f, 0.0f};
+    const henka_bounds selected = {{4.0f, 2.0f, -7.0f}, {1.0f, 2.0f, 3.0f}};
+    const henka_bounds replacement = {{-3.0f, 5.0f, 9.0f}, {2.0f, 2.0f, 2.0f}};
+    const henka_bounds face = {{4.5f, 2.25f, -6.0f}, {0.5f, 0.5f, 0.0f}};
+    henka_camera camera = henka_camera_create_perspective(1.0471975512f, 1.0f, .1f, 1000.0f);
+    camera.position = (henka_vec3){4.0f, 2.0f, 3.0f};
+    henka_vec3 pivot = sandbox3d_camera_navigation_target(NULL, &selected, &remembered, fallback);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(pivot, selected.center)), 0.0f, 0.0001f);
+    HENKA_TEST_ASSERT(sandbox3d_camera_apply_scroll_navigation(&camera, &pivot,
+        SANDBOX3D_SCROLL_NAVIGATION_ORBIT, (henka_vec2){.25f,-.5f}, .003f, 600.0f));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(pivot, selected.center)), 0.0f, .0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(camera.position, selected.center)), 10.0f, .0001f);
+    henka_vec2 projected;
+    float depth;
+    HENKA_TEST_ASSERT(henka_camera_world_to_screen(&camera, 800, 600,
+        selected.center, &projected, &depth) == HENKA_SUCCESS);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.x, 400.0f, .001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(projected.y, 300.0f, .001f);
+    pivot = sandbox3d_camera_navigation_target(NULL, &replacement, &selected.center, fallback);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(pivot, replacement.center)), 0.0f, .0001f);
+    pivot = sandbox3d_camera_navigation_target(&face, &selected, &remembered, fallback);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(pivot, face.center)), 0.0f, .0001f);
+    pivot = sandbox3d_camera_navigation_target(NULL, NULL, &remembered, fallback);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(henka_vec3_length(henka_vec3_subtract(pivot, remembered)), 0.0f, .0001f);
+}
+
 void henka_test_sandbox3d_camera_tools(void)
 {
     henka_bounds content_bounds;
@@ -191,6 +281,8 @@ void henka_test_sandbox3d_camera_tools(void)
     float depth;
     henka_camera_preset preset;
 
+    sandbox3d_camera_test_click_scroll_focus();
+    sandbox3d_camera_test_selected_pivot();
     sandbox3d_camera_test_zoom_delta();
     sandbox3d_camera_test_zoom_partition();
     sandbox3d_camera_test_scroll_navigation();

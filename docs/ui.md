@@ -386,7 +386,7 @@ Stable group IDs keep presentation state separate from selected-object state.
 
 Content height is recomputed after group changes and resize. Scroll offsets are clamped to the current measured range. Short content does not display an invalid scrollbar.
 
-Wheel and fractional touchpad deltas belong to a panel while the pointer is over its body. Scene View owns wheel navigation when the pointer is over an unobstructed viewport: ordinary scroll zooms in Select and transform modes; Orbit and Pan tools consume both scroll axes without a held mouse button. Ctrl+scroll always zooms, Alt+scroll orbits, and Shift+scroll pans. Native SDL pinch gestures zoom only when they begin inside unobstructed Scene View. Unsupported drivers retain the scroll controls; physical touchpad validation remains separate. Perspective zoom integrates successive same-direction fractional input over the established near and far notch rates so splitting a gesture across frames no longer changes its intended travel below the existing per-frame input bound. Focused native camera tests cover the near/far transition and minimum distance.
+Wheel and fractional touchpad deltas belong to a panel while the pointer is over its body. Hover over an unobstructed Scene View to zoom normally. Click inside Scene View to focus it, then use two-finger scroll (both axes or vertical-only wheel events) to orbit around the selected logical object's center, or the focused modeling face. No held mouse button is needed. An outside click, loss of window focus, or unavailable viewport releases focus; docks, overlays and active authoring operations still own their input. Ctrl+scroll always zooms, Alt+scroll orbits, and Shift+scroll pans. Orbit and Pan tools also retain their explicit scroll modes. To keep ordinary wheel zoom after clicking, open Tools in the Scene View header if its dock is hidden, expand Controls > Viewport Tool, and switch Focused Scroll from Orbit to Zoom; this preference is saved with the editor settings. Native SDL pinch gestures zoom only when they begin inside unobstructed Scene View. Platforms which expose pinch as Ctrl+wheel use the same zoom path; physical touchpad validation remains separate. Perspective zoom integrates successive same-direction fractional input over the established near and far notch rates so splitting a gesture across frames no longer changes its intended travel below the existing per-frame input bound. Focused native camera tests cover the near/far transition and minimum distance.
 
 Detached production panels use their native framebuffer geometry for the same scroll and thumb-drag behavior.
 
@@ -413,7 +413,7 @@ Optional navigation shortcuts include:
 
 - `Alt + Left Mouse`: orbit;
 - `Middle Mouse`: pan;
-- `Mouse Wheel` / touchpad scroll: zoom by default; Alt+scroll or Orbit tool rotates, Shift+scroll or Pan tool pans, Ctrl+scroll always zooms;
+- `Mouse Wheel` / touchpad scroll: hover to zoom; click Scene View and scroll to orbit selection; Alt+scroll or Orbit tool rotates, Shift+scroll or Pan tool pans, Ctrl+scroll always zooms. Controls > Viewport Tool > Focused Scroll: Zoom restores conventional wheel zoom after clicking;
 - `F`: frame selected;
 - `Home`: reset view.
 

@@ -1647,6 +1647,21 @@ henka_enable_project_warnings(henka_local_shadow_filter_tests)
 add_test(NAME henka_local_shadow_filter_tests
     COMMAND henka_local_shadow_filter_tests "${CMAKE_SOURCE_DIR}/assets/shaders/basic_lit.frag")
 
+# Execute both production box-projection paths with native OpenGL against
+# an independent ray/box interval oracle, including face-parallel rays.
+add_executable(henka_reflection_probe_projection_tests test_reflection_probe_projection.c)
+target_link_libraries(henka_reflection_probe_projection_tests PRIVATE henka)
+target_include_directories(henka_reflection_probe_projection_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(henka_reflection_probe_projection_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_reflection_probe_projection_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_reflection_probe_projection_tests)
+add_test(NAME henka_reflection_probe_projection_tests
+    COMMAND henka_reflection_probe_projection_tests "${CMAKE_SOURCE_DIR}/assets/shaders/basic_lit.frag")
+set_tests_properties(henka_reflection_probe_projection_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 # Verify real retained UI pixels on visibility transitions, including the
 # intentional hidden-overlay contract used by the editor viewport.
 add_executable(henka_ui_presentation_visibility_tests test_ui_presentation_visibility.c)
