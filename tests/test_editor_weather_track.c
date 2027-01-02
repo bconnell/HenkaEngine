@@ -1,5 +1,4 @@
 #include "editor_weather_track.h"
-#include "editor_utility_settings_layout.h"
 #include <henka/memory.h>
 #include <henka/persistence.h>
 #include <stdio.h>
@@ -116,21 +115,6 @@ int main(void)
     CHECK(sandbox3d_editor_weather_track_seek(&reopened,scene)==HENKA_ERROR_INVALID_STATE);
     CHECK(reopened.player.tick==30U);
     reopened.owner=NULL; CHECK(sandbox3d_editor_weather_track_seek(&reopened,scene)==HENKA_ERROR_INVALID_STATE);
-    for(size_t i=0;i<2U;++i)
-    {
-        sandbox3d_utility_settings_layout layout;
-        const henka_ui_rect viewport={9.25f,40.0f,i?304.0f:112.0f,160.0f};
-        OK(sandbox3d_utility_settings_layout_build_with_track(viewport,false,true,true,0.0f,&layout));
-        CHECK(layout.weather_track_toggle.y>layout.weather_precision_cancel.y);
-        for(size_t j=0;j<16U;++j)
-        {
-            const henka_ui_rect row=layout.weather_track_rows[j];
-            CHECK(row.width==viewport.width&&row.height==24.0f);
-            CHECK(row.y>=layout.weather_track_toggle.y+layout.weather_track_toggle.height);
-            if(j) CHECK(row.y>=layout.weather_track_rows[j-1U].y+24.0f);
-        }
-        CHECK(layout.weather_track_rows[15].y+24.0f<layout.compass_heading.y);
-    }
     sandbox3d_editor_weather_track_reset(&reopened);
     CHECK(!reopened.owner&&!reopened.dirty&&!reopened.track.count);
     result=0;
@@ -139,6 +123,6 @@ cleanup:
     if(file_owned) (void)remove(path);
     henka_scene_destroy(other); henka_scene_destroy(scene);
     if(henka_memory_get_allocation_count()!=before) return 1;
-    if(!result) puts("Native HWTK authoring, preview play/pause, fractional carry, loop seam, rollback and layout PASS");
+    if(!result) puts("Native HWTK authoring, preview play/pause, fractional carry, loop seam and rollback PASS");
     return result;
 }

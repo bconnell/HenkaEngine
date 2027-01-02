@@ -2223,16 +2223,29 @@ target_link_libraries(henka_sandbox3d_weather_precision_tests PRIVATE henka_runt
 henka_enable_project_warnings(henka_sandbox3d_weather_precision_tests)
 add_test(NAME henka_sandbox3d_weather_precision_tests COMMAND henka_sandbox3d_weather_precision_tests)
 
+# The native weather authoring controller has no renderer/UI dependency.
+# Keep its persistence, preview, and rollback regressions in the headless
+# sanitizer runtime build, independently of the graphical layout test.
 add_executable(henka_sandbox3d_weather_track_editor_tests
     ../examples/sandbox3d/editor_weather_track.c
-    ../examples/sandbox3d/editor_utility_settings_layout.c
-    ../examples/sandbox3d/editor_scale_control.c
     test_editor_weather_track.c
 )
 target_include_directories(henka_sandbox3d_weather_track_editor_tests PRIVATE ../examples/sandbox3d)
-target_link_libraries(henka_sandbox3d_weather_track_editor_tests PRIVATE henka)
+target_link_libraries(henka_sandbox3d_weather_track_editor_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_sandbox3d_weather_track_editor_tests)
 add_test(NAME henka_sandbox3d_weather_track_editor_tests COMMAND henka_sandbox3d_weather_track_editor_tests)
+
+if(HENKA_BUILD_CLIENT)
+    add_executable(henka_sandbox3d_weather_track_layout_tests
+        ../examples/sandbox3d/editor_utility_settings_layout.c
+        ../examples/sandbox3d/editor_scale_control.c
+        test_editor_weather_track_layout.c
+    )
+    target_include_directories(henka_sandbox3d_weather_track_layout_tests PRIVATE ../examples/sandbox3d)
+    target_link_libraries(henka_sandbox3d_weather_track_layout_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_sandbox3d_weather_track_layout_tests)
+    add_test(NAME henka_sandbox3d_weather_track_layout_tests COMMAND henka_sandbox3d_weather_track_layout_tests)
+endif()
 
 add_executable(henka_sandbox3d_capture_options_tests
     ../examples/sandbox3d/capture_options.c

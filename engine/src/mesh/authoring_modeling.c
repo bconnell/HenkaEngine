@@ -800,7 +800,7 @@ henka_result henka_authoring_mesh_stitch_coincident_boundary_loops(
     }
     r=henka_authoring_mesh_clone(mesh,&candidate);
     size_t survivor_count=0U;
-    henka_authoring_modeling_report report;
+    henka_authoring_modeling_report report={0};
     if (r==HENKA_SUCCESS) r=modeling_apply_merge(candidate,selected,maps,count*2U,first,
         positions,count,survivors,count,&survivor_count,&report);
     if (r!=HENKA_SUCCESS) goto cleanup;

@@ -558,7 +558,7 @@ static henka_result surface_solidify(const henka_authoring_mesh* source,
         const surface_edge* e=&a.edges[i];
         if (e->count!=1U) continue;
         henka_authoring_vertex_id x,y;
-        henka_authoring_face_id face,added;
+        henka_authoring_face_id face,added=HENKA_AUTHORING_INVALID_ID;
         if (henka_authoring_mesh_get_vertex_id_at(source,e->endpoints[0],&x)!=HENKA_SUCCESS ||
             henka_authoring_mesh_get_vertex_id_at(source,e->endpoints[1],&y)!=HENKA_SUCCESS ||
             henka_authoring_mesh_get_face_id_at(source,e->faces[0],&face)!=HENKA_SUCCESS)
@@ -582,6 +582,7 @@ static henka_result surface_solidify(const henka_authoring_mesh* source,
             r=surface_add_quad(target,quad,uv,boundary_face->material_region,false,&added);
         if (r!=HENKA_SUCCESS) break;
         const henka_authoring_face* side=henka_authoring_mesh_get_face(target,added);
+        if (side==NULL || side->corner_count!=4U) {r=HENKA_ERROR_INVALID_STATE;break;}
         for (size_t k=0;k<4U && r==HENKA_SUCCESS;++k)
             r=surface_set_edge_flags(target,side->edges[k],true,true);
     }

@@ -185,7 +185,7 @@ static henka_result map_materials(henka_authoring_mesh* dest,const henka_authori
             if (map[i].source_region==map[j].source_region ||
                 map[i].destination_region==map[j].destination_region) return HENKA_ERROR_INVALID_ARGUMENT;
         if (!region_used(source,map[i].source_region)) continue;
-        henka_authoring_material_slot_id a,b;
+        henka_authoring_material_slot_id a=HENKA_AUTHORING_INVALID_ID,b=HENKA_AUTHORING_INVALID_ID;
         const char *ap=NULL,*bp=NULL;
         henka_result r=henka_authoring_mesh_get_region_material_slot(dest,map[i].destination_region,&a);
         if (r==HENKA_SUCCESS) r=henka_authoring_mesh_get_region_material_slot(source,map[i].source_region,&b);
