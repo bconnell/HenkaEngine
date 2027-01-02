@@ -66,7 +66,7 @@ The Rendered path currently supports glTF-oriented material inputs for:
 
 ### Transmission and volume
 
-Transmission uses the authored IOR for a bounded environment-refraction direction and authored volume attenuation.
+Transmission uses the authored IOR for a bounded environment-refraction direction and authored volume attenuation. The transmitted radiance is restricted to the post-texture dielectric material fraction; fully metallic texels transmit no directional, local or environment light and no longer request transmission-based temporal reactivity. Diffuse energy partitioning retains the existing independent metallic and transmission factors. This follows the [glTF transmission extension material model](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md) without claiming full screen-space refraction.
 
 Manager-owned linear texture data supports:
 

@@ -89,7 +89,36 @@ static void sandbox3d_camera_test_zoom_delta(void)
     HENKA_TEST_ASSERT(
         sandbox3d_camera_apply_zoom_delta(&camera, target, -0.25f));
     distance = henka_vec3_length(henka_vec3_subtract(target, camera.position));
-    HENKA_TEST_ASSERT_FLOAT_CLOSE(distance, 9.7f, 0.0001f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(distance, 10.0f * powf(0.88f, 0.25f), 0.0001f);
+}
+
+/* A touchpad or native pinch may deliver one logical movement in different
+ * frame partitions. The resulting camera distance must not depend on that. */
+static void sandbox3d_camera_test_zoom_partition(void)
+{
+    const henka_vec3 target = {0.0f, 0.0f, 0.0f};
+    const float starting_distances[] = {10.0f, 2.0f, 2.2f, 0.6f, 0.3f, 0.0f};
+    const float directions[] = {-1.0f, 1.0f};
+    for (size_t n = 0; n < sizeof(starting_distances) / sizeof(starting_distances[0]); ++n)
+    {
+        for (size_t d = 0; d < sizeof(directions) / sizeof(directions[0]); ++d)
+        {
+            henka_camera combined = henka_camera_create_perspective(
+                1.0471975512f, 16.0f / 9.0f, 0.1f, 1000.0f);
+            combined.position = (henka_vec3){0.0f, 0.0f, starting_distances[n]};
+            henka_camera partitioned = combined;
+            HENKA_TEST_ASSERT(sandbox3d_camera_apply_zoom_delta(&combined, target, directions[d]));
+            for (size_t i = 0; i < 8U; ++i)
+                HENKA_TEST_ASSERT(sandbox3d_camera_apply_zoom_delta(&partitioned, target, directions[d] / 8.0f));
+            const float combined_distance = henka_vec3_length(henka_vec3_subtract(combined.position, target));
+            const float partitioned_distance = henka_vec3_length(henka_vec3_subtract(partitioned.position, target));
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(combined_distance, partitioned_distance, 0.0001f);
+            HENKA_TEST_ASSERT(combined_distance >= 0.5f);
+            if (n == 0U)
+                HENKA_TEST_ASSERT_FLOAT_CLOSE(combined_distance,
+                    starting_distances[n] * (directions[d] < 0.0f ? 0.88f : 1.12f), 0.0001f);
+        }
+    }
 }
 
 static void sandbox3d_camera_test_set_bounds(
@@ -163,6 +192,7 @@ void henka_test_sandbox3d_camera_tools(void)
     henka_camera_preset preset;
 
     sandbox3d_camera_test_zoom_delta();
+    sandbox3d_camera_test_zoom_partition();
     sandbox3d_camera_test_scroll_navigation();
 
     scene = NULL;

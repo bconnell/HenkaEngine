@@ -10491,7 +10491,27 @@ static henka_result sandbox3d_authoring_build_loop_cut_multi_candidate(
                 object, cut_count, out_candidate, out_last_face_id, &closed);
         }
     }
+    /* Isolated quad cuts have exact admission deltas: two vertices,
+     * three edges and one face per cut. Grow only the privately owned
+     * candidate; preview, publication and history keep their existing
+     * transactional boundary. The bounded native operation remains intact. */
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(object->mesh);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(object->mesh);
+    size_t added_vertices;
+    size_t added_edges;
+    if (!henka_checked_size_multiply(cut_count, 2U, &added_vertices) ||
+        !henka_checked_size_multiply(cut_count, 3U, &added_edges) ||
+        !henka_checked_size_add(counts.vertices, added_vertices, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+        !henka_checked_size_add(counts.faces, cut_count, &minimum.max_faces))
+    {
+        return HENKA_ERROR_LIMIT;
+    }
     result = henka_authoring_mesh_clone(object->mesh, &candidate);
+    if (result == HENKA_SUCCESS)
+    {
+        result = henka_authoring_mesh_reserve(candidate, &minimum);
+    }
     if (result == HENKA_SUCCESS)
     {
         result = henka_authoring_mesh_loop_cut_face_multi(

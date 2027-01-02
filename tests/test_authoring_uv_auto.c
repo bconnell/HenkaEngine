@@ -352,7 +352,74 @@ static bool test_uv_component_moves(void)
     return true;
 }
 
+/* A translated UV rectangle must pack identically to its origin-local
+ * counterpart; wide finite coordinates must not overflow extent arithmetic. */
+static bool test_pack_numeric_range(void)
+{
+    const henka_authoring_mesh_desc d={16U,32U,16U,8U};
+    const henka_vec2 rectangles[][4]={
+        {{100000000.0f,-100000000.0f},{100000032.0f,-100000000.0f},
+         {100000032.0f,-99999984.0f},{100000000.0f,-99999984.0f}},
+        {{-FLT_MAX,-FLT_MAX/2.0f},{FLT_MAX,-FLT_MAX/2.0f},
+         {FLT_MAX,FLT_MAX/2.0f},{-FLT_MAX,FLT_MAX/2.0f}}
+    };
+    for (size_t sample=0U;sample<sizeof(rectangles)/sizeof(rectangles[0]);++sample)
+    {
+        for (size_t mode=0U;mode<3U;++mode)
+        {
+            henka_authoring_mesh* mesh=NULL;
+            henka_authoring_face_id face;
+            henka_vec2 minimum,maximum;
+            CHECK(henka_authoring_mesh_create_plane(&d,2,1,&mesh)==HENKA_SUCCESS);
+            CHECK(henka_authoring_mesh_get_face_id_at(mesh,0U,&face)==HENKA_SUCCESS);
+            for (size_t j=0U;j<4U;++j)
+                CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,face,j,
+                    rectangles[sample][j])==HENKA_SUCCESS);
+            const henka_result result=mode==0U?
+                henka_authoring_mesh_pack_face_uv(mesh,face,0.1f):
+                mode==1U?henka_authoring_mesh_pack_uv_island(mesh,face,0.1f):
+                henka_authoring_mesh_pack_uv_islands(mesh,0.1f);
+            fprintf(stderr,"Pack sample %zu mode %zu result %d\n",sample,mode,(int)result);
+            CHECK(result==HENKA_SUCCESS);
+            CHECK(henka_authoring_mesh_get_uv_bounds(mesh,face,false,&minimum,&maximum)==HENKA_SUCCESS);
+            fprintf(stderr,"Packed bounds %.9g %.9g .. %.9g %.9g\n",
+                (double)minimum.x,(double)minimum.y,(double)maximum.x,(double)maximum.y);
+            CHECK(fabsf(minimum.x-0.1f)<1e-6f && fabsf(maximum.x-0.9f)<1e-6f);
+            CHECK(fabsf(minimum.y-(mode==2U?0.3f:0.1f))<1e-6f);
+            CHECK(fabsf(maximum.y-minimum.y-0.4f)<1e-6f);
+            CHECK(henka_authoring_mesh_validate(mesh));
+            henka_authoring_mesh_destroy(mesh);
+        }
+    }
+    /* The normalized minor axis cannot be represented around nonzero
+     * padding in binary32. Reject the entire transaction instead of
+     * silently converting the rectangle into a line. */
+    for (size_t mode=0U;mode<3U;++mode)
+    {
+        henka_authoring_mesh* mesh=NULL;
+        henka_authoring_face_id face;
+        const henka_vec2 thin[4]={{-FLT_MAX,0},{FLT_MAX,0},{FLT_MAX,1},{-FLT_MAX,1}};
+        CHECK(henka_authoring_mesh_create_plane(&d,2,1,&mesh)==HENKA_SUCCESS);
+        CHECK(henka_authoring_mesh_get_face_id_at(mesh,0U,&face)==HENKA_SUCCESS);
+        for (size_t j=0U;j<4U;++j)
+            CHECK(henka_authoring_mesh_set_face_corner_uv(mesh,face,j,thin[j])==HENKA_SUCCESS);
+        const henka_result result=mode==0U?
+            henka_authoring_mesh_pack_face_uv(mesh,face,0.1f):
+            mode==1U?henka_authoring_mesh_pack_uv_island(mesh,face,0.1f):
+            henka_authoring_mesh_pack_uv_islands(mesh,0.1f);
+        CHECK(result==HENKA_ERROR_NUMERIC_RANGE);
+        for (size_t j=0U;j<4U;++j)
+        {
+            const henka_vec2 uv=henka_authoring_mesh_get_face(mesh,face)->uvs[j];
+            CHECK(uv.x==thin[j].x && uv.y==thin[j].y);
+        }
+        CHECK(henka_authoring_mesh_validate(mesh));
+        henka_authoring_mesh_destroy(mesh);
+    }
+    return true;
+}
+
 int main(void)
 {
-    return test_grid_and_box() && test_curved_and_rejected() && test_affine_uv() && test_harmonic_curved_disk() && test_harmonic_closed_and_seam_cut() && test_uv_component_moves()?EXIT_SUCCESS:EXIT_FAILURE;
+    return test_pack_numeric_range() && test_grid_and_box() && test_curved_and_rejected() && test_affine_uv() && test_harmonic_curved_disk() && test_harmonic_closed_and_seam_cut() && test_uv_component_moves()?EXIT_SUCCESS:EXIT_FAILURE;
 }

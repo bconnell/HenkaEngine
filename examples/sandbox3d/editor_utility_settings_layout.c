@@ -68,6 +68,7 @@ static bool sandbox3d_utility_settings_layout_values_are_valid(
 henka_result sandbox3d_utility_settings_layout_build(
     henka_ui_rect viewport,
     bool scale_stacked,
+    bool weather_precision_open,
     float scroll_offset,
     sandbox3d_utility_settings_layout* out_layout)
 {
@@ -116,7 +117,10 @@ henka_result sandbox3d_utility_settings_layout_build(
         (float)(adjustment_rows - 1U) * 30.0f;
     weather_y=environment_y + (float)environment_rows*30.0f+10.0f;
     weather_row_height=viewport.width>=252.0f?30.0f:(viewport.width>=160.0f?50.0f:78.0f);
-    compass_y=weather_y+22.0f+5.0f*weather_row_height+56.0f+10.0f;
+    const float precision_row_height=viewport.width>=240.0f?30.0f:50.0f;
+    const float precision_extra=weather_precision_open?
+        precision_row_height*(float)SANDBOX3D_WEATHER_PRECISION_FIELDS+56.0f:0.0f;
+    compass_y=weather_y+22.0f+5.0f*weather_row_height+84.0f+precision_extra+10.0f;
     content_height = scale_advance +
         (compass_y - rows_y) + 186.0f + 12.0f;
     if (!isfinite(content_height) || content_height <= 0.0f ||
@@ -278,6 +282,29 @@ henka_result sandbox3d_utility_settings_layout_build(
         sandbox3d_utility_settings_rect(left,reset_y,viewport.width,24.0f);
     out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_WEATHER_CLEAR]=
         sandbox3d_utility_settings_rect(left,reset_y+28.0f,viewport.width,24.0f);
+    out_layout->weather_precision_toggle=sandbox3d_utility_settings_rect(
+        left,reset_y+56.0f,viewport.width,24.0f);
+    out_layout->weather_precision_open=weather_precision_open;
+    if(weather_precision_open)
+    {
+        const float top=reset_y+84.0f;
+        for(size_t i=0;i<SANDBOX3D_WEATHER_PRECISION_FIELDS;++i)
+        {
+            const float y=top+(float)i*precision_row_height;
+            const bool inline_field=viewport.width>=240.0f;
+            const float label_width=inline_field?viewport.width*.48f:viewport.width;
+            out_layout->weather_precision_labels[i]=sandbox3d_utility_settings_rect(
+                left,y,label_width,22.0f);
+            out_layout->weather_precision_fields[i]=sandbox3d_utility_settings_rect(
+                inline_field?left+label_width+4.0f:left,inline_field?y:y+22.0f,
+                /* Intentional 4 px right inset keeps the computed float
+                 * right edge strictly within the double visibility check. */
+                inline_field?viewport.width-label_width-8.0f:viewport.width,24.0f);
+        }
+        const float actions_y=top+precision_row_height*(float)SANDBOX3D_WEATHER_PRECISION_FIELDS;
+        out_layout->weather_precision_apply=sandbox3d_utility_settings_rect(left,actions_y,viewport.width,24.0f);
+        out_layout->weather_precision_cancel=sandbox3d_utility_settings_rect(left,actions_y+28.0f,viewport.width,24.0f);
+    }
 
     out_layout->controls[SANDBOX3D_UTILITY_SETTINGS_CONTROL_COMPASS_VISIBLE] =
         sandbox3d_utility_settings_rect(left, compass_y + 22.0f, viewport.width, 24.0f);

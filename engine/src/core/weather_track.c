@@ -22,11 +22,16 @@ static bool spans_overlap(const void* a,size_t a_size,const void* b,size_t b_siz
     return x<=y ? y-x<a_size : x-y<b_size;
 }
 
+static bool weather_track_header_valid(const henka_weather_track* t)
+{
+    return t && t->ticks_per_second && t->ticks_per_second<=1000000U &&
+        t->count>0U && t->count<=HENKA_SCENE_MAX_WEATHER_KEYS;
+}
+
 henka_result henka_weather_track_validate(const henka_weather_track* t)
 {
     henka_scene_weather_state sample;
-    if (!t || !t->ticks_per_second || t->ticks_per_second>1000000U)
-        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!weather_track_header_valid(t)) return HENKA_ERROR_INVALID_ARGUMENT;
     return henka_scene_weather_sample(t->keys,t->count,t->loop_period,0U,&sample);
 }
 henka_result henka_weather_track_edit(henka_weather_track* t,henka_weather_track* scratch,
@@ -81,7 +86,10 @@ henka_result henka_weather_player_seek(henka_scene* scene,const henka_weather_tr
     henka_weather_player* player,uint64_t tick)
 {
     henka_result r;
-    if (!player || henka_weather_track_validate(t)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    /* Only read indexed timeline state after bounded header admission.
+     * The canonical scene sampler validates every key and the loop before
+     * publication; a separate tick-zero sample would repeat that scan. */
+    if (!player || !weather_track_header_valid(t)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (t->loop_period) tick%=t->loop_period;
     else if (tick>t->keys[t->count-1U].tick) tick=t->keys[t->count-1U].tick;
     r=henka_scene_apply_weather_track(scene,t->keys,t->count,t->loop_period,tick);
@@ -92,7 +100,7 @@ henka_result henka_weather_player_advance(henka_scene* scene,const henka_weather
     henka_weather_player* player,uint64_t delta)
 {
     uint64_t tick,last;
-    if (!player || henka_weather_track_validate(t)!=HENKA_SUCCESS) return HENKA_ERROR_INVALID_ARGUMENT;
+    if (!player || !weather_track_header_valid(t)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (t->loop_period)
     {
         uint64_t a=player->tick%t->loop_period,b=delta%t->loop_period;

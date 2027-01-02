@@ -35,8 +35,10 @@ bool sandbox3d_camera_apply_framed_preset(
 /*
  * Apply a signed, magnitude-sensitive zoom toward a stable target.
  * Negative values zoom in, positive values zoom out, and one unit preserves
- * the existing Sandbox wheel-notch behavior. The camera is unchanged when
- * the input or resulting candidate is invalid.
+ * the established Sandbox wheel-notch rates away from the near/far
+ * transition. Same-direction fractional steps compose independently of
+ * frame partitioning below the per-frame burst bound. The camera is
+ * unchanged when the input or resulting candidate is invalid.
  */
 bool sandbox3d_camera_apply_zoom_delta(
     henka_camera* camera,

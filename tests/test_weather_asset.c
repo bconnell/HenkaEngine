@@ -140,6 +140,36 @@ int main(void)
     }
     track.loop_period=0;
     OK(henka_weather_player_advance(scene,&track,&player,UINT64_MAX)); CHECK(player.tick==100U);
+    /* Invalid caller-owned headers and future keys must still be checked
+     * even when seeking or advancing only within the first valid segment.
+     * None may alter the live cursor, weather or either revision. */
+    {
+        henka_scene_weather_state prior={0}, observed={0};
+        const uint64_t prior_tick=player.tick;
+        const uint64_t prior_render=henka_scene_get_render_revision(scene);
+        const uint64_t prior_content=scene->content_revision;
+        OK(henka_scene_get_weather(scene,&prior));
+        for (size_t invalid=0U;invalid<7U;++invalid)
+        {
+            decoded=track;
+            switch(invalid)
+            {
+                case 0U: decoded.count=0U; break;
+                case 1U: decoded.count=HENKA_SCENE_MAX_WEATHER_KEYS+1U; break;
+                case 2U: decoded.ticks_per_second=0U; break;
+                case 3U: decoded.ticks_per_second=1000001U; break;
+                case 4U: decoded.loop_period=decoded.keys[decoded.count-1U].tick; break;
+                case 5U: decoded.keys[decoded.count-1U].state.precipitation.rain=NAN; break;
+                case 6U: decoded.keys[decoded.count-1U].tick=0U; break;
+                default: break;
+            }
+            CHECK(henka_weather_player_seek(scene,&decoded,&player,0U)==HENKA_ERROR_INVALID_ARGUMENT);
+            CHECK(henka_weather_player_advance(scene,&decoded,&player,UINT64_MAX)==HENKA_ERROR_INVALID_ARGUMENT);
+            OK(henka_scene_get_weather(scene,&observed));
+            CHECK(player.tick==prior_tick && henka_scene_get_render_revision(scene)==prior_render &&
+                scene->content_revision==prior_content && memcmp(&prior,&observed,sizeof(prior))==0);
+        }
+    }
     track.count=HENKA_SCENE_MAX_WEATHER_KEYS;
     for (size_t i=0U;i<track.count;++i)
     {

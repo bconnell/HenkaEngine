@@ -27,7 +27,12 @@ same operation is available through a supported Henka product path. As applicabl
 production capabilities are completed, review and extend this surface through
 the [active capability closure checklist](engine-completion-matrix.md#active-capability-closure-checklist).
 Do not advertise operations until their canonical product path and actual
-harness caller workflow are verified.
+harness caller workflow are verified. For authoring, a canonical API alone
+does not close the manual native editor parity gate. Demonstrate the same
+operation through real visible editor tools, including the applicable
+selection, editing, history and persistence steps, and compare its
+authoritative result against the automated path. Diagnostic tools can
+remain explicitly scoped to QA; they do not establish production authoring.
 
 ## Protocol boundary
 

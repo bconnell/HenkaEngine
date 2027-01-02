@@ -279,6 +279,47 @@ bool sandbox3d_camera_apply_framed_preset(
     return true;
 }
 
+/* Integrate the zoom distance over logical wheel steps, rather than applying
+ * a linear approximation once per frame. Keep the established 12% far-field
+ * and 0.25-unit near-field notch sizes, including continuous transitions
+ * across their crossover. This makes same-direction fractional gestures
+ * independent of frame/event partitioning below the existing burst bound. */
+static double sandbox3d_camera_zoom_perspective_distance(
+    double distance, double direction_scale)
+{
+    const double minimum_distance = 0.5;
+    const double near_step = 0.25;
+    const double crossover = near_step / 0.12;
+    const bool zoom_in = direction_scale < 0.0;
+    const double log_factor = log(zoom_in ? 0.88 : 1.12);
+    double steps = fabs(direction_scale);
+
+    /* Start from the admissible minimum so a camera already inside the
+     * dolly boundary does not jump by a frame-dependent amount on zoom out. */
+    distance = fmax(minimum_distance, distance);
+
+    if (zoom_in && distance > crossover)
+    {
+        const double steps_to_crossover = log(crossover / distance) / log_factor;
+        if (steps <= steps_to_crossover)
+            return distance * exp(log_factor * steps);
+        distance = crossover;
+        steps -= steps_to_crossover;
+    }
+    else if (!zoom_in && distance < crossover)
+    {
+        const double steps_to_crossover = (crossover - distance) / near_step;
+        if (steps <= steps_to_crossover)
+            return fmax(minimum_distance, distance + near_step * steps);
+        distance = crossover;
+        steps -= steps_to_crossover;
+    }
+
+    if (zoom_in)
+        return fmax(minimum_distance, distance - near_step * steps);
+    return distance * exp(log_factor * steps);
+}
+
 bool sandbox3d_camera_apply_zoom_delta(
     henka_camera* camera,
     henka_vec3 target,
@@ -324,12 +365,16 @@ bool sandbox3d_camera_apply_zoom_delta(
     {
         const float distance = henka_vec3_length(
             henka_vec3_subtract(target, candidate.position));
-        const float step = fmaxf(0.25f, distance * 0.12f) *
-            bounded_direction_scale;
+        if (!isfinite(distance))
+            return false;
+        const double starting_distance = distance <= 0.0001f ? 0.5 : (double)distance;
+        const double next_distance = sandbox3d_camera_zoom_perspective_distance(
+            (double)distance, (double)bounded_direction_scale);
+        const double step = next_distance - starting_distance;
 
-        if (!isfinite(distance) ||
-            !isfinite(step) ||
-            !henka_camera_dolly_target(&candidate, target, step, 0.5f))
+        if (!isfinite(step) ||
+            fabs(step) > (double)FLT_MAX ||
+            !henka_camera_dolly_target(&candidate, target, (float)step, 0.5f))
         {
             return false;
         }
