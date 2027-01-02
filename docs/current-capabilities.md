@@ -68,7 +68,7 @@ See [advanced sky and weather](advanced-sky-weather.md).
 
 ### Available
 
-- Bounded glTF/GLB import covers scene roots, node transforms, meshes, cameras, punctual lights, and shared PBR material dependencies.
+- Bounded glTF/GLB import covers scene roots, node transforms, meshes, cameras, punctual lights, and shared PBR material dependencies. Authored node quaternion rotations are retained, and hierarchical TRS and equivalent matrix transforms are covered by a native loader regression; missing rotations use identity, while zero and malformed rotations are rejected without replacing an already loaded scene.
 - OBJ loading supports bounded local files, finite positions, optional UVs/normals, positive and negative indices, and basic fan triangulation.
 - Asset metadata and texture dependencies are manager-owned.
 - Missing textures and supported OBJ failures use visible, validated fallbacks; hard failures propagate when a safe fallback is not valid.
