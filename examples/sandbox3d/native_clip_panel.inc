@@ -68,7 +68,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     const henka_skeletal_clip* clip=sandbox3d_authoring_object_get_clip(object);
     const bool playing=sandbox3d_authoring_object_animation_playing(object);
     const size_t slot=sandbox3d_authoring_object_get_clip_slot(object);
-    henka_skeletal_player cursor;
+    henka_skeletal_player cursor = {0};
     const bool have_player=sandbox3d_authoring_object_get_animation_player(object,&cursor)==HENKA_SUCCESS;
     const bool fading=have_player && cursor.incoming;
     if (state->native_clip_slot_seen!=slot)
@@ -174,7 +174,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     if (playing && sandbox3d_rig_button(state,viewport,"native_clip_pause","Pause Clip"))
     {
         const henka_result r=sandbox3d_authoring_object_pause_animation(object);
-        henka_skeletal_player p;
+        henka_skeletal_player p = {0};
         if (r==HENKA_SUCCESS && sandbox3d_authoring_object_get_animation_player(object,&p)==HENKA_SUCCESS)
         {
             sandbox3d_clip_set_tick(state,sandbox3d_clip_display_tick(&p));
@@ -249,7 +249,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     char label[144];
     (void)snprintf(label,sizeof(label),"Clip: %u ms, %zu keys",(unsigned)duration,count);
     sandbox3d_rig_label(state,viewport,label);
-    henka_skeletal_player player;
+    henka_skeletal_player player = {0};
     const bool has_cursor=sandbox3d_authoring_object_get_animation_player(object,&player)==HENKA_SUCCESS;
     const uint32_t shown=has_cursor?sandbox3d_clip_display_tick(&player):0U;
     if (has_cursor)
@@ -268,7 +268,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     size_t track_count=0U;
     bool have_previous=false,have_next=false,has_key=false;
     uint32_t previous=0U,next=0U;
-    size_t first,end;
+    size_t first = 0U, end = 0U;
     if (henka_skeletal_clip_get_track_range(clip,selected,&first,&end)==HENKA_SUCCESS)
     {
         track_count=end-first;
@@ -279,14 +279,14 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
             for (size_t b=0U;b<128U;++b)
             {
                 const uint32_t start=(uint32_t)(((uint64_t)b*duration+126U)/127U);
-                size_t index;
-                henka_skeletal_key key;
+                size_t index = 0U;
+                henka_skeletal_key key = {0};
                 if (henka_skeletal_clip_lower_bound(clip,selected,start,&index)==HENKA_SUCCESS &&
                     index<end && henka_skeletal_clip_get_key(clip,index,&key)==HENKA_SUCCESS)
                     buckets[b]=((uint64_t)key.tick*127U)/duration==b;
             }
-            size_t index;
-            henka_skeletal_key key;
+            size_t index = 0U;
+            henka_skeletal_key key = {0};
             if (tick_valid && henka_skeletal_clip_lower_bound(clip,selected,tick,&index)==HENKA_SUCCESS)
             {
                 if (index>first && henka_skeletal_clip_get_key(clip,index-1U,&key)==HENKA_SUCCESS)
@@ -351,7 +351,7 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
         sandbox3d_rig_field(state,viewport,"native_contact_index","Interval # (1+)",state->native_contact_index,sizeof(state->native_contact_index));
         if (sandbox3d_rig_button(state,viewport,"native_contact_read","Read Contact Interval"))
         {
-            size_t index=0U;henka_skeletal_contact c;
+            size_t index=0U;henka_skeletal_contact c = {0};
             henka_result r=sandbox3d_clip_parse_slot(state->native_contact_index,&index)?
                 henka_skeletal_clip_get_contact(clip,index,&c):HENKA_ERROR_INVALID_ARGUMENT;
             if (r==HENKA_SUCCESS)

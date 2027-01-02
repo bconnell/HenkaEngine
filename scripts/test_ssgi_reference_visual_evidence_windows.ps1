@@ -5,8 +5,11 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Get-HenkaRepoRoot -ScriptDirectory $PSScriptRoot
 $fixtureRoot = $null
 $rendererSource = Get-Content (Join-Path $repoRoot 'engine/src/renderer/renderer_opengl.c') -Raw
-if ($rendererSource -notmatch 'ssgiSourceFacing' -or
-    $rendererSource -notmatch 'ssgiSourceFacing\(sampleUv') {
+$presentationSource = Get-Content (Join-Path $repoRoot 'engine/src/renderer/renderer_presentation_shader.h') -Raw
+if ($rendererSource -notmatch '#include "renderer_presentation_shader\.h"' -or
+    $rendererSource -notmatch 'henka_compile_program_from_source_parts\(henka_presentation_tone_vertex,\s*henka_presentation_tone_fragment' -or
+    $presentationSource -notmatch 'ssgiSourceFacing' -or
+    $presentationSource -notmatch 'ssgiSourceFacing\(sampleUv') {
     throw "SSGI source-facing visibility guard is missing from the renderer gather."
 }
 $fixtureRoot = New-HenkaTemporaryDirectory -RepositoryRoot $repoRoot -Purpose "ssgi-visual-validator"

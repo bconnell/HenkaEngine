@@ -5,7 +5,7 @@
 #include <string.h>
 
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"Exposure policy %d: %s\n",__LINE__,#x);return 1;}}while(0)
-static bool near(float a,float b){return fabsf(a-b)<0.00002f;}
+static bool henka_test_float_close(float a,float b){return fabsf(a-b)<0.00002f;}
 
 int main(void)
 {
@@ -19,24 +19,24 @@ int main(void)
     CHECK(layout.levels==6U&&layout.texels==552907U&&layout.texture_bytes==(layout.texels+2U)*4U);
     CHECK(!henka_exposure_meter_requirements(0,7,&layout)&&layout.levels==0U&&layout.texture_bytes==0U);
     float floor=0.f,log_lum=0.f,target=0.f;
-    CHECK(henka_exposure_meter_floor(&policy,&floor)&&near(floor,.18f/65536.f));
-    CHECK(henka_exposure_log_luminance(&policy,0,0,0,&log_lum)&&near(log_lum,log2f(floor)));
-    CHECK(henka_exposure_target_stops(&policy,log_lum,&target)&&near(target,16.f));
+    CHECK(henka_exposure_meter_floor(&policy,&floor)&&henka_test_float_close(floor,.18f/65536.f));
+    CHECK(henka_exposure_log_luminance(&policy,0,0,0,&log_lum)&&henka_test_float_close(log_lum,log2f(floor)));
+    CHECK(henka_exposure_target_stops(&policy,log_lum,&target)&&henka_test_float_close(target,16.f));
     CHECK(henka_exposure_log_luminance(&policy,policy.key_luminance,policy.key_luminance,policy.key_luminance,&log_lum));
-    CHECK(henka_exposure_target_stops(&policy,log_lum,&target)&&near(target,0.f));
-    CHECK(henka_exposure_log_luminance(&policy,-2,.5f,0,&log_lum)&&near(log_lum,log2f(.7152f*.5f)));
+    CHECK(henka_exposure_target_stops(&policy,log_lum,&target)&&henka_test_float_close(target,0.f));
+    CHECK(henka_exposure_log_luminance(&policy,-2,.5f,0,&log_lum)&&henka_test_float_close(log_lum,log2f(.7152f*.5f)));
     const float dim=log2f(policy.key_luminance)-4.f,bright=log2f(policy.key_luminance)+4.f;
     float adapted=0.f;
-    CHECK(henka_exposure_adapt(&policy,0,dim,.7f,&adapted)&&near(adapted,2.f));
-    CHECK(henka_exposure_adapt(&policy,adapted,dim,.7f,&adapted)&&near(adapted,3.f));
-    CHECK(henka_exposure_adapt(&policy,0,bright,.25f,&adapted)&&near(adapted,-2.f));
-    CHECK(henka_exposure_adapt(&policy,adapted,dim,.7f,&adapted)&&near(adapted,1.f));
-    CHECK(henka_exposure_adapt(&policy,adapted,dim,0.f,&adapted)&&near(adapted,1.f));
+    CHECK(henka_exposure_adapt(&policy,0,dim,.7f,&adapted)&&henka_test_float_close(adapted,2.f));
+    CHECK(henka_exposure_adapt(&policy,adapted,dim,.7f,&adapted)&&henka_test_float_close(adapted,3.f));
+    CHECK(henka_exposure_adapt(&policy,0,bright,.25f,&adapted)&&henka_test_float_close(adapted,-2.f));
+    CHECK(henka_exposure_adapt(&policy,adapted,dim,.7f,&adapted)&&henka_test_float_close(adapted,1.f));
+    CHECK(henka_exposure_adapt(&policy,adapted,dim,0.f,&adapted)&&henka_test_float_close(adapted,1.f));
     float partitioned=0.f;
     for(int i=0;i<7;++i)CHECK(henka_exposure_adapt(&policy,partitioned,dim,.1f,&partitioned));
-    CHECK(near(partitioned,2.f));
-    CHECK(henka_exposure_adapt(&policy,partitioned,dim,FLT_MAX,&adapted)&&near(adapted,4.f));
-    CHECK(henka_exposure_adapt(&policy,0,log2f(policy.key_luminance)-100.f,.7f,&adapted)&&near(adapted,8.f));
+    CHECK(henka_test_float_close(partitioned,2.f));
+    CHECK(henka_exposure_adapt(&policy,partitioned,dim,FLT_MAX,&adapted)&&henka_test_float_close(adapted,4.f));
+    CHECK(henka_exposure_adapt(&policy,0,log2f(policy.key_luminance)-100.f,.7f,&adapted)&&henka_test_float_close(adapted,8.f));
     const float manual=-0.f;
     CHECK(henka_exposure_compose_manual(false,manual,NAN,&adapted)&&memcmp(&manual,&adapted,sizeof(manual))==0);
     CHECK(henka_exposure_compose_manual(true,2.f,3.f,&adapted)&&adapted==5.f);

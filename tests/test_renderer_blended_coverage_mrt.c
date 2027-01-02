@@ -186,7 +186,7 @@ static bool unchanged(attachments a,attachments b)
     return memcmp(a.color,b.color,sizeof(a.color))==0&&memcmp(a.motion,b.motion,sizeof(a.motion))==0&&
         a.reactive==b.reactive&&a.roughness==b.roughness&&a.depth==b.depth;
 }
-static bool near(float a,float b){return fabsf(a-b)<.001f;}
+static bool henka_test_float_close(float a,float b){return fabsf(a-b)<.001f;}
 static bool check_case(GLuint program,GLuint alpha_texture,bool particle,int mode,float base_alpha,
     unsigned char texture_alpha,float vertex_alpha,bool texture_on,bool vertex_on,int diagnostic,
     bool expect_unchanged,bool expect_partial,unsigned passes,float seed_reactive,const char* label)
@@ -227,15 +227,15 @@ static bool check_case(GLuint program,GLuint alpha_texture,bool particle,int mod
             expected[3]=expected[3]*(1.f-opacity)+opacity*opacity;
             expected_reactive=roundf(255.f*(expected_reactive*(1.f-opacity)+opacity))/255.f;
         }
-        pass=near(after.color[0],expected[0])&&near(after.color[1],expected[1])&&
-            near(after.color[2],expected[2])&&near(after.color[3],expected[3])&&
-            near(after.motion[0],before.motion[0])&&near(after.motion[1],before.motion[1])&&
+        pass=henka_test_float_close(after.color[0],expected[0])&&henka_test_float_close(after.color[1],expected[1])&&
+            henka_test_float_close(after.color[2],expected[2])&&henka_test_float_close(after.color[3],expected[3])&&
+            henka_test_float_close(after.motion[0],before.motion[0])&&henka_test_float_close(after.motion[1],before.motion[1])&&
             abs((int)after.reactive-(int)roundf(255.f*expected_reactive))<=1&&
             (opacity<1.f/255.f||after.reactive>before.reactive)&&
             after.roughness==before.roughness&&after.depth==before.depth;
     }
-    else pass=near(after.color[0],1.f)&&near(after.color[1],0.f)&&near(after.color[2],0.f)&&
-        near(after.motion[0],.4375f)&&near(after.motion[1],-.25f)&&near(after.depth,.25f);
+    else pass=henka_test_float_close(after.color[0],1.f)&&henka_test_float_close(after.color[1],0.f)&&henka_test_float_close(after.color[2],0.f)&&
+        henka_test_float_close(after.motion[0],.4375f)&&henka_test_float_close(after.motion[1],-.25f)&&henka_test_float_close(after.depth,.25f);
     pass=pass&&glGetError()==GL_NO_ERROR;
     printf("%s color %.4f %.4f %.4f %.4f motion %.4f %.4f reactive %u roughness %u depth %.4f %s\n",
         label,(double)after.color[0],(double)after.color[1],(double)after.color[2],(double)after.color[3],

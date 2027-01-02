@@ -3030,7 +3030,7 @@ static henka_result sandbox3d_sync_editor_transform_proxies(
  * recipe regeneration transaction is implemented. */
 static bool sandbox3d_is_assembly_member(const sandbox3d_state* state,henka_entity entity)
 {
-    henka_scene_document_object object;
+    henka_scene_document_object object={0};
     henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
     return state && state->game_authoring &&
         sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,entity,&id,&object)==HENKA_SUCCESS &&
@@ -3063,7 +3063,7 @@ static henka_result sandbox3d_validate_live_assembly_owners(henka_engine* engine
     for (size_t i=0U;i<count;++i)
     {
         henka_entity entity=HENKA_INVALID_ENTITY;
-        henka_scene_document_object object;
+        henka_scene_document_object object={0};
         henka_result r=sandbox3d_game_authoring_get_object_at(state->game_authoring,i,&entity,&object);
         if (r!=HENKA_SUCCESS) return r;
         if (!sandbox3d_game_authoring_is_assembly_root(state->game_authoring,object.id) &&
@@ -3083,8 +3083,8 @@ static henka_result sandbox3d_validate_live_assembly_owners(henka_engine* engine
              body=state->physics.authoring_bindings[j].body;}
         if (root && object.physics.enabled)
         {
-            henka_physics_body_state actual;
-            henka_transform pose;
+            henka_physics_body_state actual={0};
+            henka_transform pose={0};
             if (body==HENKA_INVALID_PHYSICS_BODY_ID ||
                 henka_physics_body_get_state(state->physics.world,body,&actual)!=HENKA_SUCCESS ||
                 henka_scene_get_entity_world_transform(state->scene,entity,&pose)!=HENKA_SUCCESS ||
@@ -3477,7 +3477,7 @@ static void sandbox3d_report_material_history_binding(
 {
     if (!sandbox3d_automation_input_is_owned()) return;
     henka_asset_metadata metadata = {0};
-    henka_material effective;
+    henka_material effective={0};
     const henka_material_asset* actual = NULL;
     if (henka_scene_get_entity_material(state->scene, binding->entity, &effective) != HENKA_SUCCESS ||
         henka_scene_get_entity_material_asset(state->scene, binding->entity, &actual) != HENKA_SUCCESS ||
@@ -6164,7 +6164,7 @@ static henka_result sandbox3d_publish_scene_candidate(
         for (size_t native_index=0;native_index<authored_count && result==HENKA_SUCCESS;++native_index)
         {
             henka_entity entity=HENKA_INVALID_ENTITY;
-            henka_scene_document_object saved_object;
+            henka_scene_document_object saved_object={0};
             result=sandbox3d_game_authoring_get_object_at(candidate_authoring,native_index,&entity,&saved_object);
             if (result!=HENKA_SUCCESS)
             {
@@ -6216,7 +6216,7 @@ static henka_result sandbox3d_publish_scene_candidate(
                 }
                 if (result==HENKA_SUCCESS && (assembly_root || assembly_source))
                 {
-                    henka_transform pose;
+                    henka_transform pose={0};
                     henka_physics_body_state body_state={0};
                     result=sandbox3d_validate_assembly_owner(candidate_native_objects[candidate_native_count],
                         henka_engine_get_user_data_base_path(engine),&saved_object);
@@ -9711,10 +9711,10 @@ static void sandbox3d_draw_authored_point_overlay(sandbox3d_state* state, henka_
     for (size_t index = 0U; index < count; ++index)
     {
         const henka_entity entity = henka_scene_get_entity_at_index(state->scene, index);
-        henka_scene_document_object object;
+        henka_scene_document_object object={0};
         henka_scene_document_id id = HENKA_INVALID_SCENE_DOCUMENT_ID;
-        henka_transform transform;
-        henka_vec2 p;
+        henka_transform transform={0};
+        henka_vec2 p={0};
         if (!henka_scene_is_entity_visible(state->scene, entity) ||
             henka_scene_is_entity_renderer_enabled(state->scene, entity) ||
             sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,
@@ -20110,7 +20110,7 @@ static henka_result sandbox3d_create_scene_module(henka_engine* engine,sandbox3d
         state->authoring_asset_controller)==NULL;
     if (form->kind==SANDBOX3D_SCENE_MODULE_STAIRS)
     {
-        henka_authoring_stairs_desc desc;
+        henka_authoring_stairs_desc desc={0};
         if(sandbox3d_scene_module_stairs(form,&desc))
             result=sandbox3d_authoring_asset_controller_add_stairs(state->authoring_asset_controller,
                 engine,state->scene,state->authoring_asset_name,&desc,&part_index);
@@ -20118,14 +20118,14 @@ static henka_result sandbox3d_create_scene_module(henka_engine* engine,sandbox3d
     else if (form->kind==SANDBOX3D_SCENE_MODULE_WALL || form->kind==SANDBOX3D_SCENE_MODULE_DOORWAY ||
         form->kind==SANDBOX3D_SCENE_MODULE_WINDOW)
     {
-        henka_authoring_wall_desc desc;
+        henka_authoring_wall_desc desc={0};
         if(sandbox3d_scene_module_wall(form,&desc))
             result=sandbox3d_authoring_asset_controller_add_wall(state->authoring_asset_controller,
                 engine,state->scene,state->authoring_asset_name,&desc,&part_index);
     }
     else if (form->kind==SANDBOX3D_SCENE_MODULE_CURBSIDE)
     {
-        henka_authoring_curbside_desc desc;
+        henka_authoring_curbside_desc desc={0};
         if(sandbox3d_scene_module_curbside(form,&desc))
             result=sandbox3d_authoring_asset_controller_add_curbside(state->authoring_asset_controller,
                 engine,state->scene,state->authoring_asset_name,&desc,&part_index);
@@ -20134,7 +20134,7 @@ static henka_result sandbox3d_create_scene_module(henka_engine* engine,sandbox3d
     {
         henka_system_resources resources={0};
         uint64_t available=0U;
-        sandbox3d_authoring_sweep_desc desc;
+        sandbox3d_authoring_sweep_desc desc={0};
         if(henka_system_resources_query(&resources)!=HENKA_SUCCESS ||
             !henka_system_resources_working_bytes(&resources,0U,&available))
             return HENKA_ERROR_OUT_OF_MEMORY;
@@ -21937,7 +21937,7 @@ static bool sandbox3d_frame_whole_object_in_aperture(sandbox3d_state* state,henk
             sandbox3d_modeling_toolbar_has_editable_selection(state),state->modeling_toolbar.options_expanded,
             sandbox3d_get_editor_ui_scale_percent(state));
         if(!henka_viewport_is_valid(usable))return false;
-        sandbox3d_view_compass_layout compass;
+        sandbox3d_view_compass_layout compass={0};
         if(state->authoring_object==NULL && sandbox3d_view_compass_compute_layout(
             usable,&state->compass_preferences,&compass))
         {
@@ -21947,7 +21947,7 @@ static bool sandbox3d_frame_whole_object_in_aperture(sandbox3d_state* state,henk
             const float ring=compass.radius*1.17f+3.0f*compass.scale;
             float left=compass.center.x-ring, right=compass.center.x+ring;
             float top=compass.center.y-ring, bottom=compass.center.y+ring;
-            sandbox3d_view_compass_marker markers[SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT];
+            sandbox3d_view_compass_marker markers[SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT]={0};
             if(sandbox3d_view_compass_build_axis_markers(&state->camera,&compass,markers))
                 for(size_t i=0U;i<SANDBOX3D_VIEW_COMPASS_AXIS_VIEW_COUNT;++i)
                 {
@@ -23956,8 +23956,8 @@ static bool sandbox3d_transform_subtree_contains(
 static henka_result sandbox3d_sync_one_editor_transform_proxy(
     sandbox3d_state* state, henka_entity root, henka_physics_body_id body)
 {
-    henka_physics_body_state current;
-    henka_transform world;
+    henka_physics_body_state current={0};
+    henka_transform world={0};
     if (body == HENKA_INVALID_PHYSICS_BODY_ID) return HENKA_SUCCESS;
     if (henka_physics_body_get_state(state->physics.world, body, &current) != HENKA_SUCCESS)
         return HENKA_ERROR_INVALID_STATE;
@@ -23972,7 +23972,7 @@ static henka_result sandbox3d_sync_one_editor_transform_proxy(
     henka_result result=henka_physics_body_sync_from_scene(state->physics.world,body,true);
     if (result==HENKA_SUCCESS && sandbox3d_is_assembly_member(state,current.linked_entity))
     {
-        henka_physics_body_state verified;
+        henka_physics_body_state verified={0};
         result=henka_physics_body_get_state(state->physics.world,body,&verified);
         if (result==HENKA_SUCCESS &&
             (!sandbox3d_object_world_pose_equal(verified.transform,world) ||
@@ -24013,7 +24013,7 @@ static henka_result sandbox3d_begin_object_transform(
     sandbox3d_state* state, henka_entity entity, sandbox3d_object_transform_owner owner)
 {
     sandbox3d_object_transform_draft draft = {0};
-    henka_scene_document_object object;
+    henka_scene_document_object object={0};
     if (state == NULL || state->scene == NULL || entity == HENKA_INVALID_ENTITY ||
         owner == SANDBOX3D_OBJECT_TRANSFORM_NONE ||
         state->object_transform_draft.owner != SANDBOX3D_OBJECT_TRANSFORM_NONE ||
@@ -24041,7 +24041,7 @@ static henka_result sandbox3d_begin_object_transform(
 static bool sandbox3d_object_transform_draft_current(
     const sandbox3d_state* state, const sandbox3d_object_transform_draft* draft)
 {
-    henka_transform world;
+    henka_transform world={0};
     if (draft->owner == SANDBOX3D_OBJECT_TRANSFORM_NONE ||
         state->scene != draft->scene || state->game_authoring != draft->authoring ||
         !henka_scene_is_entity_valid(state->scene, draft->entity) ||
@@ -24050,8 +24050,8 @@ static bool sandbox3d_object_transform_draft_current(
         return false;
     if (draft->document_id != HENKA_INVALID_SCENE_DOCUMENT_ID)
     {
-        henka_scene_document_id id;
-        henka_scene_document_object object;
+        henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
+        henka_scene_document_object object={0};
         if (sandbox3d_game_authoring_get_object_for_entity(
                 draft->authoring, draft->entity, &id, &object) != HENKA_SUCCESS ||
             id != draft->document_id)
@@ -24086,8 +24086,8 @@ static henka_result sandbox3d_finish_object_transform(
     sandbox3d_state* state, sandbox3d_object_transform_owner owner, bool commit)
 {
     const sandbox3d_object_transform_draft draft = state->object_transform_draft;
-    henka_scene_document_object object;
-    henka_scene_document_id id;
+    henka_scene_document_object object={0};
+    henka_scene_document_id id=HENKA_INVALID_SCENE_DOCUMENT_ID;
     henka_result result;
     if (draft.owner != owner) return HENKA_ERROR_INVALID_STATE;
     state->object_transform_draft = (sandbox3d_object_transform_draft){0};
@@ -28602,7 +28602,7 @@ static float sandbox3d_scene_palette_requested_content_height(
     const sandbox3d_state* state, float panel_width)
 {
     const float content = state->editor_ui.scene_objects_actions_content_height;
-    sandbox3d_scene_palette_header header;
+    sandbox3d_scene_palette_header header={0};
     if (content > 0.0f && sandbox3d_scene_palette_header_layout(state->ui,
             (henka_ui_rect){0.0f, 0.0f, panel_width - 40.0f, 1000.0f},
             0.0f, &header) == HENKA_SUCCESS)
@@ -28729,7 +28729,7 @@ static henka_ui_rect sandbox3d_panel_content_bounds(
         {
             return bounds;
         }
-        sandbox3d_scene_palette_header header;
+        sandbox3d_scene_palette_header header={0};
         return sandbox3d_scene_palette_header_layout(state->ui,
             scene_layout.actions_viewport, 0.0f, &header) == HENKA_SUCCESS
             ? header.actions_viewport : scene_layout.actions_viewport;
@@ -31276,7 +31276,7 @@ static bool sandbox3d_selected_assembly_pair(const sandbox3d_state* state,
     const size_t count=sandbox3d_game_authoring_get_object_count(state->game_authoring);
     for(size_t i=0U;i<count;++i)
     {
-        henka_entity entity;henka_scene_document_object object;
+        henka_entity entity=HENKA_INVALID_ENTITY;henka_scene_document_object object={0};
         if(sandbox3d_game_authoring_get_object_at(state->game_authoring,i,&entity,&object)!=HENKA_SUCCESS) return false;
         if(!henka_action_is_selected(state->actions,entity)) continue;
         if(*second || object.parent_id || object.source.kind!=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH ||
@@ -31317,7 +31317,7 @@ static henka_result sandbox3d_assembly_editor_admit_replacement(henka_engine* en
     {
         sandbox3d_authoring_object* owner=state->authoring_objects[i];
         if(!owner) continue;
-        henka_scene_document_id id=0;henka_scene_document_object object;
+        henka_scene_document_id id=0;henka_scene_document_object object={0};
         if(sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,
             sandbox3d_authoring_object_get_entity(owner),&id,&object)!=HENKA_SUCCESS)
             return HENKA_ERROR_INVALID_STATE;
@@ -31362,18 +31362,18 @@ static void sandbox3d_process_assembly_editor_command(henka_engine* engine,sandb
         {
             for(size_t i=0U;i<sandbox3d_game_authoring_get_object_count(candidate);++i)
             {
-                henka_entity ignored;henka_scene_document_object o;
+                henka_entity ignored=HENKA_INVALID_ENTITY;henka_scene_document_object o={0};
                 if(sandbox3d_game_authoring_get_object_at(candidate,i,&ignored,&o)==HENKA_SUCCESS &&
                     sandbox3d_game_authoring_is_assembly_root(candidate,o.id) &&
                     !sandbox3d_game_authoring_is_assembly_root(owner,o.id)) {focus=o.id;break;}
             }
-            henka_entity ignored;
+            henka_entity ignored=HENKA_INVALID_ENTITY;
             if(sandbox3d_game_authoring_get_entity_for_document_id(candidate,focus,&ignored)!=HENKA_SUCCESS)
             {
-                henka_scene_document_id sibling;
+                henka_scene_document_id sibling=HENKA_INVALID_SCENE_DOCUMENT_ID;
                 if(!sandbox3d_game_authoring_get_assembly_children(owner,focus,&focus,&sibling))
                 {
-                    henka_scene_document_object o;
+                    henka_scene_document_object o={0};
                     if(sandbox3d_game_authoring_get_object_at(candidate,0U,&ignored,&o)==HENKA_SUCCESS) focus=o.id;
                 }
             }
@@ -31394,7 +31394,7 @@ static void sandbox3d_process_assembly_editor_command(henka_engine* engine,sandb
     sandbox3d_game_authoring_destroy(candidate);henka_scene_destroy(scene);
     if(r==HENKA_SUCCESS)
     {
-        henka_entity entity;
+        henka_entity entity=HENKA_INVALID_ENTITY;
         if(sandbox3d_game_authoring_get_entity_for_document_id(state->game_authoring,focus,&entity)==HENKA_SUCCESS)
             sandbox3d_select_entity(state,entity);
     }
@@ -31725,7 +31725,7 @@ static void sandbox3d_draw_scene_objects_panel(
     henka_scene_document_id join_first=0,join_second=0,detach_root=0;
     const bool can_join=sandbox3d_selected_assembly_pair(state,&join_first,&join_second);
     const henka_entity selected_assembly_entity=sandbox3d_get_real_selected_entity(state);
-    henka_scene_document_object selected_assembly_object;
+    henka_scene_document_object selected_assembly_object={0};
     const bool can_detach=!sandbox3d_game_authoring_is_play_locked(state->game_authoring) &&
         sandbox3d_game_authoring_get_object_for_entity(state->game_authoring,selected_assembly_entity,&detach_root,&selected_assembly_object)==HENKA_SUCCESS &&
         sandbox3d_game_authoring_is_assembly_root(state->game_authoring,detach_root);
@@ -36204,7 +36204,7 @@ static bool sandbox3d_has_neutral_glass_history(const sandbox3d_material_editor_
 static void sandbox3d_draw_neutral_glass_history(
     sandbox3d_state* state, sandbox3d_material_editor_binding* binding, henka_ui_rect bounds)
 {
-    henka_ui_rect row;
+    henka_ui_rect row={0};
     if (!sandbox3d_details_flow_next_row(state, bounds, 28.0f, 1U, &row) || row.width < 194.0f)
         return;
     row.width = fminf(row.width, 258.0f);
@@ -36216,12 +36216,11 @@ static void sandbox3d_draw_neutral_glass_history(
         &state->neutral_glass_control_reports[3], binding->entity, row, signature))
         fprintf(stderr, "HENKA_AUTOMATION_DIAGNOSTIC neutral_glass_history undo_x=%.1f redo_x=%.1f y=%.1f w=%.1f h=24.0 undo=%zu redo=%zu\n",
             undo.x, redo.x, undo.y, undo.width, binding->undo_count, binding->redo_count);
-    henka_result result;
     if (binding->undo_count != 0U)
     {
         if (sandbox3d_neutral_glass_button(state, "glass_material_undo", undo, "Undo Material"))
         {
-            result = sandbox3d_material_history_undo(state, binding);
+            const henka_result result = sandbox3d_material_history_undo(state, binding);
             sandbox3d_set_statusf(state, result != HENKA_SUCCESS, false,
                 "Material Undo: %s.", henka_result_to_string(result));
         }
@@ -36231,7 +36230,7 @@ static void sandbox3d_draw_neutral_glass_history(
     {
         if (sandbox3d_neutral_glass_button(state, "glass_material_redo", redo, "Redo Material"))
         {
-            result = sandbox3d_material_history_redo(state, binding);
+            const henka_result result = sandbox3d_material_history_redo(state, binding);
             sandbox3d_set_statusf(state, result != HENKA_SUCCESS, false,
                 "Material Redo: %s.", henka_result_to_string(result));
         }
@@ -36243,7 +36242,7 @@ static void sandbox3d_draw_neutral_thin_glass_controls(
     sandbox3d_state* state, sandbox3d_material_editor_binding* binding,
     henka_ui_rect bounds, bool glass)
 {
-    henka_ui_rect row;
+    henka_ui_rect row={0};
     if (!glass)
     {
         if (sandbox3d_details_flow_next_row(state, bounds, 28.0f, 1U, &row))
@@ -36348,7 +36347,7 @@ static void sandbox3d_draw_object_details_panel(
     henka_transform transform;
     henka_ui_flow_desc flow_desc;
     henka_ui_rect panel_bounds;
-    henka_ui_rect row;
+    henka_ui_rect row={0};
     sandbox3d_editor_details_scene_actions_layout scene_actions_layout = {0};
     bool scene_document_controls_visible;
     unsigned char details_display_order[SANDBOX3D_EDITOR_DETAILS_GROUP_COUNT];
@@ -36358,7 +36357,7 @@ static void sandbox3d_draw_object_details_panel(
     size_t detail_line_count;
     bool prioritize_authoring_group;
     bool authored_object_available;
-    bool glass_editable;
+    bool glass_editable=false;
     bool bevel_controls_prioritized;
     bool stop_play_requested;
     bool transform_pending_edits_refreshed;

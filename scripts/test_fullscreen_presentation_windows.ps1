@@ -11,11 +11,21 @@ if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
     throw "Renderer source was not found: $sourcePath"
 }
 
-$source = Get-Content -LiteralPath $sourcePath -Raw
+$renderer = Get-Content -LiteralPath $sourcePath -Raw
+$presentationPath = Join-Path ([System.IO.Path]::GetFullPath($RepositoryRoot)) "engine\src\renderer\renderer_presentation_shader.h"
+if (-not (Test-Path -LiteralPath $presentationPath -PathType Leaf)) {
+    throw "Presentation shader source was not found: $presentationPath"
+}
+if ($renderer -notmatch '#include "renderer_presentation_shader\.h"' -or
+    $renderer -notmatch 'henka_compile_program_from_source_parts\(henka_presentation_tone_vertex,\s*henka_presentation_tone_fragment') {
+    throw "Renderer does not compile the canonical presentation shader."
+}
+$source = Get-Content -LiteralPath $presentationPath -Raw
 if ($source -notmatch 'uv\s*=\s*p\s*;') {
     throw "Fullscreen presentation vertex source does not use the full p-domain mapping."
 }
-if ($source -match 'uv\s*=\s*p\s*\*\s*0\.5\s*;') {
+if ($source -match 'uv\s*=\s*p\s*\*\s*0\.5\s*;' -or
+    $renderer -match 'uv\s*=\s*p\s*\*\s*0\.5\s*;') {
     throw "Fullscreen presentation regressed to the half-domain UV mapping."
 }
 
