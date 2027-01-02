@@ -21,6 +21,7 @@ limitations before relying on a workflow in a project.
 | Task | Documentation |
 | --- | --- |
 | Native mesh creation, editing, topology, UVs, and sculpting | [Authoring mesh](authoring-mesh.md), [component identities](authoring-component-identities.md), [mesh combine validation](mesh-combine-validation.md) |
+| Build with editable modular objects | [Modular native authoring](modular-authoring.md), [wall and opening modules](architecture-wall-authoring.md), [curbside modules](curbside-authoring.md) |
 | Import models, textures, or materials | [Model loading](model-loading.md), [showcase asset provenance](showcase-assets.md) |
 | Create characters | [Character authoring](character-authoring.md), [character creation scope](adult-only-character-creation.md) |
 | Author a scene or manage Play | [Scene authoring architecture](scene-authoring-architecture.md), [editor controls](editor-controls.md) |

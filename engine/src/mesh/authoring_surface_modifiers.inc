@@ -565,8 +565,21 @@ static henka_result surface_solidify(const henka_authoring_mesh* source,
         {r=HENKA_ERROR_INVALID_STATE;break;}
         const henka_authoring_vertex_id quad[4]={y,x,a.vertices[e->endpoints[0]].generated,
             a.vertices[e->endpoints[1]].generated};
-        const henka_vec2 uv[4]={{1,0},{0,0},{0,1},{1,1}};
-        r=surface_add_quad(target,quad,uv,henka_authoring_mesh_get_face(source,face)->material_region,false,&added);
+        const henka_authoring_face* boundary_face=henka_authoring_mesh_get_face(source,face);
+        const size_t first=e->corners[0][0]-a.faces[e->faces[0]].start;
+        const size_t second=e->corners[0][1]-a.faces[e->faces[0]].start;
+        if (!boundary_face || first>=boundary_face->corner_count ||
+            second>=boundary_face->corner_count ||
+            boundary_face->vertices[first]!=x || boundary_face->vertices[second]!=y)
+        {r=HENKA_ERROR_INVALID_STATE;break;}
+        /* The strip begins with y,x, opposite to the original boundary
+         * winding. Reuse extrusion's measured edge-density chart and
+         * rounded-storage guards, rather than mapping every wall to 1x1. */
+        henka_vec2 uv[4];
+        r=henka_authoring_mesh_wall_uvs_internal(target,quad,boundary_face->uvs[second],
+            boundary_face->uvs[first],uv);
+        if (r==HENKA_SUCCESS)
+            r=surface_add_quad(target,quad,uv,boundary_face->material_region,false,&added);
         if (r!=HENKA_SUCCESS) break;
         const henka_authoring_face* side=henka_authoring_mesh_get_face(target,added);
         for (size_t k=0;k<4U && r==HENKA_SUCCESS;++k)

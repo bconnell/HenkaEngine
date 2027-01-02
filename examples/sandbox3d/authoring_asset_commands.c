@@ -60,7 +60,7 @@ static henka_result sandbox3d_authoring_asset_commands_add_part(
     const char* asset_name,
     sandbox3d_authoring_asset_ui_action action,
     const char* part_prefix,
-    const sandbox3d_authoring_profile_desc* profile,
+    const sandbox3d_authoring_asset_ui_request* specialized,
     size_t* out_part_index)
 {
     sandbox3d_authoring_asset_ui_request request;
@@ -75,8 +75,9 @@ static henka_result sandbox3d_authoring_asset_commands_add_part(
         !sandbox3d_authoring_asset_document_name_is_valid(asset_name) ||
         part_prefix == NULL ||
         part_prefix[0] == '\0' || out_part_index == NULL ||
-        ((!sandbox3d_authoring_asset_commands_is_primitive_action(action) || profile!=NULL) &&
-         !(action==SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE && profile!=NULL)))
+        (specialized == NULL && !sandbox3d_authoring_asset_commands_is_primitive_action(action)) ||
+        (specialized != NULL && (sandbox3d_authoring_asset_commands_is_primitive_action(action) ||
+            specialized->action != action)))
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
@@ -126,11 +127,10 @@ static henka_result sandbox3d_authoring_asset_commands_add_part(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
 
-    memset(&request, 0, sizeof(request));
+    request = specialized != NULL ? *specialized : (sandbox3d_authoring_asset_ui_request){0};
     request.action = action;
     request.name = part_name;
     request.history_steps = 0U;
-    request.profile=profile;
     request.primitive.width = 1.0f;
     request.primitive.height = 1.0f;
     request.primitive.depth = 1.0f;
@@ -203,8 +203,50 @@ henka_result sandbox3d_authoring_asset_commands_add_profile(
     sandbox3d_authoring_asset_ui* ui,henka_engine* engine,henka_scene* scene,
     const char* asset_name,const sandbox3d_authoring_profile_desc* profile,size_t* out_part_index)
 {
+    const sandbox3d_authoring_asset_ui_request request = {
+        .action = SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE, .profile = profile};
     return sandbox3d_authoring_asset_commands_add_part(ui,engine,scene,asset_name,
-        SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE,"profile",profile,out_part_index);
+        request.action,"profile",&request,out_part_index);
+}
+
+henka_result sandbox3d_authoring_asset_commands_add_stairs(
+    sandbox3d_authoring_asset_ui* ui,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_stairs_desc* desc,size_t* out_part_index)
+{
+    const sandbox3d_authoring_asset_ui_request request = {
+        .action = SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_STAIRS, .stairs = desc};
+    return sandbox3d_authoring_asset_commands_add_part(ui,engine,scene,asset_name,
+        request.action,"stairs",&request,out_part_index);
+}
+
+henka_result sandbox3d_authoring_asset_commands_add_wall(
+    sandbox3d_authoring_asset_ui* ui,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_wall_desc* desc,size_t* out_part_index)
+{
+    const sandbox3d_authoring_asset_ui_request request = {
+        .action = SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_WALL, .wall = desc};
+    return sandbox3d_authoring_asset_commands_add_part(ui,engine,scene,asset_name,
+        request.action,"wall",&request,out_part_index);
+}
+
+henka_result sandbox3d_authoring_asset_commands_add_sweep(
+    sandbox3d_authoring_asset_ui* ui,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const sandbox3d_authoring_sweep_desc* desc,size_t* out_part_index)
+{
+    const sandbox3d_authoring_asset_ui_request request = {
+        .action = SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_SWEEP, .sweep = desc};
+    return sandbox3d_authoring_asset_commands_add_part(ui,engine,scene,asset_name,
+        request.action,"sweep",&request,out_part_index);
+}
+
+henka_result sandbox3d_authoring_asset_commands_add_curbside(
+    sandbox3d_authoring_asset_ui* ui,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_curbside_desc* desc,size_t* out_part_index)
+{
+    const sandbox3d_authoring_asset_ui_request request = {
+        .action = SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CURBSIDE, .curbside = desc};
+    return sandbox3d_authoring_asset_commands_add_part(ui,engine,scene,asset_name,
+        request.action,"curbside",&request,out_part_index);
 }
 
 henka_result sandbox3d_authoring_asset_commands_save(

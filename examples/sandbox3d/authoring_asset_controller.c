@@ -139,6 +139,42 @@ henka_result sandbox3d_authoring_asset_controller_add_profile(
         asset_name,profile,out_part_index);
 }
 
+henka_result sandbox3d_authoring_asset_controller_add_stairs(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_stairs_desc* desc,size_t* out_part_index)
+{
+    if (!controller) return HENKA_ERROR_INVALID_ARGUMENT;
+    return sandbox3d_authoring_asset_commands_add_stairs(&controller->ui,engine,scene,
+        asset_name,desc,out_part_index);
+}
+
+henka_result sandbox3d_authoring_asset_controller_add_wall(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_wall_desc* desc,size_t* out_part_index)
+{
+    if (!controller) return HENKA_ERROR_INVALID_ARGUMENT;
+    return sandbox3d_authoring_asset_commands_add_wall(&controller->ui,engine,scene,
+        asset_name,desc,out_part_index);
+}
+
+henka_result sandbox3d_authoring_asset_controller_add_sweep(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const sandbox3d_authoring_sweep_desc* desc,size_t* out_part_index)
+{
+    if (!controller) return HENKA_ERROR_INVALID_ARGUMENT;
+    return sandbox3d_authoring_asset_commands_add_sweep(&controller->ui,engine,scene,
+        asset_name,desc,out_part_index);
+}
+
+henka_result sandbox3d_authoring_asset_controller_add_curbside(
+    sandbox3d_authoring_asset_controller* controller,henka_engine* engine,henka_scene* scene,
+    const char* asset_name,const henka_authoring_curbside_desc* desc,size_t* out_part_index)
+{
+    if (!controller) return HENKA_ERROR_INVALID_ARGUMENT;
+    return sandbox3d_authoring_asset_commands_add_curbside(&controller->ui,engine,scene,
+        asset_name,desc,out_part_index);
+}
+
 henka_result sandbox3d_authoring_asset_controller_save(
     sandbox3d_authoring_asset_controller* controller,
     henka_engine* engine)

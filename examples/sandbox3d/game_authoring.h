@@ -127,6 +127,13 @@ henka_result sandbox3d_game_authoring_register_entity(
     sandbox3d_game_authoring* authoring,
     henka_entity entity,
     henka_scene_document_id* out_document_id);
+/* Creates a canonical source-less spatial Audio authoring point.  The
+ * empty clip is disabled until the user chooses a valid project-relative
+ * path; no render mesh, collision body or runtime voice is fabricated.
+ * The live scene and document receive one ordinary entity or neither. */
+henka_result sandbox3d_game_authoring_create_audio_emitter(
+    sandbox3d_game_authoring* authoring, henka_transform transform,
+    henka_entity* out_entity, henka_scene_document_id* out_document_id);
 /* Registers a newly-created ordinary authored duplicate. Prefab instance
  * members are rejected until the coordinator has explicit instance-duplication
  * semantics, so a clone cannot silently lose its prefab provenance. */

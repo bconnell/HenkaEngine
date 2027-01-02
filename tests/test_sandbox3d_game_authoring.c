@@ -2827,6 +2827,124 @@ static bool test_write_audio_fixture(const char* path)
     return success;
 }
 
+/* The palette creates a real source-less, non-rendering authoring point.
+ * Prove its ownership/failure path, cold materialization and actual Play
+ * mixer output through the same coordinator the editor invokes. */
+static bool test_native_audio_emitter_creation(void)
+{
+    const size_t baseline = henka_memory_get_allocation_count();
+    henka_scene* scene = NULL;
+    sandbox3d_game_authoring* authoring = NULL;
+    henka_scene* cold_scene = NULL;
+    sandbox3d_game_authoring* cold = NULL;
+    henka_audio_system* mixer = NULL;
+    henka_scene_document_object object;
+    henka_scene_document_id id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_scene_document_id read_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_entity entity = HENKA_INVALID_ENTITY, cold_entity = HENKA_INVALID_ENTITY;
+    henka_mesh* mesh = NULL;
+    henka_transform transform = henka_transform_identity();
+    henka_transform restored_transform;
+    char root[96], scene_path[128], clip_path[128], manifest_path[128];
+    size_t failures = 0U;
+    bool reached_success = false, success = false, root_owned = false;
+    float samples[128] = {0};
+    float magnitude = 0.0f;
+#define AUDIO_POINT_CHECK(predicate) do { if (!(predicate)) { \
+    fprintf(stderr, "audio point assertion failed: %s (line %d)\n", #predicate, __LINE__); goto done; } } while (0)
+    transform.position = (henka_vec3){0.25f, 1.0f, -0.5f};
+    /* Isolated allocator budgets prevent prior successful reservations from
+     * masking a failing creation boundary. */
+    for (size_t budget = 0U; budget < 128U; ++budget)
+    {
+        AUDIO_POINT_CHECK(henka_scene_create(&scene) == HENKA_SUCCESS);
+        AUDIO_POINT_CHECK(sandbox3d_game_authoring_create(scene, "", &authoring) == HENKA_SUCCESS);
+        henka_memory_test_fail_after(budget);
+        const henka_result result = sandbox3d_game_authoring_create_audio_emitter(
+            authoring, transform, &entity, &id);
+        henka_memory_test_disable_failures();
+        if (result == HENKA_SUCCESS)
+        {
+            AUDIO_POINT_CHECK(henka_scene_get_entity_count(scene) == 1U &&
+                sandbox3d_game_authoring_get_object_count(authoring) == 1U);
+            reached_success = true;
+        }
+        else
+        {
+            AUDIO_POINT_CHECK(entity == HENKA_INVALID_ENTITY &&
+                id == HENKA_INVALID_SCENE_DOCUMENT_ID &&
+                henka_scene_get_entity_count(scene) == 0U &&
+                sandbox3d_game_authoring_get_object_count(authoring) == 0U);
+            ++failures;
+        }
+        sandbox3d_game_authoring_destroy(authoring); authoring = NULL;
+        henka_scene_destroy(scene); scene = NULL;
+        AUDIO_POINT_CHECK(henka_memory_get_allocation_count() == baseline);
+        if (reached_success) break;
+    }
+    AUDIO_POINT_CHECK(reached_success && failures > 0U);
+    (void)snprintf(root,sizeof(root),"native_audio_point_%d",(int)sandbox3d_test_process_id());
+    (void)snprintf(scene_path,sizeof(scene_path),"%s/audio_point.hscene",root);
+    (void)snprintf(clip_path,sizeof(clip_path),"%s/point.wav",root);
+    (void)snprintf(manifest_path,sizeof(manifest_path),"%s/henka.project",root);
+    AUDIO_POINT_CHECK(sandbox3d_test_make_directory(root) == 0);
+    root_owned = true;
+    AUDIO_POINT_CHECK(henka_scene_create(&scene) == HENKA_SUCCESS);
+    const henka_camera camera = henka_camera_create_perspective(
+        60.0f * HENKA_DEG_TO_RAD, 16.0f / 9.0f, 0.1f, 100.0f);
+    AUDIO_POINT_CHECK(henka_scene_set_camera(scene,&camera) == HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_create(scene,"audio_point.hscene",&authoring) == HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_create_audio_emitter(authoring,transform,&entity,&id) == HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_get_object_for_entity(authoring,entity,&read_id,&object) == HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(id == read_id && id != HENKA_INVALID_SCENE_DOCUMENT_ID &&
+        strcmp(object.name,"Audio Emitter")==0 && object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_NONE &&
+        !object.renderer.enabled && object.visible && !object.physics.enabled && !object.interaction.enabled &&
+        !object.audio.enabled && object.audio.clip_path[0]=='\0' && object.audio.spatial &&
+        henka_scene_get_entity_mesh(scene,entity,&mesh)==HENKA_SUCCESS && mesh==NULL);
+    AUDIO_POINT_CHECK(test_write_audio_fixture(clip_path));
+    object.audio.enabled=true; object.audio.looping=true; object.audio.gain=0.5f;
+    (void)snprintf(object.audio.clip_path,sizeof(object.audio.clip_path),"point.wav");
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_update_object_for_entity(authoring,entity,&object)==HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_save(authoring,root)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(authoring); authoring=NULL;
+    henka_scene_destroy(scene); scene=NULL;
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_open_scene(root,"audio_point.hscene",&cold_scene,&cold)==HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_get_entity_for_document_id(cold,id,&cold_entity)==HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_get_object_for_entity(cold,cold_entity,&read_id,&object)==HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(read_id==id && object.source.kind==HENKA_SCENE_DOCUMENT_SOURCE_NONE && !object.renderer.enabled &&
+        object.audio.enabled && object.audio.looping && object.audio.spatial && object.audio.gain==0.5f &&
+        strcmp(object.audio.clip_path,"point.wav")==0 && !object.physics.enabled &&
+        henka_scene_get_entity_world_transform(cold_scene,cold_entity,&restored_transform)==HENKA_SUCCESS &&
+        restored_transform.position.x==transform.position.x && restored_transform.position.y==transform.position.y &&
+        restored_transform.position.z==transform.position.z);
+    AUDIO_POINT_CHECK(henka_audio_system_create(&(henka_audio_system_config){0U},&mixer)==HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_set_audio_system(cold,mixer)==HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_start_play(cold)==HENKA_SUCCESS);
+    AUDIO_POINT_CHECK(henka_audio_system_get_active_voice_count(mixer)==1U);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_create_audio_emitter(cold,transform,&entity,&read_id)==HENKA_ERROR_INVALID_STATE &&
+        entity==HENKA_INVALID_ENTITY && read_id==HENKA_INVALID_SCENE_DOCUMENT_ID);
+    AUDIO_POINT_CHECK(henka_audio_system_mix(mixer,samples,64U)==HENKA_SUCCESS);
+    for (size_t i=0U;i<sizeof(samples)/sizeof(samples[0]);++i) magnitude+=fabsf(samples[i]);
+    AUDIO_POINT_CHECK(magnitude>0.01f);
+    AUDIO_POINT_CHECK(sandbox3d_game_authoring_stop_play(cold)==HENKA_SUCCESS &&
+        henka_audio_system_get_active_voice_count(mixer)==0U &&
+        sandbox3d_game_authoring_set_audio_system(cold,NULL)==HENKA_SUCCESS);
+    printf("NATIVE_AUDIO_POINT rollback_failures=%zu cold_document=%llu mixed_abs_sum=%.6f\n",failures,(unsigned long long)id,(double)magnitude);
+    success=true;
+done:
+    henka_memory_test_disable_failures();
+    sandbox3d_game_authoring_destroy(cold); henka_scene_destroy(cold_scene);
+    sandbox3d_game_authoring_destroy(authoring); henka_scene_destroy(scene);
+    henka_audio_system_destroy(mixer);
+    if(root_owned)
+    {
+        (void)remove(scene_path);(void)remove(clip_path);(void)remove(manifest_path);
+        (void)sandbox3d_test_remove_directory(root);
+    }
+    return success && henka_memory_get_allocation_count()==baseline;
+#undef AUDIO_POINT_CHECK
+}
+
 static bool test_inline_material_capture_is_complete(void)
 {
     henka_scene* scene = NULL;
@@ -5905,6 +6023,7 @@ done:
 
 int main(void)
 {
+    if(!test_native_audio_emitter_creation())return 1;
     if(!test_large_game_authoring_inventory())return 1;
     const char* relative_path = "build/test_tmp/game_authoring_slice.hscene";
     const char* audio_path = "build/test_tmp/game_authoring_audio.wav";

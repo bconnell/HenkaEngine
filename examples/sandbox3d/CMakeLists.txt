@@ -35,6 +35,8 @@ add_executable(henka_sandbox3d
     workspace_tools.c
     workspace_persistence.c
     editor_layout.c
+    scene_object_palette.c
+    scene_module_form.c
     editor_scale_control.c
     editor_utility_settings_layout.c
     editor_scale_transaction.c

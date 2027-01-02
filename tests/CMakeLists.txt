@@ -728,6 +728,14 @@ henka_enable_project_warnings(henka_weather_temporal_history_tests)
 add_test(NAME henka_weather_temporal_history_tests COMMAND henka_weather_temporal_history_tests)
 set_tests_properties(henka_weather_temporal_history_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 
+# Native opaque weather occlusion even when valid perspective depth is near one.
+add_executable(henka_weather_depth_occlusion_tests test_weather_depth_occlusion.c)
+target_include_directories(henka_weather_depth_occlusion_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_weather_depth_occlusion_tests PRIVATE henka)
+henka_enable_project_warnings(henka_weather_depth_occlusion_tests)
+add_test(NAME henka_weather_depth_occlusion_tests COMMAND henka_weather_depth_occlusion_tests)
+set_tests_properties(henka_weather_depth_occlusion_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
 # Compare settled temporal edge reconstruction with its current-only
 # control and an independently rendered higher-resolution reference.
 add_executable(henka_temporal_edge_quality_tests test_temporal_edge_quality.c)
@@ -745,6 +753,21 @@ target_link_libraries(henka_bloom_radiance_tests PRIVATE henka)
 henka_enable_project_warnings(henka_bloom_radiance_tests)
 add_test(NAME henka_bloom_radiance_tests COMMAND henka_bloom_radiance_tests)
 set_tests_properties(henka_bloom_radiance_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+# Execute production HDR extraction against independent area-integrated
+# pixels and the continuous soft-knee response.
+add_executable(henka_bloom_extraction_tests test_bloom_extraction.c)
+target_include_directories(henka_bloom_extraction_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" ${SDL3_SOURCE_DIR}/include)
+target_link_libraries(henka_bloom_extraction_tests PRIVATE henka)
+if(WIN32)
+    target_link_libraries(henka_bloom_extraction_tests PRIVATE opengl32)
+else()
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(henka_bloom_extraction_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_bloom_extraction_tests)
+add_test(NAME henka_bloom_extraction_tests COMMAND henka_bloom_extraction_tests)
+set_tests_properties(henka_bloom_extraction_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 
 add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/document_transition.c
@@ -1278,6 +1301,11 @@ henka_enable_project_warnings(henka_authoring_mesh_tests)
 
 add_test(NAME henka_authoring_mesh_tests COMMAND henka_authoring_mesh_tests)
 
+add_executable(henka_authoring_sweep_tests test_authoring_sweep.c)
+target_link_libraries(henka_authoring_sweep_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_sweep_tests)
+add_test(NAME henka_authoring_sweep_tests COMMAND henka_authoring_sweep_tests)
+
 add_executable(henka_authoring_morph_tests test_authoring_morph.c)
 target_link_libraries(henka_authoring_morph_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_authoring_morph_tests)
@@ -1296,6 +1324,11 @@ target_link_libraries(henka_authoring_production_primitives_tests PRIVATE henka_
 henka_enable_project_warnings(henka_authoring_production_primitives_tests)
 add_test(NAME henka_authoring_production_primitives_tests
     COMMAND henka_authoring_production_primitives_tests)
+
+add_executable(henka_authoring_stairs_tests test_authoring_stairs.c)
+target_link_libraries(henka_authoring_stairs_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_stairs_tests)
+add_test(NAME henka_authoring_stairs_tests COMMAND henka_authoring_stairs_tests)
 
 # Object actions are client-owned (engine/src/core/action.c in henka).
 # The renderer-free runtime deliberately does not export these functions.
@@ -1330,6 +1363,11 @@ add_executable(henka_authoring_uv_auto_tests test_authoring_uv_auto.c)
 target_link_libraries(henka_authoring_uv_auto_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_authoring_uv_auto_tests)
 add_test(NAME henka_authoring_uv_auto_tests COMMAND henka_authoring_uv_auto_tests)
+
+add_executable(henka_authoring_architecture_tests test_authoring_architecture.c)
+target_link_libraries(henka_authoring_architecture_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_authoring_architecture_tests)
+add_test(NAME henka_authoring_architecture_tests COMMAND henka_authoring_architecture_tests)
 
 add_executable(henka_authoring_topology_tests
     test_authoring_topology.c
@@ -1815,6 +1853,9 @@ add_executable(henka_tests
     ../examples/sandbox3d/workspace_tools.c
     ../examples/sandbox3d/workspace_persistence.c
     ../examples/sandbox3d/editor_layout.c
+    ../examples/sandbox3d/scene_object_palette.c
+    ../examples/sandbox3d/scene_module_form.c
+    ../examples/sandbox3d/editor_numeric_fields.c
     ../examples/sandbox3d/transform_inspector.c
     ../examples/sandbox3d/editor_scale_control.c
     ../examples/sandbox3d/editor_utility_settings_layout.c
@@ -2511,6 +2552,14 @@ add_executable(henka_authoring_vegetation_tests test_authoring_vegetation.c)
 target_link_libraries(henka_authoring_vegetation_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_authoring_vegetation_tests)
 add_test(NAME henka_authoring_vegetation_tests COMMAND henka_authoring_vegetation_tests)
+
+add_executable(henka_authoring_curbside_tests test_authoring_curbside.c)
+target_link_libraries(henka_authoring_curbside_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_authoring_curbside_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_authoring_curbside_tests)
+add_test(NAME henka_authoring_curbside_tests COMMAND henka_authoring_curbside_tests)
 
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.

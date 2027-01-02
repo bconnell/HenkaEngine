@@ -27,6 +27,7 @@
 #include "temporal_camera_policy.h"
 #include "ktx2_header.h"
 #include "renderer_opengl_texture_data.h"
+#include "renderer_bloom_shader.h"
 
 #ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
@@ -4434,7 +4435,9 @@ static henka_result henka_opengl_create_render_programs(
         "    vec3 nearPoint = viewPositionWithProjection(precipitationProjection, at, 0.0);\n",
         "    vec3 farPoint = viewPositionWithProjection(precipitationProjection, at, 1.0);\n",
         "    float span = max(nearPoint.z - farPoint.z, 0.0001);\n",
-        "    float sceneDistance = depth >= 0.9999 ? -farPoint.z : -viewPosition(at, depth).z;\n",
+        "    // The nearest-sampled HDR depth is normalized D24, cleared to exactly one.\n",
+        "    // A smaller non-clear value, even very close to one, belongs to geometry.\n",
+        "    float sceneDistance = depth >= 1.0 ? -farPoint.z : -viewPosition(at, depth).z;\n",
         "    float rain = 0.0;\n",
         "    float snow = 0.0;\n",
         "    for (int layer = 0; layer < 3; ++layer)\n",
@@ -4475,7 +4478,8 @@ static henka_result henka_opengl_create_render_programs(
         "    if (flash > 0.0)\n",
         "    {\n",
         "        color = mix(color, vec3(0.76, 0.84, 1.0), 0.18 * flash);\n",
-        "        if (depth >= 0.9999 && abs(projection[3][3]) < 0.5)\n",
+        "        // Lightning geometry is sky-only; use the same clear-depth sentinel.\n",
+        "        if (depth >= 1.0 && abs(projection[3][3]) < 0.5)\n",
         "        {\n",
         "            vec3 direction = normalize(precipitationRight * farPoint.x +\n",
         "                precipitationUp * farPoint.y - precipitationForward * farPoint.z);\n",
@@ -4498,10 +4502,6 @@ static henka_result henka_opengl_create_render_programs(
         "}\n",
         "vec3 sharpen(vec2 at, vec2 texel, vec3 color, vec3 correction, float strength){ vec3 crossNeighborhood=(localPresentation(clamp(at+vec2(texel.x,0.0),vec2(0.001),vec2(0.999)),correction)+localPresentation(clamp(at-vec2(texel.x,0.0),vec2(0.001),vec2(0.999)),correction)+localPresentation(clamp(at+vec2(0.0,texel.y),vec2(0.001),vec2(0.999)),correction)+localPresentation(clamp(at-vec2(0.0,texel.y),vec2(0.001),vec2(0.999)),correction))*0.25; return clamp(color+(color-crossNeighborhood)*clamp(strength,0.0,0.2),vec3(0.0),vec3(1.0)); }\n",
         "void main(){ vec3 hdrColor = texture(hdrTexture, uv).rgb; vec2 texel = 1.0 / vec2(textureSize(depthTexture, 0)); float currentDepth = texture(depthTexture, uv).r; PrecipitationCoverage coverage = precipitationCoverage(uv, currentDepth); if (!weatherPresentationOnly || coverage.rain > 0.0) hdrColor = presentationSurfaceRadiance(hdrColor, uv, texel, currentDepth); vec3 color; if (weatherPresentationOnly) { color = texture(historyTexture, uv).rgb; } else { color = gradedPresentation(hdrColor); vec3 correction=color-gradedPresentation(texture(hdrTexture,uv).rgb); if(useTemporalHistory) color=sharpen(uv,texel,color,correction,sharpenStrength); if (useTemporalHistory && currentDepth < 0.9999) { vec2 historyUv = uv; vec2 motion = useMotionVectors ? texture(motionTexture, uv).rg : vec2(0.0); vec2 physicalMotion=useMotionVectors ? motion+temporalJitterDelta : vec2(0.0); vec2 rawDepthUv=uv-motion; vec2 rawHistoryUv=useMotionVectors ? uv-physicalMotion : uv; bool reprojectionInside=all(greaterThanEqual(rawDepthUv,vec2(0.0))) && all(lessThanEqual(rawDepthUv,vec2(1.0))) && all(greaterThanEqual(rawHistoryUv,vec2(0.0))) && all(lessThanEqual(rawHistoryUv,vec2(1.0))); vec2 depthUv=clamp(rawDepthUv,vec2(0.001),vec2(0.999)); historyUv=clamp(rawHistoryUv,vec2(0.001),vec2(0.999)); float reprojectedDepth = texture(historyDepthTexture, depthUv).r; float depthTolerance = 0.012 + 0.04 * max(abs(currentDepth-0.5),0.0); float depthConfidence = reprojectionInside && reprojectedDepth < 0.9999 && abs(currentDepth - reprojectedDepth) <= depthTolerance ? depthNeighborhoodConfidence(depthUv, texel, reprojectedDepth) : 0.0; float reactive = useReactiveMask ? texture(reactiveTexture, uv).r : 0.0; float pixelMotion=length(physicalMotion/texel); float motionResponsiveness=smoothstep(0.10,0.60,pixelMotion); float historyWeight=mix(clamp(temporalBlend,0.0,0.95),0.08,motionResponsiveness)*depthConfidence*(1.0-reactive); vec3 historyColor = clampHistory(texture(historyTexture, historyUv).rgb, uv, 1.0 / vec2(textureSize(hdrTexture, 0)),color,correction); color = mix(color, historyColor, historyWeight); } } color = precipitationComposite(color, hdrColor, currentDepth, coverage); outColor = vec4(color, 1.0); }\n"};
-    static const char* bloom_extract_fragment =
-        "#version 330 core\n"
-        "in vec2 uv; uniform sampler2D hdrTexture; uniform float threshold; out vec4 outColor;\n"
-        "void main(){ vec3 color = max(texture(hdrTexture, uv).rgb, vec3(0.0)); float brightness = max(max(color.r, color.g), color.b); outColor = vec4(brightness > threshold && brightness > 0.0 ? color * ((brightness - threshold) / brightness) : vec3(0.0), 1.0); }\n";
     static const char* bloom_blur_fragment =
         "#version 330 core\n"
         "in vec2 uv; uniform sampler2D sourceTexture; uniform vec2 direction; out vec4 outColor;\n"
@@ -4728,7 +4728,7 @@ static henka_result henka_opengl_create_render_programs(
 
     if (state == NULL ||
         !henka_compile_program_from_source_parts(tone_vertex, tone_fragment, (GLsizei)(sizeof(tone_fragment)/sizeof(tone_fragment[0])), "tone-map vertex", "tone-map fragment", &state->tone_program) ||
-        !henka_compile_program_from_source(tone_vertex, bloom_extract_fragment, "bloom extract vertex", "bloom extract fragment", &state->bloom_extract_program) ||
+        !henka_compile_program_from_source(tone_vertex, henka_bloom_extract_fragment, "bloom extract vertex", "bloom extract fragment", &state->bloom_extract_program) ||
         !henka_compile_program_from_source(tone_vertex, bloom_blur_fragment, "bloom blur vertex", "bloom blur fragment", &state->bloom_blur_program) ||
         !henka_compile_program_from_source(tone_vertex, ibl_conversion_fragment, "IBL conversion vertex", "IBL conversion fragment", &state->ibl_conversion_program) ||
         !henka_compile_program_from_source(tone_vertex, ibl_irradiance_fragment, "IBL irradiance vertex", "IBL irradiance fragment", &state->ibl_irradiance_program) ||
@@ -4892,7 +4892,7 @@ static void henka_opengl_draw_environment(
     glEnable(GL_CULL_FACE);
 }
 
-static void henka_opengl_draw_bloom(
+static bool henka_opengl_draw_bloom(
     henka_opengl_renderer_state* state)
 {
     if (state == NULL || !state->bloom_ready || state->hdr_color_texture == 0U ||
@@ -4900,7 +4900,7 @@ static void henka_opengl_draw_bloom(
         state->bloom_extract_program == 0U || state->bloom_blur_program == 0U ||
         state->tone_vertex_array == 0U)
     {
-        return;
+        return false;
     }
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_DEPTH_TEST);
@@ -4936,6 +4936,7 @@ static void henka_opengl_draw_bloom(
     g_gl.BindFramebuffer(GL_FRAMEBUFFER, 0U);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
+    return true;
 }
 
 /* Only one directional cascade pair is allocated. Select the dominant
@@ -5638,7 +5639,8 @@ static void henka_opengl_present_hdr(
     struct henka_renderer* renderer,
     henka_opengl_renderer_state* state,
     const henka_scene* scene,
-    bool use_rendered_post_processing)
+    bool use_rendered_post_processing,
+    bool bloom_drawn)
 {
     henka_viewport viewport;
     bool use_temporal_history;
@@ -5770,7 +5772,7 @@ static void henka_opengl_present_hdr(
         state->tone_program,
         &state->tone_shader_data,
         "useBloom",
-        use_rendered_post_processing && state->bloom_ready);
+        bloom_drawn);
     henka_set_uniform_float_owned(state->tone_program, &state->tone_shader_data, "bloomStrength", 0.14f);
     henka_set_uniform_bool_owned(
         state->tone_program,
@@ -5829,7 +5831,7 @@ static void henka_opengl_present_hdr(
     glBindTexture(GL_TEXTURE_2D, state->hdr_color_texture);
     g_gl.ActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D,
-        use_rendered_post_processing && state->bloom_ready ? state->bloom_color_texture : 0U);
+        bloom_drawn ? state->bloom_color_texture : 0U);
     g_gl.ActiveTexture(GL_TEXTURE2);
     glBindTexture(
         GL_TEXTURE_2D,
@@ -7726,7 +7728,7 @@ henka_result henka_opengl_renderer_draw_scene(
     henka_mat4 local_shadow_matrix;
     henka_mat4 current_view_projection;
     henka_viewport_render_policy policy;
-    henka_opengl_scene_target_policy scene_target_policy;
+    henka_opengl_scene_target_policy scene_target_policy = {0};
     henka_opengl_renderer_state* state;
     henka_mat4 view;
     bool rendered;
@@ -9242,12 +9244,14 @@ henka_result henka_opengl_renderer_draw_scene(
     }
     if (policy.use_hdr_presentation && !state->reflection_probe_capture_active)
     {
-        if (policy.use_rendered_post_processing)
-        {
+        /* A failed optional resize can retain a real older allocation.
+         * Never extract current HDR pixels into stale dimensions or sample
+         * an old bloom image; use only the admitted, issued bloom pass. */
+        const bool bloom_drawn = henka_opengl_scene_target_should_use_bloom(
+            policy.use_rendered_post_processing, &scene_target_policy) &&
             henka_opengl_draw_bloom(state);
-        }
         g_gl.BindFramebuffer(GL_FRAMEBUFFER, 0U);
-        henka_opengl_present_hdr(renderer, state, scene, policy.use_rendered_post_processing);
+        henka_opengl_present_hdr(renderer, state, scene, policy.use_rendered_post_processing, bloom_drawn);
     }
     if (gpu_query_active)
     {
@@ -10896,7 +10900,12 @@ void henka_opengl_renderer_get_bloom_diagnostics(
 
     if (out_width != NULL) *out_width = state != NULL ? state->bloom_width : 0;
     if (out_height != NULL) *out_height = state != NULL ? state->bloom_height : 0;
-    if (out_ready != NULL) *out_ready = state != NULL && state->bloom_ready;
+    if (out_ready != NULL)
+    {
+        const henka_opengl_scene_target_policy policy=henka_opengl_scene_target_get_policy(
+            state, henka_renderer_get_scene_viewport(renderer));
+        *out_ready=henka_opengl_scene_target_should_use_bloom(true,&policy);
+    }
     if (out_failure != NULL && failure_capacity > 0U)
     {
         (void)snprintf(

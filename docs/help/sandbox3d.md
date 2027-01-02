@@ -218,6 +218,23 @@ This opens the engineering sample content, including:
 
 The fallback-texture and fallback-model examples prove visible failure behavior without stopping the engine.
 
+### Native gameplay audio point
+
+Use **Scene Objects > Gameplay > Audio Emitter** in the scene (not an open mesh
+asset) to create a selected spatial Audio authoring point. It is a real
+Scene Document object with a transform, no renderer source and no collider.
+The editor draws source-less non-rendering points as diamonds in Scene View;
+select their hierarchy rows to move them normally. Those markers are editor
+overlays, never Play geometry.
+
+The point intentionally starts disabled with an empty clip. In the existing
+Object Details **Audio** controls, enter a confined project-relative Clip Path,
+then Enable. Gain, pitch, bus, distances, looping and streaming use the ordinary
+Audio authoring path. Save Scene preserves the authored properties; Play creates
+the configured runtime emitter on its cloned entity and Stop retires its voice.
+Creating an emitter is unavailable during Play. No fixture sound is silently
+inserted into the project.
+
 ## Authoring workflow
 
 ### Textured Cube
@@ -541,12 +558,37 @@ Help, Terrain, Settings, Diagnostics, Transform QA, and Physics QA scroll indepe
 
 ### Scene Objects panel
 
-Scene Objects lists current scene objects by name. The twelve primitive
-creation tiles use native shape icons and readable labels, with full action
-names on hover. The responsive palette uses equal hit rectangles; scroll its
-action region for controls below the fold. Revolve Profile, Clone, Delete and
+Scene Objects lists current scene objects by name. The twelve existing primitive
+creation tiles are grouped into Geometry (cube, cylinder, cone, both spheres,
+grid), Forms (tube, torus, capsule, vessel) and World (tree, grass). Choose
+a category above the icon tiles. Empty categories stay hidden, and each
+visible tile uses the existing native creation action with its readable label
+and full tooltip. The responsive palette uses consistent hit rectangles and
+keeps the category selector pinned when the available dock permits a complete
+tile; at small sizes it is the first scrollable row. Scroll the action region
+for controls below the fold. Revolve Profile, Clone, Delete and
 native asset actions remain in the same action region, separate from hierarchy
 paging.
+
+The Build group includes native stairs, solid walls, doorway wall openings and
+window wall openings. World includes the straight curbside road/curb/walk
+section. Forms includes the profile Sweep. Choosing one opens a draft in the
+same scrollable panel rather than creating geometry immediately. Enter dimensions
+in metres and select Create; Cancel leaves your scene unchanged. A rejected
+request leaves the draft available for correction. The resulting part is an
+editable native mesh registered in the existing Scene Document and asset
+workflow; raw parametric draft fields are not a second persistent scene state.
+
+Sweep supports an ordered closed profile contour in XY and an open polyline
+path in XYZ. Switch Profile / Path, select Previous / Next, edit point
+coordinates, Add point or Remove, and choose guide direction, capped/open ends
+and smooth/flat sides. A newly added point initially duplicates its predecessor;
+edit it before creating. At least three contour points and two path points are
+required. The guide must not be parallel to the first path segment. This native
+slice rejects invalid contour/collapsed or locally folded faces but does not
+solve all distant self-intersections, closed trajectories or variable profiles.
+Gameplay's Audio Emitter is a scene point rather than a mesh part; close any
+open native asset document before adding it, and assign its clip via Object Details.
 
 - Clicking a row selects the object.
 - Hidden objects remain listed and show a hidden state.
@@ -889,7 +931,7 @@ Scene View remains the main viewport and is not detachable yet.
 - Studio and Assembly provide two additional bounded local layout snapshots.
 - Restoring a slot redocks detached panels before applying the snapshot.
 - `Tab` / `Shift+Tab` cycles focus across visible workspace panels.
-- With Scene Objects focused, Up and Down move keyboard focus without changing the active object. Hierarchy rows and reachable page buttons come first, followed by the visible creation tiles. Enter selects a focused row or creates the focused primitive through the same action as a pointer click. At a page boundary, focus the available Prev or Next button and press Enter; the new page starts without a stale row focus. The hierarchy remains a parent-first view of the scene (row-level expand/collapse is not yet available).
+- With Scene Objects focused, Up and Down move keyboard focus without changing the active object. Hierarchy rows and reachable page buttons come first, followed by the visible creation tiles and then category choices. Enter selects a focused row or creates the focused primitive through the same action as a pointer click. At a page boundary, focus the available Prev or Next button and press Enter; the new page starts without a stale row focus. The hierarchy remains a parent-first view of the scene (row-level expand/collapse is not yet available).
 - The focused header shows a green accent.
 - Merged workspace tabs can activate, reorder, and accept dropped panels.
 - Tools > Undo Layout / Redo Layout operate on bounded workspace history.

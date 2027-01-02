@@ -198,6 +198,20 @@ The current presentation path provides:
 - reactive-mask safeguards;
 - history clamping.
 
+Bloom extraction applies a hue-preserving soft knee to nonnegative linear
+HDR radiance before integrating each source texel over the half-resolution
+target's pixel footprint. The knee spans half the threshold on either side
+of the existing extraction level: dim-to-bright radiance enters gradually
+instead of changing slope abruptly at the threshold. Exact area weighting
+retains the contribution from tiny highlights and includes all texels at
+odd or one-pixel dimensions. The existing separable Gaussian halo and
+presentation strength are unchanged; this does not claim a multi-scale
+glare chain, optical point-spread calibration, or eye adaptation. A retained
+bloom target whose dimensions no longer match current HDR is not drawn or
+sampled until synchronization succeeds. The native HDR extraction oracle and
+the native small-highlight scene regression exercise the extraction and
+presentation paths independently.
+
 Perspective surface history uses a separate jitter delta when mapping the
 presentation history to a current sample. Physical screen-space motion
 reduces history weight, and samples outside the reprojected image are

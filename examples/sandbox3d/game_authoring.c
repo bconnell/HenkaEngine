@@ -4040,6 +4040,38 @@ static henka_result sandbox3d_game_authoring_register_entity_once(
     return HENKA_SUCCESS;
 }
 
+henka_result sandbox3d_game_authoring_create_audio_emitter(
+    sandbox3d_game_authoring* authoring, henka_transform transform,
+    henka_entity* out_entity, henka_scene_document_id* out_document_id)
+{
+    henka_entity candidate;
+    henka_scene_document_id id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    henka_result result;
+    if (out_entity != NULL) *out_entity = HENKA_INVALID_ENTITY;
+    if (out_document_id != NULL) *out_document_id = HENKA_INVALID_SCENE_DOCUMENT_ID;
+    if (authoring == NULL || authoring->scene == NULL ||
+        out_entity == NULL || out_document_id == NULL)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    if (sandbox3d_game_authoring_is_play_locked(authoring))
+        return HENKA_ERROR_INVALID_STATE;
+
+    candidate = henka_scene_create_entity_named(authoring->scene, "Audio Emitter");
+    if (candidate == HENKA_INVALID_ENTITY) return HENKA_ERROR_OUT_OF_MEMORY;
+    result = henka_scene_set_entity_transform(authoring->scene, candidate, transform);
+    if (result == HENKA_SUCCESS)
+        result = henka_scene_set_entity_renderer_enabled(authoring->scene, candidate, false);
+    if (result == HENKA_SUCCESS)
+        result = sandbox3d_game_authoring_register_entity(authoring, candidate, &id);
+    if (result != HENKA_SUCCESS)
+    {
+        henka_scene_destroy_entity(authoring->scene, candidate);
+        return result;
+    }
+    *out_entity = candidate;
+    *out_document_id = id;
+    return HENKA_SUCCESS;
+}
+
 henka_result sandbox3d_game_authoring_register_entity(
     sandbox3d_game_authoring* authoring,
     henka_entity entity,

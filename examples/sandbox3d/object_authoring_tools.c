@@ -10419,6 +10419,29 @@ henka_result sandbox3d_authoring_object_bevel_selected_face(
     return result;
 }
 
+/* A single traversed quad strip has one cut point per path edge
+ * and cut, plus one cross edge per face and cut. Open strips have one
+ * more path edge than face; closed strips have equal counts. Reserve
+ * only the privately owned candidate, preserving native bounded API. */
+static henka_result sandbox3d_authoring_reserve_quad_strip_candidate(
+    henka_authoring_mesh* candidate, size_t step_count, bool closed, size_t cut_count)
+{
+    if (!candidate || step_count == 0U || cut_count == 0U)
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_authoring_mesh_counts counts = henka_authoring_mesh_get_counts(candidate);
+    henka_authoring_mesh_desc minimum = henka_authoring_mesh_get_desc(candidate);
+    size_t path_edges = step_count, added_vertices, added_faces, added_edges;
+    if ((!closed && !henka_checked_size_add(path_edges, 1U, &path_edges)) ||
+        !henka_checked_size_multiply(path_edges, cut_count, &added_vertices) ||
+        !henka_checked_size_multiply(step_count, cut_count, &added_faces) ||
+        !henka_checked_size_add(added_vertices, added_faces, &added_edges) ||
+        !henka_checked_size_add(counts.vertices, added_vertices, &minimum.max_vertices) ||
+        !henka_checked_size_add(counts.edges, added_edges, &minimum.max_edges) ||
+        !henka_checked_size_add(counts.faces, added_faces, &minimum.max_faces))
+        return HENKA_ERROR_LIMIT;
+    return henka_authoring_mesh_reserve(candidate, &minimum);
+}
+
 static henka_result sandbox3d_authoring_build_loop_cut_candidate(
     sandbox3d_authoring_object* object,
     float factor,
@@ -10483,6 +10506,9 @@ static henka_result sandbox3d_authoring_build_loop_cut_candidate(
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     result = henka_authoring_mesh_clone(object->mesh, &candidate);
+    if (result == HENKA_SUCCESS)
+        result = sandbox3d_authoring_reserve_quad_strip_candidate(
+            candidate, best_strip_length, best_strip_closed, 1U);
     if (result == HENKA_SUCCESS)
     {
         result = henka_authoring_mesh_loop_cut_quad_strip(
@@ -10798,6 +10824,7 @@ static henka_result sandbox3d_authoring_build_loop_cut_quad_strip_multi_candidat
     henka_authoring_edge_id start_edge_id = HENKA_AUTHORING_INVALID_ID;
     henka_authoring_edge_id primary_cut_edge_id = HENKA_AUTHORING_INVALID_ID;
     size_t best_step_count = 0U;
+    bool best_closed = false;
     henka_result result;
     size_t corner;
 
@@ -10834,6 +10861,7 @@ static henka_result sandbox3d_authoring_build_loop_cut_quad_strip_multi_candidat
         {
             start_edge_id = edge_id;
             best_step_count = candidate_step_count;
+            best_closed = candidate_closed;
         }
     }
     if (start_edge_id == HENKA_AUTHORING_INVALID_ID)
@@ -10841,6 +10869,9 @@ static henka_result sandbox3d_authoring_build_loop_cut_quad_strip_multi_candidat
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
     result = henka_authoring_mesh_clone(object->mesh, &candidate);
+    if (result == HENKA_SUCCESS)
+        result = sandbox3d_authoring_reserve_quad_strip_candidate(
+            candidate, best_step_count, best_closed, cut_count);
     if (result == HENKA_SUCCESS)
     {
         result = henka_authoring_mesh_loop_cut_quad_strip_multi(

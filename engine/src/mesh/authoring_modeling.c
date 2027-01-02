@@ -9651,7 +9651,7 @@ henka_result henka_authoring_mesh_duplicate_face(
  * perpendicular chart direction by the actual extrusion distance. A source
  * edge with no chart length cannot supply a scale; give only that new wall
  * an independent metre-space chart rather than modifying source/cap UVs. */
-static henka_result modeling_extrusion_wall_uvs(const henka_authoring_mesh* mesh,
+henka_result henka_authoring_mesh_wall_uvs_internal(const henka_authoring_mesh* mesh,
     const henka_authoring_vertex_id ids[4],henka_vec2 first_uv,henka_vec2 second_uv,
     henka_vec2 out[4])
 {
@@ -9797,7 +9797,7 @@ henka_result henka_authoring_mesh_extrude_face(
                 original[corner], original[(corner + 1U) % corner_count],
                 duplicated[(corner + 1U) % corner_count], duplicated[corner]};
             henka_vec2 side_uvs[4];
-            result=modeling_extrusion_wall_uvs(candidate,side,source_uvs[corner],
+            result=henka_authoring_mesh_wall_uvs_internal(candidate,side,source_uvs[corner],
                 source_uvs[(corner+1U)%corner_count],side_uvs);
             if (result!=HENKA_SUCCESS) goto cleanup;
             result = henka_authoring_mesh_add_face(candidate, side, 4U, material_region, false, &new_face_id);
@@ -10232,7 +10232,7 @@ static henka_result modeling_extrude_face_region(
             vertices[second_index].duplicate_id, vertices[first_index].duplicate_id};
         henka_vec2 side_uvs[4];
         henka_authoring_face_id side_face_id = HENKA_AUTHORING_INVALID_ID;
-        result=modeling_extrusion_wall_uvs(candidate,side_vertices,boundary->first_uv,boundary->second_uv,side_uvs);
+        result=henka_authoring_mesh_wall_uvs_internal(candidate,side_vertices,boundary->first_uv,boundary->second_uv,side_uvs);
         if (result!=HENKA_SUCCESS) goto cleanup;
         result = henka_authoring_mesh_add_face(
             candidate, side_vertices, 4U, boundary->material_region, false, &side_face_id);
@@ -11375,7 +11375,7 @@ static henka_result modeling_extrude_loose_edge_in_place(
         face_vertices[1] = source_vertices[1];
         face_vertices[2] = new_vertices[1];
         face_vertices[3] = new_vertices[0];
-        result=modeling_extrusion_wall_uvs(mesh,face_vertices,source_uvs[0],source_uvs[1],face_uvs);
+        result=henka_authoring_mesh_wall_uvs_internal(mesh,face_vertices,source_uvs[0],source_uvs[1],face_uvs);
     }
     if(result==HENKA_SUCCESS)
     {
@@ -13224,7 +13224,7 @@ static henka_result modeling_extrude_interior_edge(
                 start_is_first ? new_vertices[0] : new_vertices[1]};
             henka_vec2 side_uvs[4];
             size_t side_corner;
-            result=modeling_extrusion_wall_uvs(candidate,side_vertices,
+            result=henka_authoring_mesh_wall_uvs_internal(candidate,side_vertices,
                 face->uvs[start_corners[selected_face_index]],face->uvs[end_corners[selected_face_index]],side_uvs);
             if(result!=HENKA_SUCCESS)goto cleanup;
             result = henka_authoring_mesh_add_face(
@@ -13427,7 +13427,7 @@ henka_result henka_authoring_mesh_extrude_edge(
             new_vertices[1], new_vertices[0]};
         henka_vec2 side_uvs[4];
         size_t side_corner;
-        result=modeling_extrusion_wall_uvs(candidate,side_vertices,source_uvs[start_corner],
+        result=henka_authoring_mesh_wall_uvs_internal(candidate,side_vertices,source_uvs[start_corner],
             source_uvs[end_corner],side_uvs);
         if(result!=HENKA_SUCCESS)goto cleanup;
         result = henka_authoring_mesh_add_face(
@@ -15126,7 +15126,7 @@ static henka_result modeling_extrude_boundary_edge_chain_in_place(
         {
             continue;
         }
-        result=modeling_extrusion_wall_uvs(mesh,side_vertices,source_uvs[index],source_uvs[next],side_uvs);
+        result=henka_authoring_mesh_wall_uvs_internal(mesh,side_vertices,source_uvs[index],source_uvs[next],side_uvs);
         if(result!=HENKA_SUCCESS)goto cleanup;
         result = henka_authoring_mesh_add_face(
             mesh, side_vertices, 4U, source_material_region, false, &side_face_id);

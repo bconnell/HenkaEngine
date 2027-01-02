@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../examples/sandbox3d/editor_layout.h"
+#include "../examples/sandbox3d/scene_object_palette.h"
 #include "../examples/sandbox3d/view_compass.h"
 
 static bool henka_test_rects_overlap(henka_ui_rect left, henka_ui_rect right)
@@ -60,8 +61,160 @@ static bool henka_test_scene_action_buttons_are_distinct_and_contained(
     return true;
 }
 
+static void henka_test_scene_palette_categories(void)
+{
+    henka_ui_context* ui = NULL;
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    const sandbox3d_scene_palette_item* items = sandbox3d_scene_palette_items();
+    const char* ids[] = {"add_cube","cylinder","cone","uv_sphere","quad_sphere",
+        "grid","tube","torus","capsule","tree","grass","vessel","stairs","wall","doorway","window",
+        "sweep","curbside","audio_emitter"};
+    const size_t expected[] = {6U,5U,4U,3U,1U};
+    const henka_ui_rect viewports[] = {
+        {22.0f,104.0f,240.0f,360.0f}, /* 100% */
+        {22.0f,124.0f,192.0f,288.0f}, /* 125% logical equivalent */
+        {22.0f,124.0f,90.0f,48.0f}    /* constrained scrolling fallback */
+    };
+    for (size_t i = 0U; i < SANDBOX3D_SCENE_PALETTE_ITEM_COUNT; ++i)
+    {
+        HENKA_TEST_ASSERT(strcmp(items[i].report_id, ids[i]) == 0);
+        HENKA_TEST_ASSERT(items[i].control_id && items[i].label && items[i].tooltip && (items[i].part_prefix || items[i].audio_emitter));
+        HENKA_TEST_ASSERT(items[i].product_cube_path == (i == 0U));
+        for (size_t j = 0U; j < i; ++j)
+        {
+            HENKA_TEST_ASSERT(items[i].report_index != items[j].report_index);
+            HENKA_TEST_ASSERT(strcmp(items[i].control_id, items[j].control_id) != 0);
+        }
+    }
+    for (size_t i = 0U; i < SANDBOX3D_SCENE_PALETTE_CATEGORY_COUNT; ++i)
+        HENKA_TEST_ASSERT(sandbox3d_scene_palette_category_count((sandbox3d_scene_palette_category)i) == expected[i]);
+    HENKA_TEST_ASSERT(sandbox3d_scene_palette_resolve_category(SANDBOX3D_SCENE_PALETTE_CATEGORY_COUNT) ==
+        SANDBOX3D_SCENE_PALETTE_GEOMETRY);
+    for (size_t c = 0U; c < sizeof(viewports) / sizeof(viewports[0]); ++c)
+    {
+        sandbox3d_scene_palette_header header, moved;
+        HENKA_TEST_ASSERT(sandbox3d_scene_palette_header_layout(ui, viewports[c], 0.0f, &header) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_scene_palette_header_layout(ui, viewports[c], 12.0f, &moved) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT((header.scroll_prefix_height > 0.0f) == (c == 2U));
+        float common_width = 0.0f;
+        for (size_t group = 0U; group < SANDBOX3D_SCENE_PALETTE_CATEGORY_COUNT; ++group)
+        {
+            const henka_ui_rect tab = header.category_rects[group];
+            if (expected[group] == 0U)
+            {
+                HENKA_TEST_ASSERT(henka_test_rect_is_empty(tab));
+                continue;
+            }
+            HENKA_TEST_ASSERT(tab.width >= 44.0f && tab.height >= 26.0f);
+            int category_text_width = 0, category_text_height = 0;
+            HENKA_TEST_ASSERT(henka_ui_measure_text_for_context(ui,
+                sandbox3d_scene_palette_categories()[group].label, 1.0f,
+                &category_text_width, &category_text_height) == HENKA_SUCCESS);
+            /* Native selectable reserves 12 units on each side of the
+             * active label. It must stay readable, not silently ellipsized. */
+            HENKA_TEST_ASSERT(tab.width >= (float)category_text_width + 24.0f);
+            HENKA_TEST_ASSERT(tab.x >= viewports[c].x && tab.x+tab.width <= viewports[c].x+viewports[c].width + .01f);
+            HENKA_TEST_ASSERT_FLOAT_CLOSE(moved.category_rects[group].y,
+                tab.y - (c == 2U ? 12.0f : 0.0f), .001f);
+            if (c != 2U)
+                HENKA_TEST_ASSERT(tab.y + tab.height <= header.actions_viewport.y);
+            for (size_t j = 0U; j < group; ++j)
+                if (expected[j]) HENKA_TEST_ASSERT(!henka_test_rects_overlap(tab,header.category_rects[j]));
+            henka_ui_rect tiles[SANDBOX3D_SCENE_PALETTE_ITEM_COUNT];
+            float height = 0.0f;
+            henka_ui_rect content = header.actions_viewport;
+            content.y += header.scroll_prefix_height;
+            HENKA_TEST_ASSERT(sandbox3d_scene_palette_tile_layout(ui,content,
+                (sandbox3d_scene_palette_category)group, tiles, &height) == HENKA_SUCCESS);
+            size_t active = 0U;
+            for (size_t i = 0U; i < SANDBOX3D_SCENE_PALETTE_ITEM_COUNT; ++i)
+            {
+                if ((size_t)items[i].category != group)
+                {
+                    HENKA_TEST_ASSERT(henka_test_rect_is_empty(tiles[i]));
+                    continue;
+                }
+                ++active;
+                HENKA_TEST_ASSERT(tiles[i].width >= 48.0f && tiles[i].height >= 44.0f);
+                if (common_width > 0.0f) HENKA_TEST_ASSERT_FLOAT_CLOSE(tiles[i].width,common_width,.001f);
+                else common_width = tiles[i].width;
+                HENKA_TEST_ASSERT(tiles[i].y >= content.y && tiles[i].y + tiles[i].height <= content.y+height);
+                for (size_t j = 0U; j < i; ++j)
+                    if ((size_t)items[j].category == group)
+                        HENKA_TEST_ASSERT(!henka_test_rects_overlap(tiles[i],tiles[j]));
+            }
+            HENKA_TEST_ASSERT(active == expected[group]);
+        }
+    }
+    henka_ui_destroy(ui);
+}
+
+static void henka_test_scene_module_form(void)
+{
+    sandbox3d_scene_module_form form={0};
+    henka_authoring_stairs_desc stairs;
+    henka_authoring_wall_desc wall;
+    henka_authoring_curbside_desc curb;
+    sandbox3d_authoring_sweep_desc sweep;
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_begin(&form,SANDBOX3D_SCENE_MODULE_STAIRS));
+    HENKA_TEST_ASSERT(!sandbox3d_scene_module_begin(&form,SANDBOX3D_SCENE_MODULE_WALL));
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_stairs(&form,&stairs));
+    HENKA_TEST_ASSERT(stairs.step_count==12U && stairs.material_region==0U);
+    strcpy(form.values[0],"1.75");strcpy(form.values[3],"19");
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_stairs(&form,&stairs));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(stairs.width,1.75f,.001f);
+    HENKA_TEST_ASSERT(stairs.step_count==19U);
+    strcpy(form.values[3],"-3");
+    HENKA_TEST_ASSERT(!sandbox3d_scene_module_stairs(&form,&stairs) && stairs.step_count==19U);
+    strcpy(form.values[0],"nan");
+    HENKA_TEST_ASSERT(!sandbox3d_scene_module_stairs(&form,&stairs));
+    sandbox3d_scene_module_close(&form);
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_begin(&form,SANDBOX3D_SCENE_MODULE_WALL));
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_wall(&form,&wall));
+    HENKA_TEST_ASSERT(wall.opening==HENKA_AUTHORING_WALL_SOLID && wall.opening_width==0.0f && wall.opening_bottom==0.0f);
+    sandbox3d_scene_module_close(&form);
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_begin(&form,SANDBOX3D_SCENE_MODULE_DOORWAY));
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_wall(&form,&wall));
+    HENKA_TEST_ASSERT(wall.opening==HENKA_AUTHORING_WALL_DOORWAY && wall.opening_bottom==0.0f);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(wall.opening_width,.9f,.001f);
+    sandbox3d_scene_module_close(&form);
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_begin(&form,SANDBOX3D_SCENE_MODULE_WINDOW));
+    strcpy(form.values[6],"1.1");
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_wall(&form,&wall));
+    HENKA_TEST_ASSERT(wall.opening==HENKA_AUTHORING_WALL_WINDOW);
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(wall.opening_bottom,1.1f,.001f);
+    sandbox3d_scene_module_close(&form);
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_begin(&form,SANDBOX3D_SCENE_MODULE_CURBSIDE));
+    strcpy(form.values[6],"-.02");
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_curbside(&form,&curb));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(curb.sidewalk_rise,-.02f,.001f);
+    sandbox3d_scene_module_close(&form);
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_begin(&form,SANDBOX3D_SCENE_MODULE_SWEEP));
+    HENKA_TEST_ASSERT(form.profile_count==4U && form.path_count==3U && !form.editing_path);
+    strcpy(form.point[0],"-.2");HENKA_TEST_ASSERT(sandbox3d_scene_module_store_point(&form));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(form.profile[0].x,-.2f,.001f);
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_switch_points(&form,true));
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_move_point(&form,1));
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_add_point(&form));
+    HENKA_TEST_ASSERT(form.path_count==4U && form.path_index==2U);
+    strcpy(form.point[2],"1.5");
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_store_point(&form));
+    HENKA_TEST_ASSERT_FLOAT_CLOSE(form.path[2].z,1.5f,.001f);
+    strcpy(form.point[2],"invalid");
+    HENKA_TEST_ASSERT(!sandbox3d_scene_module_move_point(&form,-1));
+    HENKA_TEST_ASSERT(form.path_index==2U && form.path[2].z==1.5f);
+    strcpy(form.point[2],"1.5");
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_remove_point(&form) && form.path_count==3U);
+    HENKA_TEST_ASSERT(sandbox3d_scene_module_sweep(&form,UINT64_C(67108864),&sweep));
+    HENKA_TEST_ASSERT(sweep.profile_count==4U && sweep.path_count==3U && sweep.validation_pair_budget>0U);
+    sandbox3d_scene_module_close(&form);
+    HENKA_TEST_ASSERT(form.kind==SANDBOX3D_SCENE_MODULE_NONE && !form.profile && !form.path);
+}
+
 void henka_test_sandbox3d_editor_layout(void)
 {
+    henka_test_scene_palette_categories();
+    henka_test_scene_module_form();
     sandbox3d_editor_layout_metrics metrics;
     sandbox3d_editor_controls_status_layout controls_status_layout;
     sandbox3d_editor_scene_objects_layout scene_objects_layout;

@@ -56,6 +56,26 @@ henka_result sandbox3d_gait_prepare(const sandbox3d_play_session* session,henka_
         next->yaw=atan2(-local_x,-local_z);
     }
     else if (m.grounded) next->has_heading=false;
+    /* Nested skeletal fades are deliberately forbidden. A significant turn
+     * during a fade into idle/walk/run/stop therefore has to survive until
+     * the next transition boundary instead of being consumed by heading
+     * updates. A fade into a turn already represents reorientation; do not
+     * queue the same ongoing turn again. Cancel deferred motion on stopping
+     * or loss of ground so a later start cannot replay an old turn. */
+    double turn_change=change;
+    if (!moving) next->deferred_turn=0.0;
+    else if (p->incoming)
+    {
+        if (next->target==g->left_turn || next->target==g->right_turn)
+            next->deferred_turn=0.0;
+        else if (next->deferred_turn!=0.0 || fabs(change)>=g->turn_radians)
+            next->deferred_turn=remainder(next->deferred_turn+change,2.0*acos(-1.0));
+    }
+    else
+    {
+        turn_change=remainder(next->deferred_turn+change,2.0*acos(-1.0));
+        next->deferred_turn=0.0;
+    }
     size_t wanted=slot;
     if (!p->incoming && m.grounded)
     {
@@ -64,8 +84,8 @@ henka_result sandbox3d_gait_prepare(const sandbox3d_play_session* session,henka_
             if (slot==g->stop) wanted=p->playing?g->stop:g->idle;
             else if (slot!=g->idle) wanted=g->stop;
         }
-        else if (fabs(change)>=g->turn_radians)
-            wanted=change>0.0?g->right_turn:g->left_turn;
+        else if (fabs(turn_change)>=g->turn_radians)
+            wanted=turn_change>0.0?g->right_turn:g->left_turn;
         else wanted=travel_speed>=g->run_speed?g->run:g->walk;
     }
     const double source=sandbox3d_gait_distance(g,slot);

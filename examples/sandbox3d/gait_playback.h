@@ -9,6 +9,9 @@ typedef struct sandbox3d_gait_state
     sandbox3d_stride_clock clock;
     double heading;
     double yaw;
+    /* Significant signed heading changes may arrive before an existing
+     * non-turn fade can accept another clip transition. */
+    double deferred_turn;
     bool has_heading;
     size_t target;
 } sandbox3d_gait_state;

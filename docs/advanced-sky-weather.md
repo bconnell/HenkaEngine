@@ -28,6 +28,10 @@ The scene now exposes a caller-owned 256-key weather track with integer ticks, h
 
 The application explicitly samples this track; it is not an implicit clock or independent wind integrator. HWTK v1 persists the authored timeline and the optional workbench edits it. HSCN v18 introduced cloud/haze fields and HSCN v30 introduced authored initial precipitation; the separate timeline remains an explicit application-owned asset. Do not advance the independent cloud/precipitation clocks and apply authored phases as competing authorities. Regression covers seam and maximum tick, periodic phases, smooth and held interpolation, malformed future keys, disabled cloud endpoints, full track capacity, revision rollback, no-op and mode rejection. Native weather-track regressions pass in Windows Debug and Release; full graphical timeline acceptance remains separate.
 
+## Precipitation depth ownership
+
+Rendered precipitation and sky lightning now distinguish the exact clear-depth sentinel (1.0 in the nearest-sampled normalized HDR depth attachment) from all valid smaller opaque depths. A valid very small perspective near plane can place nearby geometry above 0.9999 in normalized depth; previously that geometry was treated as sky even when every precipitation plane was behind it. The depth reconstruction and directional shelter raster continue to own actual geometry occlusion. The storm-wide illumination pulse remains separate from the sky-only bolt. No precipitation sampling rate, shelter extent, authored weather revision or material parameter changes. Native regression checks solid walls in front of the first precipitation plane at ordinary and close perspective near planes and verifies precipitation still appears when the wall is removed; peak storm samples independently distinguish the global illumination change from bolt pixels. Software-rendered Linux test evidence does not establish physical GPU or Windows acceptance.
+
 ## Next gates
 
 - Integrate the existing authored track and workbench into the ordinary editor and project workflow.

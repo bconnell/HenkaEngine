@@ -53,6 +53,18 @@ static henka_result sandbox3d_authoring_asset_ui_action_to_primitive_kind(
         case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_PROFILE:
             *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE;
             return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_STAIRS:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_STAIRS;
+            return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_WALL:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_WALL;
+            return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_SWEEP:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_SWEEP;
+            return HENKA_SUCCESS;
+        case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_CURBSIDE:
+            *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_CURBSIDE;
+            return HENKA_SUCCESS;
         case SANDBOX3D_AUTHORING_ASSET_UI_ACTION_ADD_GRASS:
             *out_kind = SANDBOX3D_AUTHORING_PRIMITIVE_GRASS;
             return HENKA_SUCCESS;
@@ -129,11 +141,33 @@ henka_result sandbox3d_authoring_asset_ui_execute(
         return result;
     }
 
-    result = kind==SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE?
-        sandbox3d_authoring_asset_document_add_profile(ui->document,request->name,
-            request->profile,request->history_steps,&part_index):
-        sandbox3d_authoring_asset_document_add_primitive(ui->document,request->name,
-            kind,&request->primitive,request->history_steps,&part_index);
+    switch (kind)
+    {
+        case SANDBOX3D_AUTHORING_PRIMITIVE_REVOLVED_PROFILE:
+            result = sandbox3d_authoring_asset_document_add_profile(ui->document,request->name,
+                request->profile,request->history_steps,&part_index);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_STAIRS:
+            result = sandbox3d_authoring_asset_document_add_stairs(ui->document, request->name,
+                request->stairs, request->history_steps, &part_index);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_WALL:
+            result = sandbox3d_authoring_asset_document_add_wall(ui->document, request->name,
+                request->wall, request->history_steps, &part_index);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_SWEEP:
+            result = sandbox3d_authoring_asset_document_add_sweep(ui->document, request->name,
+                request->sweep, request->history_steps, &part_index);
+            break;
+        case SANDBOX3D_AUTHORING_PRIMITIVE_CURBSIDE:
+            result = sandbox3d_authoring_asset_document_add_curbside(ui->document, request->name,
+                request->curbside, request->history_steps, &part_index);
+            break;
+        default:
+            result = sandbox3d_authoring_asset_document_add_primitive(ui->document, request->name,
+                kind, &request->primitive, request->history_steps, &part_index);
+            break;
+    }
     if (result != HENKA_SUCCESS)
     {
         return result;
