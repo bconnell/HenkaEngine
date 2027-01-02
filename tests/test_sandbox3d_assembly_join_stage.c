@@ -98,7 +98,7 @@ static void exercise(bool curb,bool retain)
     CHECK(MAKE_DIR(folder)==0);
     const size_t baseline=henka_memory_get_allocation_count();
     henka_authoring_mesh *a=NULL,*b=NULL,*edit=NULL;
-    mesh_source("first.hams",4,curb,&a);mesh_source("second.hams",curb?6:3,curb,&b);mesh_source("alternate.hams",curb?8:5,curb,&edit);
+    mesh_source("first.hams",4.0f,curb,&a);mesh_source("second.hams",curb?6.0f:3.0f,curb,&b);mesh_source("alternate.hams",curb?8.0f:5.0f,curb,&edit);
     henka_scene_document *original=NULL,*candidate=NULL,*prepared=NULL,*detached=NULL;
     henka_settings *manifest=NULL,*metadata=NULL;
     henka_authoring_mesh* evaluated=NULL;

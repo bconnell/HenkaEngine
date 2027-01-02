@@ -95,7 +95,12 @@ static const char* vertex_source =
 
 static char* read_shader(const char* path)
 {
-    FILE* f=fopen(path,"rb"); long n; size_t size; char* s=NULL;
+    FILE* f=NULL; long n=0; size_t size=0; char* s=NULL;
+#if defined(_WIN32)
+    if(fopen_s(&f,path,"rb")!=0)return NULL;
+#else
+    f=fopen(path,"rb");
+#endif
     if(!f)return NULL;
     if(fseek(f,0,SEEK_END)!=0||(n=ftell(f))<=0||fseek(f,0,SEEK_SET)!=0)goto done;
     size=(size_t)n;

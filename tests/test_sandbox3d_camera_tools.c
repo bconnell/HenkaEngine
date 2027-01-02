@@ -275,11 +275,11 @@ static bool sandbox3d_camera_test_bounds_inside(const henka_camera* camera,
         const henka_vec3 corner={bounds.center.x+((i&1U)?bounds.extents.x:-bounds.extents.x),
             bounds.center.y+((i&2U)?bounds.extents.y:-bounds.extents.y),
             bounds.center.z+((i&4U)?bounds.extents.z:-bounds.extents.z)};
-        henka_vec2 p;float depth;
+        henka_vec2 p={0};float depth=0.f;
         if(henka_camera_world_to_screen(camera,full.width,full.height,corner,&p,&depth)!=HENKA_SUCCESS)
             return false;
-        left=fminf(left,p.x+full.x);right=fmaxf(right,p.x+full.x);
-        top=fminf(top,p.y+full.y);bottom=fmaxf(bottom,p.y+full.y);
+        left=fminf(left,p.x+(float)full.x);right=fmaxf(right,p.x+(float)full.x);
+        top=fminf(top,p.y+(float)full.y);bottom=fmaxf(bottom,p.y+(float)full.y);
     }
     return left>=(float)safe.x-.01f&&top>=(float)safe.y-.01f&&
         right<=(float)(safe.x+safe.width)+.01f&&bottom<=(float)(safe.y+safe.height)+.01f&&

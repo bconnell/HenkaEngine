@@ -701,7 +701,7 @@ static henka_result sandbox3d_game_authoring_build_object(
     henka_interaction_desc interaction;
     henka_material material;
     henka_material definition_material;
-    henka_asset_metadata material_metadata;
+    henka_asset_metadata material_metadata={0};
     const henka_material_asset* material_asset = NULL;
     bool material_asset_overridden = false;
     uint64_t material_asset_revision = 0U;
@@ -5834,8 +5834,8 @@ henka_result sandbox3d_game_authoring_update_object_for_entity(
     for (binding_index = 0U; binding_index < binding_count && result == HENKA_SUCCESS &&
          !descendant_pose_changed; ++binding_index)
     {
-        henka_transform old_world;
-        henka_transform new_world;
+        henka_transform old_world={0};
+        henka_transform new_world={0};
         result = sandbox3d_scene_document_bridge_get_binding_at(
             authoring->bridge, binding_index, &binding_document_id, &binding_entity);
         if (result != HENKA_SUCCESS)
@@ -5863,9 +5863,9 @@ henka_result sandbox3d_game_authoring_update_object_for_entity(
         for (binding_index = 0U; binding_index < binding_count && result == HENKA_SUCCESS;
              ++binding_index)
         {
-            henka_transform old_world;
-            henka_transform new_world;
-            henka_scene_document_object record;
+            henka_transform old_world={0};
+            henka_transform new_world={0};
+            henka_scene_document_object record={0};
             result = sandbox3d_scene_document_bridge_get_binding_at(
                 authoring->bridge, binding_index, &binding_document_id, &binding_entity);
             if (result != HENKA_SUCCESS)

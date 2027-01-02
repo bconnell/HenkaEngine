@@ -34,7 +34,12 @@ static bool render(henka_engine* e,henka_scene* scene,const char* path)
 }
 static unsigned char* read_frame(const char* path)
 {
-    FILE* file=fopen(path,"rb");
+    FILE* file=NULL;
+#if defined(_WIN32)
+    if(fopen_s(&file,path,"rb")!=0)return NULL;
+#else
+    file=fopen(path,"rb");
+#endif
     if(!file)return NULL;
     unsigned char header[HEADER],*data=NULL;
     if(fread(header,1U,HEADER,file)==HEADER&&header[0]=='B'&&header[1]=='M'&&header[10]==HEADER&&

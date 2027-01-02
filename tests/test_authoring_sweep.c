@@ -105,7 +105,7 @@ static bool check_persistence(const henka_authoring_mesh* mesh)
     }
     for (size_t j=0;j<counts.vertices&&okay;++j)
     {
-        henka_authoring_vertex_id original,restored;
+        henka_authoring_vertex_id original=HENKA_AUTHORING_INVALID_ID,restored=HENKA_AUTHORING_INVALID_ID;
         okay=henka_authoring_mesh_get_vertex_id_at(mesh,j,&original)==HENKA_SUCCESS&&
             henka_authoring_mesh_get_vertex_id_at(copy,j,&restored)==HENKA_SUCCESS&&original==restored;
         if (!okay) break;
@@ -116,7 +116,7 @@ static bool check_persistence(const henka_authoring_mesh* mesh)
     }
     for (size_t j=0;j<counts.faces&&okay;++j)
     {
-        henka_authoring_face_id original,restored;
+        henka_authoring_face_id original=HENKA_AUTHORING_INVALID_ID,restored=HENKA_AUTHORING_INVALID_ID;
         okay=henka_authoring_mesh_get_face_id_at(mesh,j,&original)==HENKA_SUCCESS&&
             henka_authoring_mesh_get_face_id_at(copy,j,&restored)==HENKA_SUCCESS&&original==restored;
         if (!okay) break;
@@ -128,7 +128,7 @@ static bool check_persistence(const henka_authoring_mesh* mesh)
     }
     for (size_t j=0;j<counts.edges&&okay;++j)
     {
-        henka_authoring_edge_id original,restored;
+        henka_authoring_edge_id original=HENKA_AUTHORING_INVALID_ID,restored=HENKA_AUTHORING_INVALID_ID;
         okay=henka_authoring_mesh_get_edge_id_at(mesh,j,&original)==HENKA_SUCCESS&&
             henka_authoring_mesh_get_edge_id_at(copy,j,&restored)==HENKA_SUCCESS&&original==restored;
         if (!okay) break;

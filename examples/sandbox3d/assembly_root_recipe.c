@@ -358,7 +358,7 @@ static henka_result assembly_append_auto_region(const henka_authoring_mesh* firs
     uint32_t region,henka_authoring_module_region_map* map,size_t* count)
 {
     if(assembly_map_has(map,*count,region,true)) return HENKA_SUCCESS;
-    henka_authoring_material_slot_id a,b;
+    henka_authoring_material_slot_id a=0U,b=0U;
     const char *ap=NULL,*bp=NULL;
     henka_result r=henka_authoring_mesh_get_region_material_slot(first,region,&a);
     if(r==HENKA_SUCCESS) r=henka_authoring_mesh_get_region_material_slot(second,region,&b);
@@ -372,7 +372,7 @@ static henka_result assembly_append_auto_region(const henka_authoring_mesh* firs
         dest=0U;
         for(;;)
         {
-            henka_authoring_material_slot_id existing;
+            henka_authoring_material_slot_id existing=0U;
             r=henka_authoring_mesh_get_region_material_slot(first,dest,&existing);
             if(r!=HENKA_SUCCESS) return r;
             if(!existing && !assembly_map_has(map,*count,dest,false) && !assembly_used_region(first,dest)) break;
@@ -390,7 +390,7 @@ henka_result sandbox3d_assembly_infer_planar_join(
 {
     if(!doc || !root || !first || !second || first==second || !out_axis || !out_plane ||
         !out_regions || *out_regions || !out_count || *out_count) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_scene_document_object a,b;
+    henka_scene_document_object a={0},b={0};
     henka_result r=henka_scene_document_get_object(doc,first,&a);
     if(r==HENKA_SUCCESS) r=henka_scene_document_get_object(doc,second,&b);
     if(r!=HENKA_SUCCESS) return r;
@@ -399,7 +399,7 @@ henka_result sandbox3d_assembly_infer_planar_join(
        !unit_translation(b.transform) || a.source.native_metadata_path[0] || b.source.native_metadata_path[0])
         return HENKA_ERROR_INVALID_STATE;
     char *ap=NULL,*bp=NULL;henka_authoring_mesh *am=NULL,*bm=NULL;
-    henka_vec3 translation={0};float amin[3],amax[3],bmin[3],bmax[3];
+    henka_vec3 translation={0};float amin[3]={0},amax[3]={0},bmin[3]={0},bmax[3]={0};
     r=exact_difference(b.transform.position,a.transform.position,&translation);
     if(r==HENKA_SUCCESS) r=henka_path_resolve_confined_file(root,a.source.path,false,&ap);
     if(r==HENKA_SUCCESS) r=henka_path_resolve_confined_file(root,b.source.path,false,&bp);
@@ -528,7 +528,7 @@ henka_result sandbox3d_assembly_root_prepare_detach(
     henka_result r=sandbox3d_assembly_root_evaluate_saved(doc,root,recipe,true,&verified);
     henka_authoring_mesh_destroy(verified);
     if(r!=HENKA_SUCCESS) return r;
-    henka_scene_document* candidate=NULL;henka_scene_document_object a,b;
+    henka_scene_document* candidate=NULL;henka_scene_document_object a={0},b={0};
     r=henka_scene_document_create(&candidate);
     if(r==HENKA_SUCCESS) r=henka_scene_document_copy(candidate,doc);
     if(r==HENKA_SUCCESS) r=henka_scene_document_get_object(candidate,recipe->first,&a);

@@ -133,7 +133,7 @@ static void exercise(bool curb)
     henka_authoring_mesh *a=NULL,*b=NULL,*aa=NULL,*bb=NULL,*out=NULL;
     const henka_authoring_mesh_desc capacity={128,256,128,4};
     const unsigned axis=curb?2:0;
-    const float plane=curb?2:4;
+    const float plane=curb?2.0f:4.0f;
     const henka_vec3 shift=curb?(henka_vec3){0,0,5}:(henka_vec3){4,0,0};
     if(curb){
         const henka_authoring_curbside_desc d1={4,4,.25f,2,.15f,.4f,.025f};
@@ -151,7 +151,7 @@ static void exercise(bool curb)
     JOIN_REQUIRE(henka_authoring_mesh_add_material_slot(b,"materials/second.material",&bm)==HENKA_SUCCESS);
     JOIN_REQUIRE(henka_authoring_mesh_set_region_material_slot(a,0,am)==HENKA_SUCCESS);
     JOIN_REQUIRE(henka_authoring_mesh_set_region_material_slot(b,0,bm)==HENKA_SUCCESS);
-    const size_t before_a=plane_faces(a,axis,plane),before_b=plane_faces(b,axis,curb?-3:0);
+    const size_t before_a=plane_faces(a,axis,plane),before_b=plane_faces(b,axis,curb?-3.0f:0.0f);
     printf("%s source interface cap faces %zu + %zu\n",curb?"curb":"wall",before_a,before_b);
     JOIN_REQUIRE(before_a && before_b);
     const henka_authoring_module_region_map map[]={{0,10},{1,11},{2,12},{3,13}};
@@ -183,7 +183,7 @@ static void exercise(bool curb)
     JOIN_REQUIRE(r==HENKA_SUCCESS && out && equal_mesh(a,aa)&&equal_mesh(b,bb));
     report(out,curb?"joined curb":"joined wall",axis,plane);
     verify_surviving_faces(a,out,axis,plane,(henka_vec3){0},true);
-    verify_surviving_faces(b,out,axis,curb?-3:0,shift,false);
+    verify_surviving_faces(b,out,axis,curb?-3.0f:0.0f,shift,false);
     henka_authoring_material_slot_id slot;const char* path=NULL;
     JOIN_REQUIRE(henka_authoring_mesh_get_region_material_slot(out,0,&slot)==HENKA_SUCCESS &&
         henka_authoring_mesh_get_material_slot_path(out,slot,&path)==HENKA_SUCCESS && !strcmp(path,"materials/front.material"));

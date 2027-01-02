@@ -321,7 +321,8 @@ henka_result sandbox3d_encode_thin_glass_project_material(
     henka_settings* settings)
 {
     if (!assets || !instance || !settings) return HENKA_ERROR_INVALID_ARGUMENT;
-    henka_material base,effective;
+    henka_material base = {0};
+    henka_material effective = {0};
     henka_result r=henka_assets_get_material_asset_material(instance->definition,&base);
     if (r==HENKA_SUCCESS) r=henka_assets_get_material_instance_material(instance,&effective);
     if (r==HENKA_SUCCESS && (base.type!=HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS ||
@@ -343,7 +344,9 @@ static henka_result sandbox3d_decode_thin_glass_project_material(
 {
     henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
     henka_settings *base_map=NULL,*effective_map=NULL;
-    henka_material material_template,base,effective;
+    henka_material material_template = {0};
+    henka_material base = {0};
+    henka_material effective = {0};
     henka_material_asset* definition=NULL;
     henka_result r=henka_settings_create(&base_map);
     if (r==HENKA_SUCCESS) r=henka_settings_create(&effective_map);
@@ -660,8 +663,8 @@ henka_result sandbox3d_restore_native_authoring_project(
         (bindings == NULL && binding_count != 0U))
         return HENKA_ERROR_INVALID_ARGUMENT;
     henka_result result = object == NULL ? HENKA_ERROR_UNKNOWN : HENKA_SUCCESS;
-    henka_material_instance material_candidate;
-    henka_material effective_material;
+    henka_material_instance material_candidate = {0};
+    henka_material effective_material = {0};
     sandbox3d_material_editor_binding* binding = NULL;
     bool material_present = false;
     if (result == HENKA_SUCCESS && sandbox3d_project_has_native_material(project_path))
@@ -678,7 +681,7 @@ henka_result sandbox3d_restore_native_authoring_project(
             if (binding == NULL || binding->instance == NULL)
                 result = HENKA_ERROR_ASSET_SOURCE;
         }
-        henka_material_instance seed;
+        henka_material_instance seed = {0};
         if (result == HENKA_SUCCESS)
         {
             const henka_material_asset* native_asset = sandbox3d_native_editable_material_asset(

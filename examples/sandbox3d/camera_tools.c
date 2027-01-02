@@ -424,7 +424,7 @@ bool sandbox3d_camera_frame_bounds_in_aperture(henka_camera* camera,
     const sandbox3d_camera_aperture safe={usable.x,usable.y,
         (double)usable.x+usable.width,(double)usable.y+usable.height};
     if(safe.left<full.left||safe.top<full.top||safe.right>full.right||safe.bottom>full.bottom)return false;
-    sandbox3d_camera_aperture cover;
+    sandbox3d_camera_aperture cover={0};
     const sandbox3d_camera_aperture* blocked=NULL;
     if(overlay)
     {
@@ -433,7 +433,7 @@ bool sandbox3d_camera_frame_bounds_in_aperture(henka_camera* camera,
         if(!sandbox3d_camera_aperture_valid(cover))return false;
         if(sandbox3d_camera_aperture_overlaps(safe,cover))blocked=&cover;
     }
-    henka_camera best;
+    henka_camera best=*camera;
     double score=DBL_MAX;
     (void)sandbox3d_camera_consider_aperture(camera,bounds,viewport,safe,blocked,&best,&score);
     if(blocked)

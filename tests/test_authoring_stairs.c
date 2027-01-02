@@ -135,7 +135,12 @@ static bool geometry(henka_authoring_stairs_desc d)
         henka_authoring_mesh_history_destroy(history);
         henka_authoring_mesh_destroy(loaded);
         CHECK(henka_authoring_mesh_save_stl(mesh,path)==HENKA_SUCCESS);
+        fixture = NULL;
+#ifdef _WIN32
+        CHECK(fopen_s(&fixture,path,"rb")==0);
+#else
         fixture = fopen(path,"rb");
+#endif
         CHECK(fixture);
         unsigned char header[84];
         CHECK(fread(header,1U,sizeof(header),fixture)==sizeof(header));

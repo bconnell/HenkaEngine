@@ -37,9 +37,19 @@ static void path_for(char* out,size_t out_bytes,const char* dir,const char* labe
     assert(n>0&&(size_t)n<out_bytes);
 }
 
+static FILE* open_read_frame(const char* path)
+{
+#if defined(_WIN32)
+    FILE* f=NULL;
+    return fopen_s(&f,path,"rb")==0?f:NULL;
+#else
+    return fopen(path,"rb");
+#endif
+}
+
 static size_t differing_channels(const char* a,const char* b,unsigned int threshold)
 {
-    FILE *fa=fopen(a,"rb"),*fb=fopen(b,"rb");assert(fa&&fb);
+    FILE *fa=open_read_frame(a),*fb=open_read_frame(b);assert(fa&&fb);
     unsigned char ha[54],hb[54];assert(fread(ha,1,sizeof ha,fa)==sizeof ha&&fread(hb,1,sizeof hb,fb)==sizeof hb);
     assert(memcmp(ha,hb,sizeof ha)==0);
     size_t n=0U,changed=0U;int va,vb;
@@ -107,7 +117,7 @@ static bool verify_camera(henka_engine* e,henka_mesh* mesh,henka_shader* shader,
  * stages. Bolt pixels exceed this by tens of levels. BMP stores BGR. */
 static size_t bolt_outliers(const char* dry,const char* peak)
 {
-    FILE *a=fopen(dry,"rb"),*b=fopen(peak,"rb");assert(a&&b);
+    FILE *a=open_read_frame(dry),*b=open_read_frame(peak);assert(a&&b);
     assert(fseek(a,54,SEEK_SET)==0&&fseek(b,54,SEEK_SET)==0);
     const double target[3]={1.0,.84,.76};size_t n=0U,outliers=0U;int x,y;
     while((x=fgetc(a))!=EOF){y=fgetc(b);assert(y!=EOF);const double flash=.82*x+.18*target[n%3U]*255.0;

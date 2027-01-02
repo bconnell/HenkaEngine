@@ -4490,7 +4490,7 @@ static henka_result sandbox3d_authoring_commit_preview_internal(
         const henka_authoring_mesh_desc desc = henka_authoring_mesh_get_desc(object->preview_mesh);
         const size_t slots = result_mode == SANDBOX3D_AUTHORING_SELECTION_VERTEX
             ? desc.max_vertices : desc.max_edges;
-        size_t bytes;
+        size_t bytes = 0U;
         bool active_found = false;
         if ((result_mode != SANDBOX3D_AUTHORING_SELECTION_VERTEX &&
              result_mode != SANDBOX3D_AUTHORING_SELECTION_EDGE) ||

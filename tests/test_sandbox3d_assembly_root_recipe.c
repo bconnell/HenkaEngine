@@ -78,9 +78,9 @@ static void exercise(bool curb,bool retain)
     const size_t before=henka_memory_get_allocation_count();
     CHECK(CREATE_DIR(folder)==0);
     henka_authoring_mesh *first=NULL,*second=NULL,*edited=NULL,*result=NULL;
-    create_module("first.hams",4,curb,&first);
-    create_module("second.hams",curb?6:3,curb,&second);
-    create_module("second_edit.hams",curb?8:5,curb,&edited);
+    create_module("first.hams",4.f,curb,&first);
+    create_module("second.hams",curb?6.f:3.f,curb,&second);
+    create_module("second_edit.hams",curb?8.f:5.f,curb,&edited);
     henka_scene_document* doc=NULL;CHECK(henka_scene_document_create(&doc)==HENKA_SUCCESS);
     const henka_scene_document_id root=add_native(doc,"Assembly Root","root.hams",0,(henka_vec3){0},true);
     const henka_scene_document_id a=add_native(doc,"Original A","first.hams",root,(henka_vec3){0},false);
