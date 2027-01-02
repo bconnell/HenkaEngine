@@ -5,7 +5,9 @@
 #include <henka/memory.h>
 #include <henka/persistence.h>
 #include "../examples/sandbox3d/game_authoring.h"
+#include "../examples/sandbox3d/authoring_asset_document.h"
 #include "../examples/sandbox3d/native_paint_texture.h"
+#include "../examples/sandbox3d/native_authoring_project.h"
 #include "../examples/sandbox3d/native_scene_reload.h"
 #include "../examples/sandbox3d/terrain_scene_transition.h"
 #include <henka/terrain_edit_history.h>
@@ -1728,6 +1730,228 @@ static void test_authored_interaction_proxy(const char* parent,bool retain)
         (unsigned long long)owner_id,(unsigned long long)child_id);
 }
 
+static const henka_material_asset* test_native_section_asset(henka_scene* scene,
+    henka_entity entity,henka_authoring_material_slot_id slot)
+{
+    henka_mesh* mesh=NULL;
+    assert(henka_scene_get_entity_mesh(scene,entity,&mesh)==HENKA_SUCCESS && mesh);
+    const henka_material_asset* asset=NULL;bool default_found=false;
+    for(size_t p=0;p<mesh->part_count;++p)
+        for(size_t i=0;i<mesh->parts[p].draw_section_count;++i)
+        {
+            const henka_mesh_draw_section* section=&mesh->parts[p].draw_sections[i];
+            if(section->material_slot_id==slot){assert(section->material_asset);asset=section->material_asset;}
+            if(section->material_slot_id==0){assert(!section->material_asset);default_found=true;}
+        }
+    assert(asset && default_found);
+    return asset;
+}
+
+#include "startup_native_material_regression.inc"
+#include "thin_glass_persistence_regression.inc"
+#include "native_manager_renderer_preservation.inc"
+
+static void test_cold_native_section_material(const char* parent)
+{
+    const size_t before=henka_memory_get_allocation_count();
+    char root[256],other[256],path[512],saved[512],legacy[512],legacy_base[512],legacy_generation[512];
+    assert(snprintf(root,sizeof(root),"%s/cold-section",parent)>0);
+    assert(snprintf(other,sizeof(other),"%s/cold-section-other",parent)>0);
+    assert(CREATE_DIRECTORY(root)==0 && CREATE_DIRECTORY(other)==0);
+    henka_engine_config cfg={0};cfg.application_name="Cold native section material";
+    cfg.asset_base_path=".";cfg.user_data_base_path=root;cfg.window_width=320;cfg.window_height=240;cfg.window_start_hidden=true;
+    henka_engine* engine=NULL;
+    assert(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    henka_material material=henka_material_default();
+    assert(henka_assets_load_shader(assets,"assets/shaders/basic_lit.vert","assets/shaders/basic_lit.frag",&material.shader)==HENKA_SUCCESS);
+    const unsigned char rgba[]={255,20,40,255,20,255,40,255,30,40,255,255,200,200,200,255};
+    assert(snprintf(path,sizeof(path),"%s/finish.tga",root)>0);
+    assert(henka_authoring_save_tga(path,rgba,sizeof(rgba),2,2)==HENKA_SUCCESS);
+    const henka_texture_descriptor texture_desc=henka_texture_descriptor_default_color();
+    assert(henka_assets_load_texture_in_root(assets,root,"finish.tga",&texture_desc,&material.base_color_texture)==HENKA_SUCCESS);
+    material.use_texture=true;material.roughness=0.375f;
+    assert(henka_assets_save_native_material_file(assets,root,"finish.material",&material)==HENKA_SUCCESS);
+    henka_material unrelated=henka_material_default();unrelated.shader=material.shader;unrelated.roughness=.75f;
+    assert(henka_assets_save_native_material_file(assets,other,"finish.material",&unrelated)==HENKA_SUCCESS);
+    henka_authoring_mesh* source=NULL;
+    assert(henka_authoring_mesh_create_box(&(henka_authoring_mesh_desc){32,64,32,8},1,1,1,&source)==HENKA_SUCCESS);
+    henka_authoring_material_slot_id slot=0,unused=0;
+    assert(henka_authoring_mesh_add_material_slot(source,"finish.material",&slot)==HENKA_SUCCESS && slot!=0);
+    assert(henka_authoring_mesh_add_material_slot(source,"absent-unused.material",&unused)==HENKA_SUCCESS);
+    henka_authoring_face_id face=0;assert(henka_authoring_mesh_get_face_id_at(source,0,&face)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_set_face_material_region(source,face,17)==HENKA_SUCCESS);
+    assert(henka_authoring_mesh_set_region_material_slot(source,17,slot)==HENKA_SUCCESS);
+    assert(snprintf(path,sizeof(path),"%s/mesh.hams",root)>0 && henka_authoring_mesh_save_file(source,path)==HENKA_SUCCESS);
+    assert(snprintf(path,sizeof(path),"%s/mesh.hams",other)>0 && henka_authoring_mesh_save_file(source,path)==HENKA_SUCCESS);
+    /* Save an actual editable asset manifest through its canonical owner. */
+    henka_material_asset* saved_asset=NULL;
+    assert(henka_assets_load_native_material_asset(assets,root,"finish.material",&material,&saved_asset)==HENKA_SUCCESS);
+    henka_scene* asset_scene=NULL;assert(henka_scene_create(&asset_scene)==HENKA_SUCCESS);
+    const henka_entity part_entity=henka_scene_create_entity_named(asset_scene,"SectionPart");
+    sandbox3d_authoring_object* part=NULL;
+    assert(sandbox3d_authoring_object_create_from_mesh(engine,asset_scene,part_entity,source,8,&part)==HENKA_SUCCESS);
+    henka_material part_material=henka_material_default();part_material.shader=material.shader;
+    assert(henka_scene_set_entity_material(asset_scene,part_entity,part_material)==HENKA_SUCCESS);
+    /* Save through the actual legacy object project owner before destroying the asset cache. */
+    assert(snprintf(legacy,sizeof(legacy),"%s/legacy.project",root)>0);
+    assert(snprintf(legacy_base,sizeof(legacy_base),"%s/legacy.hams",root)>0);
+    henka_transform stored_transform=henka_transform_identity();stored_transform.position.x=3.25f;
+    assert(henka_scene_set_entity_transform(asset_scene,part_entity,stored_transform)==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_object_save_project(part,legacy,legacy_base)==HENKA_SUCCESS);
+    const char* generation=sandbox3d_authoring_object_get_source_path(part);
+    assert(generation && strlen(generation)<sizeof(legacy_generation));
+    (void)snprintf(legacy_generation,sizeof(legacy_generation),"%s",generation);
+    sandbox3d_authoring_asset_document* asset_doc=NULL;
+    assert(sandbox3d_authoring_asset_document_create(engine,asset_scene,"SectionAsset",&asset_doc)==HENKA_SUCCESS);
+    size_t part_index=SIZE_MAX;
+    assert(sandbox3d_authoring_asset_document_adopt_part(asset_doc,part,SANDBOX3D_AUTHORING_PRIMITIVE_BOX,&part_index)==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_asset_document_save(asset_doc,root,"section.asset")==HENKA_SUCCESS);
+    sandbox3d_authoring_asset_document_destroy(asset_doc);henka_scene_destroy(asset_scene);
+    henka_authoring_mesh_destroy(source);
+    henka_scene_document* document=NULL;assert(henka_scene_document_create(&document)==HENKA_SUCCESS);
+    henka_scene_document_object doc=henka_scene_document_object_default();
+    (void)snprintf(doc.name,sizeof(doc.name),"Slot hydration witness");
+    doc.source.kind=HENKA_SCENE_DOCUMENT_SOURCE_AUTHORING_MESH;
+    (void)snprintf(doc.source.path,sizeof(doc.source.path),"mesh.hams");
+    henka_scene_document_id id=0;
+    assert(henka_scene_document_add_object(document,&doc,&id)==HENKA_SUCCESS);
+    doc.id=id;
+    assert(henka_scene_document_save_file(document,root,"scene.hscene")==HENKA_SUCCESS);
+    assert(henka_scene_document_save_file(document,other,"scene.hscene")==HENKA_SUCCESS);
+    henka_scene_document_destroy(document);henka_engine_destroy(engine);engine=NULL;
+    /* No cache entries from initial file creation survive destruction. */
+    assert(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);
+    assets=henka_engine_get_asset_manager(engine);
+    const henka_material_asset* loaded=NULL;
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_ERROR_UNKNOWN && !loaded);
+    /* Independent cold legacy project, before any native scene loader primes assets. */
+    henka_scene* legacy_scene=NULL;assert(henka_scene_create(&legacy_scene)==HENKA_SUCCESS);
+    henka_entity legacy_entity=henka_scene_create_entity_named(legacy_scene,"LegacyNativeSection");
+    henka_authoring_mesh* initial_mesh=NULL;
+    assert(henka_authoring_mesh_create_box(&(henka_authoring_mesh_desc){32,64,32,8},2,2,2,&initial_mesh)==HENKA_SUCCESS);
+    sandbox3d_authoring_object* legacy_object=NULL;
+    assert(sandbox3d_authoring_object_create_from_mesh(engine,legacy_scene,legacy_entity,initial_mesh,8,&legacy_object)==HENKA_SUCCESS);
+    henka_authoring_mesh_destroy(initial_mesh);
+    const henka_authoring_mesh* prior_source=sandbox3d_authoring_object_get_mesh(legacy_object);
+    const uint64_t prior_revision=sandbox3d_authoring_object_get_geometry_revision(legacy_object);
+    henka_mesh* prior_render=NULL;assert(henka_scene_get_entity_mesh(legacy_scene,legacy_entity,&prior_render)==HENKA_SUCCESS);
+    henka_transform prior_transform;assert(henka_scene_get_entity_transform(legacy_scene,legacy_entity,&prior_transform)==HENKA_SUCCESS);
+    const henka_result legacy_result=sandbox3d_authoring_object_load_project_with_material_root(legacy_object,legacy,root,NULL,NULL);
+    printf("Cold native legacy project reload result=%d, prior empty manager cache\n",(int)legacy_result);fflush(stdout);
+    if(legacy_result!=HENKA_SUCCESS)
+    {
+        henka_mesh* retained_render=NULL;henka_transform retained_transform;
+        assert(sandbox3d_authoring_object_get_mesh(legacy_object)==prior_source);
+        assert(sandbox3d_authoring_object_get_geometry_revision(legacy_object)==prior_revision);
+        assert(henka_scene_get_entity_mesh(legacy_scene,legacy_entity,&retained_render)==HENKA_SUCCESS && retained_render==prior_render);
+        assert(henka_scene_get_entity_transform(legacy_scene,legacy_entity,&retained_transform)==HENKA_SUCCESS);
+        assert(retained_transform.position.x==prior_transform.position.x);
+    }
+    assert(legacy_result==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_object_get_geometry_revision(legacy_object)==prior_revision+1U);
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_SUCCESS && loaded);
+    assert(test_native_section_asset(legacy_scene,legacy_entity,slot)==loaded);
+    henka_transform loaded_transform;assert(henka_scene_get_entity_transform(legacy_scene,legacy_entity,&loaded_transform)==HENKA_SUCCESS && loaded_transform.position.x==stored_transform.position.x);
+    henka_material legacy_material={0};henka_asset_metadata legacy_texture={0};
+    assert(henka_assets_get_material_asset_material(loaded,&legacy_material)==HENKA_SUCCESS && legacy_material.roughness==.375f);
+    assert(legacy_material.base_color_texture && henka_assets_get_texture_metadata(assets,legacy_material.base_color_texture,&legacy_texture)==HENKA_SUCCESS);
+    assert(legacy_texture.source_path && strcmp(legacy_texture.source_path,"finish.tga")==0);
+    char legacy_alias[512];assert(snprintf(legacy_alias,sizeof(legacy_alias),"%s/.",root)>0);
+    assert(sandbox3d_authoring_object_load_project_with_material_root(legacy_object,legacy,legacy_alias,NULL,NULL)==HENKA_SUCCESS);
+    assert(test_native_section_asset(legacy_scene,legacy_entity,slot)==loaded);
+    prior_source=sandbox3d_authoring_object_get_mesh(legacy_object);
+    const uint64_t loaded_revision=sandbox3d_authoring_object_get_geometry_revision(legacy_object);
+    assert(henka_scene_get_entity_mesh(legacy_scene,legacy_entity,&prior_render)==HENKA_SUCCESS);
+    assert(snprintf(path,sizeof(path),"%s/finish.material",root)>0);
+    assert(snprintf(saved,sizeof(saved),"%s/finish.material-withheld",root)>0 && rename(path,saved)==0);
+    assert(sandbox3d_authoring_object_load_project_with_material_root(legacy_object,legacy,root,NULL,NULL)!=HENKA_SUCCESS);
+    assert(rename(saved,path)==0);
+    assert(sandbox3d_authoring_object_load_project_with_material_root(legacy_object,legacy,other,NULL,NULL)!=HENKA_SUCCESS);
+    assert(sandbox3d_authoring_object_get_mesh(legacy_object)==prior_source);
+    assert(sandbox3d_authoring_object_get_geometry_revision(legacy_object)==loaded_revision);
+    henka_mesh* retained_legacy_render=NULL;
+    assert(henka_scene_get_entity_mesh(legacy_scene,legacy_entity,&retained_legacy_render)==HENKA_SUCCESS && retained_legacy_render==prior_render);
+    assert(test_native_section_asset(legacy_scene,legacy_entity,slot)==loaded);
+    assert(henka_scene_get_entity_transform(legacy_scene,legacy_entity,&loaded_transform)==HENKA_SUCCESS && loaded_transform.position.x==stored_transform.position.x);
+    printf("Cold legacy project slot, texture identity, warm alias, missing/conflicting root rollback PASS\n");
+    sandbox3d_authoring_object_destroy(legacy_object);henka_scene_destroy(legacy_scene);henka_engine_destroy(engine);engine=NULL;
+    /* Preserve the original independent cold scene regression, rather than warm it. */
+    assert(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);assets=henka_engine_get_asset_manager(engine);loaded=NULL;
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_ERROR_UNKNOWN && !loaded);
+    henka_scene* scene=NULL;sandbox3d_game_authoring* coordinator=NULL;
+    const henka_result cold=sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&scene,&coordinator);
+    printf("Cold native section open result=%d; slot=%u empty prior cache\n",(int)cold,(unsigned)slot);fflush(stdout);
+    assert(cold==HENKA_SUCCESS && scene && coordinator);
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_SUCCESS && loaded);
+    henka_material got={0};assert(henka_assets_get_material_asset_material(loaded,&got)==HENKA_SUCCESS);
+    henka_asset_metadata tex={0};
+    assert(got.roughness==0.375f && got.base_color_texture && henka_assets_get_texture_metadata(assets,got.base_color_texture,&tex)==HENKA_SUCCESS);
+    assert(tex.source_path && strcmp(tex.source_path,"finish.tga")==0);
+    henka_texture* exact_texture=NULL;
+    assert(henka_assets_load_texture_in_root(assets,root,"finish.tga",&texture_desc,&exact_texture)==HENKA_SUCCESS && exact_texture==got.base_color_texture);
+    henka_entity entity=0;assert(sandbox3d_game_authoring_get_entity_for_document_id(coordinator,id,&entity)==HENKA_SUCCESS);
+    assert(test_native_section_asset(scene,entity,slot)==loaded);
+    henka_mesh* mesh=NULL;assert(henka_scene_get_entity_mesh(scene,entity,&mesh)==HENKA_SUCCESS && mesh);
+    /* Warm opening uses exact existing borrowed asset identity. */
+    henka_scene* warm_scene=NULL;sandbox3d_game_authoring* warm=NULL;
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,"scene.hscene",engine,&warm_scene,&warm)==HENKA_SUCCESS);
+    henka_entity warm_entity=0;assert(sandbox3d_game_authoring_get_entity_for_document_id(warm,id,&warm_entity)==HENKA_SUCCESS);
+    assert(test_native_section_asset(warm_scene,warm_entity,slot)==loaded);
+    sandbox3d_game_authoring_destroy(warm);henka_scene_destroy(warm_scene);warm=NULL;warm_scene=NULL;
+    char alias[512];assert(snprintf(alias,sizeof(alias),"%s/.",root)>0);
+    assert(sandbox3d_game_authoring_open_scene_with_engine(alias,"scene.hscene",engine,&warm_scene,&warm)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_get_entity_for_document_id(warm,id,&warm_entity)==HENKA_SUCCESS && test_native_section_asset(warm_scene,warm_entity,slot)==loaded);
+    sandbox3d_game_authoring_destroy(warm);henka_scene_destroy(warm_scene);
+    /* Same relative material identity in another project is not the same source. */
+    henka_scene* rejected=NULL;sandbox3d_game_authoring* rejected_coordinator=NULL;
+    assert(sandbox3d_game_authoring_open_scene_with_engine(other,"scene.hscene",engine,&rejected,&rejected_coordinator)!=HENKA_SUCCESS && !rejected && !rejected_coordinator);
+    assert(henka_assets_get_material_asset_material(loaded,&got)==HENKA_SUCCESS && got.roughness==.375f);
+    /* Missing file during warm reload must leave the live scene untouched. */
+    assert(snprintf(path,sizeof(path),"%s/finish.material",root)>0);
+    assert(snprintf(saved,sizeof(saved),"%s/finish.backup",root)>0);
+    assert(rename(path,saved)==0);
+    const uint64_t revision=henka_scene_get_render_revision(scene);
+    assert(sandbox3d_game_authoring_reload(coordinator,root)!=HENKA_SUCCESS);
+    henka_mesh* unchanged=NULL;
+    assert(henka_scene_get_entity_mesh(scene,entity,&unchanged)==HENKA_SUCCESS && unchanged==mesh && henka_scene_get_render_revision(scene)==revision);
+    assert(rename(saved,path)==0);
+    sandbox3d_game_authoring_destroy(coordinator);henka_scene_destroy(scene);henka_engine_destroy(engine);engine=NULL;
+    /* Editor restore is also a separate cold path: no game load warmed it. */
+    assert(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);
+    assets=henka_engine_get_asset_manager(engine);loaded=NULL;
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_ERROR_UNKNOWN);
+    henka_scene* editable_scene=NULL;assert(henka_scene_create(&editable_scene)==HENKA_SUCCESS);
+    const henka_entity editable_entity=henka_scene_create_entity_named(editable_scene,"Editable slot");
+    sandbox3d_authoring_object* editable=NULL;
+    assert(sandbox3d_authoring_object_restore_scene_geometry(engine,editable_scene,editable_entity,root,&doc,8,&editable)==HENKA_SUCCESS);
+    henka_authoring_material_slot_id actual=0;
+    assert(henka_authoring_mesh_get_region_material_slot(sandbox3d_authoring_object_get_mesh(editable),17,&actual)==HENKA_SUCCESS && actual==slot);
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_SUCCESS && test_native_section_asset(editable_scene,editable_entity,slot)==loaded);
+    sandbox3d_authoring_object_destroy(editable);henka_scene_destroy(editable_scene);henka_engine_destroy(engine);engine=NULL;
+    /* The separate editable asset-document loader starts with a cold manager too. */
+    assert(henka_engine_create(&cfg,&engine)==HENKA_SUCCESS);
+    assets=henka_engine_get_asset_manager(engine);loaded=NULL;asset_scene=NULL;asset_doc=NULL;
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_ERROR_UNKNOWN);
+    assert(henka_scene_create(&asset_scene)==HENKA_SUCCESS);
+    assert(sandbox3d_authoring_asset_document_load(engine,asset_scene,root,"section.asset",8,NULL,&asset_doc)==HENKA_SUCCESS);
+    part=sandbox3d_authoring_asset_document_get_part(asset_doc,0);assert(part);
+    assert(henka_assets_get_material_asset_for_path(assets,"finish.material",&loaded)==HENKA_SUCCESS &&
+        test_native_section_asset(asset_scene,sandbox3d_authoring_object_get_entity(part),slot)==loaded);
+    sandbox3d_authoring_asset_document_destroy(asset_doc);henka_scene_destroy(asset_scene);henka_engine_destroy(engine);
+    const char* asset_files[]={"section.asset","authored_assets/SectionAsset/rev1/SectionPart.hams","authored_assets/SectionAsset/rev1/SectionPart.material"};
+    for(size_t i=0;i<3;++i){assert(snprintf(path,sizeof(path),"%s/%s",root,asset_files[i])>0 && remove(path)==0);}
+    const char* asset_dirs[]={"authored_assets/SectionAsset/rev1","authored_assets/SectionAsset","authored_assets"};
+    for(size_t i=0;i<3;++i){assert(snprintf(path,sizeof(path),"%s/%s",root,asset_dirs[i])>0 && REMOVE_DIRECTORY(path)==0);}
+    const char* files[]={"finish.tga","finish.material","mesh.hams","scene.hscene"};
+    for(size_t i=0;i<4;++i){assert(snprintf(path,sizeof(path),"%s/%s",root,files[i])>0 && remove(path)==0);}
+    for(size_t i=1;i<4;++i){assert(snprintf(path,sizeof(path),"%s/%s",other,files[i])>0 && remove(path)==0);}
+    assert(remove(legacy)==0 && remove(legacy_generation)==0);
+    assert(REMOVE_DIRECTORY(root)==0 && REMOVE_DIRECTORY(other)==0);
+    assert(henka_memory_get_allocation_count()==before);
+    printf("Cold section material runtime, editor and editable asset slot, exact texture identity, warm reuse, missing and mismatched rejection PASS\n");
+}
+
 static void test_default_native_material(const char* parent)
 {
     char root[256],path[512];
@@ -2024,6 +2248,14 @@ int main(int argc,char** argv)
         assert(henka_memory_get_allocation_count()==before);
         return 0;
     }
+    if(argc==3 && !strcmp(argv[1],"--manager-renderer-preservation"))
+    { test_native_manager_renderer_preservation(argv[2]); return 0; }
+    if(argc==3 && !strcmp(argv[1],"--thin-glass-persistence"))
+    { test_thin_glass_persistence(argv[2]); return 0; }
+    if(argc==3 && !strcmp(argv[1],"--startup-material-transaction"))
+    { test_startup_native_material_transaction(argv[2]); return 0; }
+    if(argc==3 && !strcmp(argv[1],"--cold-native-slot"))
+    { test_cold_native_section_material(argv[2]); return 0; }
     if(argc==3 && !strcmp(argv[1],"--retain-interaction-proxy"))
     {
         test_authored_interaction_proxy(argv[2],true);
@@ -2059,6 +2291,10 @@ int main(int argc,char** argv)
     test_weather_shelter_capture(root);
     test_authored_interaction_proxy(root,false);
     test_default_native_material(root);
+    test_cold_native_section_material(root);
+    test_startup_native_material_transaction(root);
+    test_thin_glass_persistence(root);
+    test_native_manager_renderer_preservation(root);
     test_persisted_obj_make_editable(root);
 #endif
 

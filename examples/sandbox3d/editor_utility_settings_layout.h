@@ -71,6 +71,8 @@ typedef struct sandbox3d_utility_settings_layout
     henka_ui_rect weather_precision_apply;
     henka_ui_rect weather_precision_cancel;
     bool weather_precision_open;
+    henka_ui_rect weather_track_toggle;
+    henka_ui_rect weather_track_rows[16];
     henka_ui_rect compass_heading;
     float content_height;
     unsigned int adjustment_row_count;
@@ -88,6 +90,10 @@ henka_result sandbox3d_utility_settings_layout_build(
     bool weather_precision_open,
     float scroll_offset,
     sandbox3d_utility_settings_layout* out_layout);
+
+henka_result sandbox3d_utility_settings_layout_build_with_track(
+    henka_ui_rect viewport,bool scale_stacked,bool weather_precision_open,
+    bool track_open,float scroll_offset,sandbox3d_utility_settings_layout* out_layout);
 
 bool sandbox3d_utility_settings_rect_is_fully_visible(
     henka_ui_rect viewport,

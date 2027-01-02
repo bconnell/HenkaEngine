@@ -60,10 +60,27 @@ henka_result sandbox3d_project_prepare_native_geometry(
     const sandbox3d_project_native_geometry* sources, size_t source_count,
     henka_scene_document** out_prepared_scene,
     sandbox3d_project_native_geometry_stage** out_stage);
+/* Admit one explicitly staged derived assembly root, never a generic v9
+ * bypass. Verify the canonical prepared document against both exact source
+ * meshes and root metadata/cache before returning; reverify before publish.
+ * Cancel retains no generated files, source operands remain untouched. */
+henka_result sandbox3d_project_prepare_assembly_geometry(
+    const henka_scene_document* candidate_scene,
+    const char* project_root,const char* scene_relative_path,const char* manifest_relative_path,
+    const sandbox3d_project_native_geometry* source,
+    henka_scene_document** out_prepared_scene,sandbox3d_project_native_geometry_stage** out_stage);
 henka_result sandbox3d_project_publish_native_geometry(
     sandbox3d_project_native_geometry_stage* stage,
     const henka_scene_document* prepared_scene,
     const henka_settings* candidate_manifest, bool allow_scene_replace);
+/* Shared generation lease across candidate scene and Undo/Redo owners. */
+henka_result sandbox3d_project_native_geometry_stage_retain(sandbox3d_project_native_geometry_stage* stage);
+henka_scene_document_id sandbox3d_project_native_geometry_stage_assembly_root(
+    const sandbox3d_project_native_geometry_stage* stage);
+bool sandbox3d_project_native_geometry_stage_is_pending(const sandbox3d_project_native_geometry_stage* stage);
+henka_result sandbox3d_project_publish_native_geometry_batch(
+    sandbox3d_project_native_geometry_stage* const* stages,size_t count,
+    const henka_scene_document* prepared_scene,const henka_settings* manifest,bool allow_scene_replace);
 void sandbox3d_project_destroy_native_geometry_stage(
     sandbox3d_project_native_geometry_stage* stage);
 

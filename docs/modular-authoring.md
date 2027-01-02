@@ -46,6 +46,41 @@ visual/hardware validation are separate work, not claims of these constructors.
 Example dimensions are authoring presets, not certification of building-code
 compliance.
 
+## Join and detach exact modular pairs
+
+In an ordinary scene without terrain-owned geometry, save two top-level
+native editable leaf modules, align one exact opposed planar cap, and
+Shift-select the two objects in the Scene Objects hierarchy. **Join Modules**
+infers the unique interface from the actual mesh extents, evaluates exact
+closed-cap removal and stitching, and creates an assembly root. The source
+identities, authored transforms, UVs, material definitions and visibility /
+collision intent are retained. The active assembly renders one evaluated
+mesh with one native triangle collider when the compatible source collision
+policy is enabled; the original child surfaces and colliders are suppressed
+as a derived projection, not deleted. The root's supported translation moves
+both sources with it.
+
+The operation stages a native scene transaction and does not save the scene.
+Scene Undo / Redo reverses the assembly transaction, and the normal explicit
+Save publishes the assembly recipe and immutable derived native geometry.
+Cold reopen validates the source dependencies and recomputes the exact
+derived geometry before admission. **Detach Assembly** retains the original
+source objects at their current world positions and restores ordinary editing
+and their authored render / collision settings. Pending, uncommitted native
+generation files are retired when their history references are discarded.
+
+This path supports two compatible, directly parented, translation-only raw
+native mesh leaves sharing one exact axis-aligned interface. It does not
+resolve arbitrary overlapping solids, nested assemblies, rich per-source
+metadata, incompatible collision policy, active child remodeling, live
+re-evaluation, root rotation / scale, or Save As with retained pending
+generations. It rejects those unsupported operations instead of silently
+changing an authored source. Source editing after detach and ordinary
+permanent exact-cap joining remain distinct paths. Native wall and curb
+pointer replays, document readback, collision ownership, Undo / Redo, explicit
+Save and cold reopen are verified in Linux software-rendered development
+builds; Windows package and hardware acceptance are separate.
+
 ## Extension direction
 
 Extend the same native path for architectural corners, doors, windows,

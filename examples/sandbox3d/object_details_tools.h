@@ -59,6 +59,10 @@ henka_result sandbox3d_prepare_material_editor_binding(
     sandbox3d_material_editor_binding* bindings,
     size_t binding_count);
 
+sandbox3d_material_editor_binding* sandbox3d_find_material_editor_binding(
+    sandbox3d_material_editor_binding* bindings, size_t binding_count, henka_entity entity);
+void sandbox3d_material_history_reset(sandbox3d_material_editor_binding* binding);
+
 void sandbox3d_destroy_material_editor_bindings(
     sandbox3d_material_editor_binding* bindings,
     size_t binding_count);

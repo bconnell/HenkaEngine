@@ -228,6 +228,12 @@ henka_result henka_authoring_mesh_add_material_slot(
     henka_authoring_material_slot_id* out_slot_id);
 size_t henka_authoring_mesh_get_material_slot_count(
     const henka_authoring_mesh* mesh);
+/* Caller provides one output entry per stable slot ID. Only face-referenced
+ * slots receive borrowed paths (slot zero is the empty string); unused slots
+ * are NULL. The source remains authoritative and output is unchanged on an
+ * invalid argument. One validated traversal, independent of render density. */
+henka_result henka_authoring_mesh_get_referenced_material_paths(
+    const henka_authoring_mesh* mesh, const char** paths, size_t slot_count);
 henka_result henka_authoring_mesh_get_material_slot_at(
     const henka_authoring_mesh* mesh,
     size_t ordinal,

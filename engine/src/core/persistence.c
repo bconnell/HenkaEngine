@@ -414,6 +414,11 @@ static bool henka_relative_path_is_confined(const char* relative_path)
     return true;
 }
 
+bool henka_persistence_is_canonical_relative_path(const char* relative)
+{
+    return henka_relative_path_is_confined(relative)&&strchr(relative,'\\')==NULL;
+}
+
 static bool henka_parse_int_value(const char* value, int* out_value)
 {
     char* end;

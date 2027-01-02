@@ -513,6 +513,7 @@ struct henka_shader
     struct henka_renderer* renderer;
     bool asset_manager_owned;
     bool supports_particle_scattering;
+    bool supports_neutral_thin_glass;
     void* backend_data;
 };
 
@@ -825,6 +826,7 @@ void henka_opengl_renderer_ui_font_resource_update_discard(
     henka_renderer_ui_font_resource_update* update);
 void henka_opengl_renderer_resize_viewport(struct henka_renderer* renderer, int width, int height);
 void henka_opengl_renderer_sync_scene_target(struct henka_renderer* renderer);
+void henka_opengl_renderer_invalidate_exposure_history(struct henka_renderer* renderer);
 henka_result henka_opengl_renderer_set_vsync(struct henka_renderer* renderer, bool enabled);
 bool henka_opengl_renderer_is_hdr_ready(const struct henka_renderer* renderer);
 bool henka_opengl_renderer_is_shadow_ready(const struct henka_renderer* renderer);

@@ -529,7 +529,10 @@ henka_result henka_renderer_set_viewport_exposure(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
+    const bool changed = renderer->exposure != exposure_stops;
     renderer->exposure = exposure_stops;
+    if (changed)
+        henka_opengl_renderer_invalidate_exposure_history(renderer);
     return HENKA_SUCCESS;
 }
 

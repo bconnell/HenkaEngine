@@ -211,8 +211,50 @@ static void henka_test_scene_module_form(void)
     HENKA_TEST_ASSERT(form.kind==SANDBOX3D_SCENE_MODULE_NONE && !form.profile && !form.path);
 }
 
+static void henka_test_maximized_workspace_scene_input(void)
+{
+    henka_ui_context* ui = NULL;
+    HENKA_TEST_ASSERT(henka_ui_create(&ui) == HENKA_SUCCESS);
+    const sandbox3d_editor_layout_visibility visibility = {true, true, true, true, true, false};
+    const int sizes[][2] = {{1280, 720}, {1024, 576}, {640, 360}};
+    for (size_t i = 0U; i < sizeof(sizes) / sizeof(sizes[0]); ++i)
+    {
+        sandbox3d_workspace_model workspace;
+        sandbox3d_workspace_model_reset(&workspace);
+        sandbox3d_editor_frame_layout normal, maximized, restored;
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_build(ui, &workspace, &visibility,
+            sizes[i][0], sizes[i][1], &normal) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_scene_input_available(&normal, true));
+        sandbox3d_workspace_set_maximized_section(&workspace, SANDBOX3D_WORKSPACE_PANEL_OBJECT_DETAILS);
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_build(ui, &workspace, &visibility,
+            sizes[i][0], sizes[i][1], &maximized) == HENKA_SUCCESS);
+        /* The backing renderer viewport is valid and intentionally full-size,
+         * including points belonging to the Details panel; it must never be
+         * interpreted as a visible Scene View or its wheel input is lost. */
+        HENKA_TEST_ASSERT(maximized.scene_viewport.width == sizes[i][0]);
+        HENKA_TEST_ASSERT(maximized.scene_viewport.height == sizes[i][1]);
+        HENKA_TEST_ASSERT(maximized.object_details_panel.width > 0.0f &&
+            maximized.scene_header.height == 0.0f);
+        const henka_vec2 point = {
+            maximized.object_details_panel.x + maximized.object_details_panel.width * 0.5f,
+            maximized.object_details_panel.y + maximized.object_details_panel.height * 0.5f};
+        HENKA_TEST_ASSERT(henka_viewport_contains_point(maximized.scene_viewport, point));
+        HENKA_TEST_ASSERT(henka_ui_rect_contains(maximized.object_details_panel, point));
+        HENKA_TEST_ASSERT(!sandbox3d_editor_frame_layout_scene_input_available(&maximized, true));
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_scene_input_available(&maximized, false));
+        sandbox3d_workspace_restore_maximized_section(&workspace);
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_build(ui, &workspace, &visibility,
+            sizes[i][0], sizes[i][1], &restored) == HENKA_SUCCESS);
+        HENKA_TEST_ASSERT(sandbox3d_editor_frame_layout_scene_input_available(&restored, true));
+        HENKA_TEST_ASSERT(memcmp(&normal.scene_viewport, &restored.scene_viewport, sizeof(henka_viewport)) == 0);
+    }
+    HENKA_TEST_ASSERT(!sandbox3d_editor_frame_layout_scene_input_available(NULL, true));
+    henka_ui_destroy(ui);
+}
+
 void henka_test_sandbox3d_editor_layout(void)
 {
+    henka_test_maximized_workspace_scene_input();
     henka_test_scene_palette_categories();
     henka_test_scene_module_form();
     sandbox3d_editor_layout_metrics metrics;

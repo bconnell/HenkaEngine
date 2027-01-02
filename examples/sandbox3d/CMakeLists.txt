@@ -6,6 +6,7 @@ add_executable(henka_sandbox3d
     editor_controls.c
     editor_numeric_fields.c
     editor_weather_precision.c
+    editor_weather_track.c
     editor_memory_status.c
     editor_ui_state.c
     camera_tools.c
@@ -27,6 +28,7 @@ add_executable(henka_sandbox3d
     modeling_selection_scene.c
     modeling_toolbar.c
     object_details_tools.c
+    native_authoring_project.c
     interaction_tools.c
     terrain_autosave.c
     terrain_scene_transition.c
@@ -47,8 +49,10 @@ add_executable(henka_sandbox3d
     air_hockey_rules.c
     foosball_rules.c
     game_authoring.c
+    assembly_projection.c
     gait_playback.c
     project_path.c
+    assembly_root_recipe.c
     project_save_transaction.c
     scene_name_editor.c
     scene_path_editor.c

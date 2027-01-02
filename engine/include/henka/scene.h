@@ -36,7 +36,8 @@ typedef enum henka_material_type
     HENKA_MATERIAL_TYPE_UNLIT,
     HENKA_MATERIAL_TYPE_VERTEX_COLOR,
     HENKA_MATERIAL_TYPE_PROCEDURAL_RESERVED,
-    HENKA_MATERIAL_TYPE_PARTICLE_SCATTER
+    HENKA_MATERIAL_TYPE_PARTICLE_SCATTER,
+    HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS
 } henka_material_type;
 
 typedef enum henka_material_alpha_mode
@@ -400,6 +401,8 @@ henka_material henka_material_terrain_default(void);
 /* Depth-tested, alpha-blended isotropic single-scattering particles using
  * the explicit shared material shader capability; no emissive shortcut. */
 henka_material henka_material_particle_scatter_default(void);
+/* Smooth neutral, lossless pane. Environment reflection and scene transport only. */
+henka_material henka_material_neutral_thin_glass_default(void);
 henka_scene_environment_desc henka_scene_environment_default(void);
 /* Returns usable cloud parameters, initially disabled. Assign to the scene
  * environment and enable explicitly. HSCN v18 serializes these values. */

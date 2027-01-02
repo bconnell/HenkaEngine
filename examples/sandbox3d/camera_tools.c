@@ -279,6 +279,179 @@ bool sandbox3d_camera_apply_framed_preset(
     return true;
 }
 
+typedef struct sandbox3d_camera_aperture
+{
+    double left, top, right, bottom;
+} sandbox3d_camera_aperture;
+
+static bool sandbox3d_camera_aperture_valid(sandbox3d_camera_aperture r)
+{
+    return isfinite(r.left) && isfinite(r.top) && isfinite(r.right) && isfinite(r.bottom) &&
+        r.left < r.right && r.top < r.bottom;
+}
+
+static bool sandbox3d_camera_aperture_overlaps(sandbox3d_camera_aperture a,
+    sandbox3d_camera_aperture b)
+{
+    return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+static bool sandbox3d_camera_project_bounds_rect(const henka_camera* camera,
+    henka_bounds bounds, henka_viewport viewport, sandbox3d_camera_aperture* out)
+{
+    sandbox3d_camera_aperture projected = {DBL_MAX, DBL_MAX, -DBL_MAX, -DBL_MAX};
+    for (size_t i=0U;i<8U;++i)
+    {
+        const double x=(double)bounds.center.x + ((i&1U)?bounds.extents.x:-bounds.extents.x);
+        const double y=(double)bounds.center.y + ((i&2U)?bounds.extents.y:-bounds.extents.y);
+        const double z=(double)bounds.center.z + ((i&4U)?bounds.extents.z:-bounds.extents.z);
+        if (fabs(x)>FLT_MAX || fabs(y)>FLT_MAX || fabs(z)>FLT_MAX) return false;
+        henka_vec2 screen;
+        float depth;
+        if (henka_camera_world_to_screen(camera,viewport.width,viewport.height,
+            (henka_vec3){(float)x,(float)y,(float)z},&screen,&depth)!=HENKA_SUCCESS ||
+            !isfinite(screen.x)||!isfinite(screen.y))return false;
+        const double sx=(double)viewport.x+screen.x,sy=(double)viewport.y+screen.y;
+        projected.left=fmin(projected.left,sx);projected.right=fmax(projected.right,sx);
+        projected.top=fmin(projected.top,sy);projected.bottom=fmax(projected.bottom,sy);
+    }
+    *out=projected;
+    return true;
+}
+
+/* Exact corner constraints avoid the independent half-depth and
+ * half-height maxima overestimating the distance of an oblique box. The
+ * Native framing uses a 15% composition margin. An 18% margin here
+ * leaves a little extra space for the first explicitly selected face
+ * orbit, without using the much looser independent extent maxima. */
+static void sandbox3d_camera_tighten_perspective_aperture(henka_camera* camera,
+    henka_bounds bounds,double horizontal,double vertical)
+{
+    if(camera->projection_mode!=HENKA_CAMERA_PROJECTION_PERSPECTIVE)return;
+    const double tangent=tan((double)camera->field_of_view_radians*.5);
+    const double hlimit=tangent*(double)camera->aspect_ratio*horizontal/1.18;
+    const double vlimit=tangent*vertical/1.18;
+    if(!isfinite(hlimit)||!isfinite(vlimit)||hlimit<=0.0||vlimit<=0.0)return;
+    const henka_vec3 forward=henka_camera_get_forward(camera);
+    const henka_vec3 right=henka_camera_get_right(camera);
+    const henka_vec3 up=henka_camera_get_up(camera);
+    double distance=0.0;
+    for(size_t i=0U;i<8U;++i)
+    {
+        const double x=(i&1U)?bounds.extents.x:-bounds.extents.x;
+        const double y=(i&2U)?bounds.extents.y:-bounds.extents.y;
+        const double z=(i&4U)?bounds.extents.z:-bounds.extents.z;
+        const double forward_offset=x*forward.x+y*forward.y+z*forward.z;
+        const double right_offset=x*right.x+y*right.y+z*right.z;
+        const double up_offset=x*up.x+y*up.y+z*up.z;
+        distance=fmax(distance,fabs(right_offset)/hlimit-forward_offset);
+        distance=fmax(distance,fabs(up_offset)/vlimit-forward_offset);
+        distance=fmax(distance,(double)camera->near_plane+.75-forward_offset);
+    }
+    const double x=(double)bounds.center.x-distance*forward.x;
+    const double y=(double)bounds.center.y-distance*forward.y;
+    const double z=(double)bounds.center.z-distance*forward.z;
+    const double dx=(double)camera->position.x-bounds.center.x;
+    const double dy=(double)camera->position.y-bounds.center.y;
+    const double dz=(double)camera->position.z-bounds.center.z;
+    if(!isfinite(distance)||distance<=0.0||distance*distance>=dx*dx+dy*dy+dz*dz||
+        fabs(x)>FLT_MAX||fabs(y)>FLT_MAX||fabs(z)>FLT_MAX)return;
+    henka_camera candidate=*camera;
+    candidate.position=(henka_vec3){(float)x,(float)y,(float)z};
+    if(henka_camera_is_valid(&candidate))*camera=candidate;
+}
+
+static bool sandbox3d_camera_consider_aperture(
+    const henka_camera* initial,henka_bounds bounds,henka_viewport viewport,
+    sandbox3d_camera_aperture candidate_area,const sandbox3d_camera_aperture* overlay,
+    henka_camera* best,double* best_score)
+{
+    const double center_x=(double)viewport.x+(double)viewport.width*.5;
+    const double center_y=(double)viewport.y+(double)viewport.height*.5;
+    const double horizontal=fmin(center_x-candidate_area.left,candidate_area.right-center_x)/
+        ((double)viewport.width*.5);
+    const double vertical=fmin(center_y-candidate_area.top,candidate_area.bottom-center_y)/
+        ((double)viewport.height*.5);
+    if(!sandbox3d_camera_aperture_valid(candidate_area)||horizontal<=0.0||vertical<=0.0 ||
+        horizontal>1.0||vertical>1.0)return false;
+
+    henka_camera candidate=*initial;
+    const double aspect=(double)initial->aspect_ratio*horizontal/vertical;
+    if(!isfinite(aspect)||aspect<=0.0||aspect>FLT_MAX)return false;
+    candidate.aspect_ratio=(float)aspect;
+    if(candidate.projection_mode==HENKA_CAMERA_PROJECTION_PERSPECTIVE)
+    {
+        const double fov=2.0*atan(tan((double)initial->field_of_view_radians*.5)*vertical);
+        if(!isfinite(fov)||fov<=0.0)return false;
+        candidate.field_of_view_radians=(float)fov;
+    }
+    if(!henka_camera_frame_bounds(&candidate,bounds,initial->yaw_radians,initial->pitch_radians))
+        return false;
+    if(candidate.projection_mode==HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC)
+    {
+        const double height=(double)candidate.orthographic_height/vertical;
+        if(!isfinite(height)||height>FLT_MAX)return false;
+        candidate.orthographic_height=(float)height;
+    }
+    /* The camera math above uses an equivalent smaller frustum only for
+     * solving distance/height. Render against the actual projection. */
+    candidate.aspect_ratio=initial->aspect_ratio;
+    candidate.field_of_view_radians=initial->field_of_view_radians;
+    if(!henka_camera_is_valid(&candidate))return false;
+    sandbox3d_camera_tighten_perspective_aperture(&candidate,bounds,horizontal,vertical);
+    sandbox3d_camera_aperture screen;
+    if(!sandbox3d_camera_project_bounds_rect(&candidate,bounds,viewport,&screen) ||
+        screen.left<candidate_area.left-.01 || screen.top<candidate_area.top-.01 ||
+        screen.right>candidate_area.right+.01 || screen.bottom>candidate_area.bottom+.01 ||
+        (overlay && sandbox3d_camera_aperture_overlaps(screen,*overlay)))return false;
+    const double dx=(double)candidate.position.x-bounds.center.x;
+    const double dy=(double)candidate.position.y-bounds.center.y;
+    const double dz=(double)candidate.position.z-bounds.center.z;
+    const double score=candidate.projection_mode==HENKA_CAMERA_PROJECTION_ORTHOGRAPHIC?
+        candidate.orthographic_height:dx*dx+dy*dy+dz*dz;
+    if(!isfinite(score)||score>=*best_score)return false;
+    *best=candidate;*best_score=score;
+    return true;
+}
+
+bool sandbox3d_camera_frame_bounds_in_aperture(henka_camera* camera,
+    henka_bounds bounds,henka_viewport viewport,henka_viewport usable,const henka_ui_rect* overlay)
+{
+    if(!henka_camera_is_valid(camera)||!sandbox3d_camera_bounds_are_valid(bounds)||
+        viewport.width<=0||viewport.height<=0||usable.width<=0||usable.height<=0)return false;
+    const sandbox3d_camera_aperture full={viewport.x,viewport.y,
+        (double)viewport.x+viewport.width,(double)viewport.y+viewport.height};
+    const sandbox3d_camera_aperture safe={usable.x,usable.y,
+        (double)usable.x+usable.width,(double)usable.y+usable.height};
+    if(safe.left<full.left||safe.top<full.top||safe.right>full.right||safe.bottom>full.bottom)return false;
+    sandbox3d_camera_aperture cover;
+    const sandbox3d_camera_aperture* blocked=NULL;
+    if(overlay)
+    {
+        cover=(sandbox3d_camera_aperture){overlay->x,overlay->y,
+            (double)overlay->x+overlay->width,(double)overlay->y+overlay->height};
+        if(!sandbox3d_camera_aperture_valid(cover))return false;
+        if(sandbox3d_camera_aperture_overlaps(safe,cover))blocked=&cover;
+    }
+    henka_camera best;
+    double score=DBL_MAX;
+    (void)sandbox3d_camera_consider_aperture(camera,bounds,viewport,safe,blocked,&best,&score);
+    if(blocked)
+    {
+        /* Exclude the actual occupied overlay in whichever direction
+         * yields the closest successful centered whole-object framing. */
+        const sandbox3d_camera_aperture alternatives[]={
+            {safe.left,safe.top,fmin(safe.right,cover.left),safe.bottom},
+            {fmax(safe.left,cover.right),safe.top,safe.right,safe.bottom},
+            {safe.left,safe.top,safe.right,fmin(safe.bottom,cover.top)},
+            {safe.left,fmax(safe.top,cover.bottom),safe.right,safe.bottom}};
+        for(size_t i=0U;i<sizeof(alternatives)/sizeof(alternatives[0]);++i)
+            (void)sandbox3d_camera_consider_aperture(camera,bounds,viewport,alternatives[i],blocked,&best,&score);
+    }
+    if(score==DBL_MAX)return false;
+    *camera=best;return true;
+}
+
 /* Integrate the zoom distance over logical wheel steps, rather than applying
  * a linear approximation once per frame. Keep the established 12% far-field
  * and 0.25-unit near-field notch sizes, including continuous transitions

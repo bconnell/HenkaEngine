@@ -114,12 +114,22 @@ if(HENKA_BUILD_CLIENT AND HENKA_BUILD_EXAMPLES)
 endif()
 
 add_executable(henka_sandbox3d_native_scene_geometry_tests
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
     test_sandbox3d_native_scene_geometry.c)
 target_link_libraries(henka_sandbox3d_native_scene_geometry_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_sandbox3d_native_scene_geometry_tests)
 add_test(NAME henka_sandbox3d_native_scene_geometry_tests COMMAND henka_sandbox3d_native_scene_geometry_tests)
+
+add_executable(henka_sandbox3d_assembly_join_stage_tests
+    ../examples/sandbox3d/assembly_root_recipe.c
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_save_transaction.c
+    test_sandbox3d_assembly_join_stage.c)
+target_link_libraries(henka_sandbox3d_assembly_join_stage_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_sandbox3d_assembly_join_stage_tests)
+add_test(NAME henka_sandbox3d_assembly_join_stage_tests COMMAND henka_sandbox3d_assembly_join_stage_tests)
 
 add_executable(henka_headless_runtime_tests
     test_headless_runtime.c
@@ -428,6 +438,12 @@ henka_enable_project_warnings(henka_scene_document_tests)
 
 add_test(NAME henka_scene_document_tests COMMAND henka_scene_document_tests)
 
+add_executable(henka_scene_weather_binding_tests test_scene_weather_binding.c)
+target_link_libraries(henka_scene_weather_binding_tests PRIVATE henka_runtime)
+henka_enable_project_warnings(henka_scene_weather_binding_tests)
+add_test(NAME henka_scene_weather_binding_tests COMMAND henka_scene_weather_binding_tests)
+
+
 add_executable(henka_script_host_tests
     test_script_host.c
 )
@@ -654,6 +670,8 @@ add_executable(henka_sandbox3d_project_player_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_scene_catalog.c
@@ -682,6 +700,11 @@ add_test(NAME henka_sandbox3d_project_player_tests COMMAND henka_sandbox3d_proje
 set_tests_properties(henka_sandbox3d_project_player_tests PROPERTIES
     ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 45)
 
+add_test(NAME henka_sandbox3d_project_routed_weather_tests
+    COMMAND henka_sandbox3d_project_player_tests --test-routed-weather)
+set_tests_properties(henka_sandbox3d_project_routed_weather_tests PROPERTIES
+    ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+
 add_test(NAME henka_sandbox3d_project_route_travel_tests
     COMMAND henka_sandbox3d_project_player_tests --test-route-travel)
 set_tests_properties(henka_sandbox3d_project_route_travel_tests PROPERTIES
@@ -703,13 +726,18 @@ set_tests_properties(henka_sandbox3d_project_route_rig_articulation_tests PROPER
     ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 180)
 
 add_executable(henka_sandbox3d_game_authoring_native_geometry_tests
+    ../examples/sandbox3d/native_authoring_project.c
+    ../examples/sandbox3d/object_details_tools.c
     ../examples/sandbox3d/object_authoring_tools.c
+    ../examples/sandbox3d/authoring_asset_document.c
     ../examples/sandbox3d/terrain_scene_transition.c
     ../examples/sandbox3d/scene_document_bridge.c
     ../examples/sandbox3d/play_session.c
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -735,6 +763,77 @@ target_link_libraries(henka_weather_depth_occlusion_tests PRIVATE henka)
 henka_enable_project_warnings(henka_weather_depth_occlusion_tests)
 add_test(NAME henka_weather_depth_occlusion_tests COMMAND henka_weather_depth_occlusion_tests)
 set_tests_properties(henka_weather_depth_occlusion_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+# Manual exposure invalidates only differently exposed LDR temporal color.
+add_executable(henka_manual_exposure_history_tests test_manual_exposure_history.c)
+target_include_directories(henka_manual_exposure_history_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_manual_exposure_history_tests PRIVATE henka)
+henka_enable_project_warnings(henka_manual_exposure_history_tests)
+add_test(NAME henka_manual_exposure_history_tests COMMAND henka_manual_exposure_history_tests)
+set_tests_properties(henka_manual_exposure_history_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+# Internal exposure measurement/adaptation foundation; not enabled in
+# presentation until exposure-aware temporal history and authoring close.
+add_executable(henka_exposure_policy_tests test_exposure_policy.c)
+target_include_directories(henka_exposure_policy_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_exposure_policy_tests PRIVATE henka)
+henka_enable_project_warnings(henka_exposure_policy_tests)
+add_test(NAME henka_exposure_policy_tests COMMAND henka_exposure_policy_tests)
+
+add_executable(henka_exposure_gpu_tests test_exposure_gpu.c)
+target_include_directories(henka_exposure_gpu_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" ${SDL3_SOURCE_DIR}/include)
+target_link_libraries(henka_exposure_gpu_tests PRIVATE henka)
+if(WIN32)
+    target_link_libraries(henka_exposure_gpu_tests PRIVATE opengl32)
+else()
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(henka_exposure_gpu_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_exposure_gpu_tests)
+add_test(NAME henka_exposure_gpu_tests COMMAND henka_exposure_gpu_tests)
+set_tests_properties(henka_exposure_gpu_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+# Native production presentation shader: full-resolution texel boundaries and history rejection.
+add_executable(henka_temporal_texel_boundary_tests test_temporal_texel_boundaries.c)
+target_include_directories(henka_temporal_texel_boundary_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" ${SDL3_SOURCE_DIR}/include)
+target_link_libraries(henka_temporal_texel_boundary_tests PRIVATE henka)
+if(WIN32)
+    target_link_libraries(henka_temporal_texel_boundary_tests PRIVATE opengl32)
+else()
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(henka_temporal_texel_boundary_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_temporal_texel_boundary_tests)
+add_test(NAME henka_temporal_texel_boundary_tests COMMAND henka_temporal_texel_boundary_tests)
+set_tests_properties(henka_temporal_texel_boundary_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+# Actual basic-lit fragment output: transparent coverage and the HDR attachment contract.
+add_executable(henka_renderer_blended_coverage_mrt_tests test_renderer_blended_coverage_mrt.c)
+target_include_directories(henka_renderer_blended_coverage_mrt_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+target_link_libraries(henka_renderer_blended_coverage_mrt_tests PRIVATE henka)
+if(WIN32)
+    target_link_libraries(henka_renderer_blended_coverage_mrt_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_renderer_blended_coverage_mrt_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_renderer_blended_coverage_mrt_tests)
+add_test(NAME henka_renderer_blended_coverage_mrt_tests COMMAND henka_renderer_blended_coverage_mrt_tests)
+set_tests_properties(henka_renderer_blended_coverage_mrt_tests PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
+# Native exact neutral glass transport and actual rendered scene compositing.
+add_executable(henka_renderer_neutral_thin_glass_tests test_renderer_neutral_thin_glass_transport.c)
+target_include_directories(henka_renderer_neutral_thin_glass_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" ${SDL3_SOURCE_DIR}/include)
+target_link_libraries(henka_renderer_neutral_thin_glass_tests PRIVATE henka)
+if(WIN32)
+    target_link_libraries(henka_renderer_neutral_thin_glass_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_renderer_neutral_thin_glass_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_renderer_neutral_thin_glass_tests)
+add_test(NAME henka_renderer_neutral_thin_glass_tests COMMAND henka_renderer_neutral_thin_glass_tests)
+set_tests_properties(henka_renderer_neutral_thin_glass_tests PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 
 # Compare settled temporal edge reconstruction with its current-only
 # control and an independently rendered higher-resolution reference.
@@ -776,6 +875,8 @@ add_executable(henka_sandbox3d_game_authoring_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/script_editor_model.c
     ../examples/sandbox3d/project_path.c
@@ -795,6 +896,44 @@ add_test(
     NAME henka_sandbox3d_game_authoring_tests
     COMMAND henka_sandbox3d_game_authoring_tests
 )
+
+add_executable(henka_sandbox3d_weather_binding_tests
+    ../examples/sandbox3d/scene_document_bridge.c
+    ../examples/sandbox3d/play_session.c
+    ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
+    ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
+    ../examples/sandbox3d/gait_playback.c
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_save_transaction.c
+    test_sandbox3d_weather_binding.c
+)
+target_include_directories(henka_sandbox3d_weather_binding_tests PRIVATE ../examples/sandbox3d)
+target_link_libraries(henka_sandbox3d_weather_binding_tests PRIVATE henka)
+henka_enable_project_warnings(henka_sandbox3d_weather_binding_tests)
+add_test(NAME henka_sandbox3d_weather_binding_tests COMMAND henka_sandbox3d_weather_binding_tests)
+
+add_executable(henka_sandbox3d_weather_playback_tests
+    ../examples/sandbox3d/scene_document_bridge.c
+    ../examples/sandbox3d/play_session.c
+    ../examples/sandbox3d/air_hockey_rules.c
+    ../examples/sandbox3d/foosball_rules.c
+    ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
+    ../examples/sandbox3d/gait_playback.c
+    ../examples/sandbox3d/project_path.c
+    ../examples/sandbox3d/project_save_transaction.c
+    test_sandbox3d_weather_playback.c
+)
+target_include_directories(henka_sandbox3d_weather_playback_tests PRIVATE ../examples/sandbox3d "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_sandbox3d_weather_playback_tests PRIVATE henka)
+henka_enable_project_warnings(henka_sandbox3d_weather_playback_tests)
+add_test(NAME henka_sandbox3d_weather_playback_tests COMMAND henka_sandbox3d_weather_playback_tests)
+add_test(NAME henka_sandbox3d_weather_playback_render_tests COMMAND henka_sandbox3d_weather_playback_tests --render)
+set_tests_properties(henka_sandbox3d_weather_playback_render_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 
 add_executable(henka_sandbox3d_terrain_scene_transition_tests
     ../examples/sandbox3d/terrain_scene_transition.c
@@ -819,6 +958,8 @@ add_executable(henka_sandbox3d_game_authoring_camera_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -843,6 +984,8 @@ add_executable(henka_sandbox3d_game_authoring_hierarchy_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -867,6 +1010,8 @@ add_executable(henka_sandbox3d_project_manifest_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -892,6 +1037,8 @@ if(TARGET SDL3::SDL3 OR TARGET SDL3::SDL3-static)
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
         ../examples/sandbox3d/game_authoring.c
+        ../examples/sandbox3d/assembly_projection.c
+        ../examples/sandbox3d/assembly_root_recipe.c
         ../examples/sandbox3d/gait_playback.c
         ../examples/sandbox3d/project_path.c
         ../examples/sandbox3d/project_save_transaction.c
@@ -958,6 +1105,8 @@ add_executable(henka_sandbox3d_game_authoring_identity_tests
     ../examples/sandbox3d/air_hockey_rules.c
     ../examples/sandbox3d/foosball_rules.c
     ../examples/sandbox3d/game_authoring.c
+    ../examples/sandbox3d/assembly_projection.c
+    ../examples/sandbox3d/assembly_root_recipe.c
     ../examples/sandbox3d/gait_playback.c
     ../examples/sandbox3d/project_path.c
     ../examples/sandbox3d/project_save_transaction.c
@@ -1700,6 +1849,28 @@ add_test(NAME henka_reflection_probe_projection_tests
     COMMAND henka_reflection_probe_projection_tests "${CMAKE_SOURCE_DIR}/assets/shaders/basic_lit.frag")
 set_tests_properties(henka_reflection_probe_projection_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
+# Directional map coverage validity and footprint-edge fallback, plus a
+# full renderer positive/negative caster scene with native frame evidence.
+add_executable(henka_directional_shadow_coverage_tests test_directional_shadow_coverage.c)
+target_link_libraries(henka_directional_shadow_coverage_tests PRIVATE henka)
+target_include_directories(henka_directional_shadow_coverage_tests PRIVATE ${SDL3_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(henka_directional_shadow_coverage_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_directional_shadow_coverage_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_directional_shadow_coverage_tests)
+add_test(NAME henka_directional_shadow_coverage_tests
+    COMMAND henka_directional_shadow_coverage_tests "${CMAKE_SOURCE_DIR}/assets/shaders/basic_lit.frag")
+set_tests_properties(henka_directional_shadow_coverage_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
+add_executable(henka_directional_shadow_coverage_scene_tests test_directional_shadow_coverage_scene.c)
+target_include_directories(henka_directional_shadow_coverage_scene_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_link_libraries(henka_directional_shadow_coverage_scene_tests PRIVATE henka)
+henka_enable_project_warnings(henka_directional_shadow_coverage_scene_tests)
+add_test(NAME henka_directional_shadow_coverage_scene_tests COMMAND henka_directional_shadow_coverage_scene_tests)
+set_tests_properties(henka_directional_shadow_coverage_scene_tests PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
+
 # Verify real retained UI pixels on visibility transitions, including the
 # intentional hidden-overlay contract used by the editor viewport.
 add_executable(henka_ui_presentation_visibility_tests test_ui_presentation_visibility.c)
@@ -1736,6 +1907,17 @@ endif()
 henka_enable_project_warnings(henka_renderer_material_transmission_tests)
 add_test(NAME henka_renderer_material_transmission_tests COMMAND henka_renderer_material_transmission_tests)
 set_tests_properties(henka_renderer_material_transmission_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
+add_executable(henka_renderer_optical_texture_binding_tests test_renderer_optical_texture_binding.c)
+target_link_libraries(henka_renderer_optical_texture_binding_tests PRIVATE henka)
+if(WIN32)
+    target_link_libraries(henka_renderer_optical_texture_binding_tests PRIVATE opengl32)
+else()
+    target_link_libraries(henka_renderer_optical_texture_binding_tests PRIVATE OpenGL::GL)
+endif()
+henka_enable_project_warnings(henka_renderer_optical_texture_binding_tests)
+add_test(NAME henka_renderer_optical_texture_binding_tests COMMAND henka_renderer_optical_texture_binding_tests)
+set_tests_properties(henka_renderer_optical_texture_binding_tests PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 if(WIN32)
     add_executable(henka_renderer_sky_environment_tests
@@ -2040,6 +2222,17 @@ target_include_directories(henka_sandbox3d_weather_precision_tests PRIVATE ../ex
 target_link_libraries(henka_sandbox3d_weather_precision_tests PRIVATE henka_runtime)
 henka_enable_project_warnings(henka_sandbox3d_weather_precision_tests)
 add_test(NAME henka_sandbox3d_weather_precision_tests COMMAND henka_sandbox3d_weather_precision_tests)
+
+add_executable(henka_sandbox3d_weather_track_editor_tests
+    ../examples/sandbox3d/editor_weather_track.c
+    ../examples/sandbox3d/editor_utility_settings_layout.c
+    ../examples/sandbox3d/editor_scale_control.c
+    test_editor_weather_track.c
+)
+target_include_directories(henka_sandbox3d_weather_track_editor_tests PRIVATE ../examples/sandbox3d)
+target_link_libraries(henka_sandbox3d_weather_track_editor_tests PRIVATE henka)
+henka_enable_project_warnings(henka_sandbox3d_weather_track_editor_tests)
+add_test(NAME henka_sandbox3d_weather_track_editor_tests COMMAND henka_sandbox3d_weather_track_editor_tests)
 
 add_executable(henka_sandbox3d_capture_options_tests
     ../examples/sandbox3d/capture_options.c
@@ -2560,6 +2753,26 @@ if(NOT MSVC)
 endif()
 henka_enable_project_warnings(henka_authoring_curbside_tests)
 add_test(NAME henka_authoring_curbside_tests COMMAND henka_authoring_curbside_tests)
+
+add_executable(henka_authoring_module_join_tests test_authoring_module_join.c)
+target_link_libraries(henka_authoring_module_join_tests PRIVATE henka_runtime)
+if(NOT MSVC)
+    target_link_libraries(henka_authoring_module_join_tests PRIVATE m)
+endif()
+henka_enable_project_warnings(henka_authoring_module_join_tests)
+add_test(NAME henka_authoring_module_join_tests COMMAND henka_authoring_module_join_tests)
+
+if(HENKA_BUILD_CLIENT)
+    add_executable(henka_sandbox3d_assembly_root_recipe_tests
+        ../examples/sandbox3d/assembly_root_recipe.c
+        ../examples/sandbox3d/scene_document_bridge.c
+        ../examples/sandbox3d/project_path.c
+        test_sandbox3d_assembly_root_recipe.c
+    )
+    target_link_libraries(henka_sandbox3d_assembly_root_recipe_tests PRIVATE henka)
+    henka_enable_project_warnings(henka_sandbox3d_assembly_root_recipe_tests)
+    add_test(NAME henka_sandbox3d_assembly_root_recipe_tests COMMAND henka_sandbox3d_assembly_root_recipe_tests)
+endif()
 
 # Keep this block after every add_test call so late registrations receive the
 # same canonical-local working-directory and timeout contract.

@@ -1,4 +1,5 @@
 #include "authoring_asset_document.h"
+#include "native_paint_texture.h"
 
 #include <stdbool.h>
 #include <ctype.h>
@@ -972,8 +973,6 @@ static henka_result sandbox3d_authoring_asset_load_material_file(
     henka_material_asset** out_asset,
     henka_material* out_material)
 {
-    henka_material default_material_template;
-    henka_shader* default_shader = NULL;
     henka_asset_manager* assets;
     henka_result result;
 
@@ -987,32 +986,10 @@ static henka_result sandbox3d_authoring_asset_load_material_file(
     {
         return HENKA_ERROR_INVALID_ARGUMENT;
     }
-    if (material_template == NULL)
-    {
-        result = henka_assets_load_shader(
-            assets,
-            "assets/shaders/basic_lit.vert",
-            "assets/shaders/basic_lit.frag",
-            &default_shader);
-        if (result != HENKA_SUCCESS)
-        {
-            return result;
-        }
-        default_material_template = henka_material_default();
-        default_material_template.shader = default_shader;
-        material_template = &default_material_template;
-    }
-    if (material_template->shader == NULL)
-    {
-        return HENKA_ERROR_INVALID_ARGUMENT;
-    }
     *out_asset = NULL;
-    result = henka_assets_load_native_material_asset(
-        assets,
-        project_root,
-        relative_material_path,
-        material_template,
-        out_asset);
+    result = material_template==NULL
+        ? henka_assets_load_native_material_asset_builtin(assets,project_root,relative_material_path,out_asset)
+        : henka_assets_load_native_material_asset(assets,project_root,relative_material_path,material_template,out_asset);
     if (result == HENKA_SUCCESS)
     {
         result = henka_assets_get_material_asset_material(*out_asset, out_material);
@@ -1231,6 +1208,7 @@ static henka_result sandbox3d_authoring_asset_document_add_loaded_part(
     const char* name,
     sandbox3d_authoring_primitive_kind kind,
     const char* source_path,
+    const char* project_root,
     henka_transform transform,
     bool visible,
     henka_material material,
@@ -1250,7 +1228,8 @@ static henka_result sandbox3d_authoring_asset_document_add_loaded_part(
         transform.scale.y <= 0.0f || transform.scale.z <= 0.0f || !isfinite(transform.rotation.x) ||
         !isfinite(transform.rotation.y) || !isfinite(transform.rotation.z) || !isfinite(transform.rotation.w)) return HENKA_ERROR_INVALID_ARGUMENT;
     result = henka_authoring_mesh_load_file_new(source_path, &mesh);
-    if (result != HENKA_SUCCESS) return result;
+    if (result == HENKA_SUCCESS) result = sandbox3d_prepare_native_slot_materials(document->engine,project_root,mesh);
+    if (result != HENKA_SUCCESS) { henka_authoring_mesh_destroy(mesh); return result; }
     entity = henka_scene_create_entity_named(document->scene, name);
     if (entity == HENKA_INVALID_ENTITY) { henka_authoring_mesh_destroy(mesh); return HENKA_ERROR_OUT_OF_MEMORY; }
     result = sandbox3d_authoring_object_create_from_mesh(document->engine, document->scene, entity, mesh, history_steps, &object);
@@ -1367,7 +1346,7 @@ henka_result sandbox3d_authoring_asset_document_load(
         apply_material = result == HENKA_SUCCESS;
         if (result != HENKA_SUCCESS) break;
         result = henka_path_resolve_confined(project_root, expected_relative, &source_path);
-        if (result == HENKA_SUCCESS) result = sandbox3d_authoring_asset_document_add_loaded_part(candidate, name, (sandbox3d_authoring_primitive_kind)primitive, source_path, transform, visible, material, apply_material, history_steps);
+        if (result == HENKA_SUCCESS) result = sandbox3d_authoring_asset_document_add_loaded_part(candidate, name, (sandbox3d_authoring_primitive_kind)primitive, source_path, project_root, transform, visible, material, apply_material, history_steps);
         henka_free(source_path);
         if (result==HENKA_SUCCESS)
             result=sandbox3d_authoring_object_set_modifier_recipe(

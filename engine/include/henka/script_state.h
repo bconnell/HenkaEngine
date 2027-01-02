@@ -11,6 +11,7 @@
 #define HENKA_SCRIPT_STATE_FORMAT_VERSION UINT32_C(1)
 #define HENKA_SCRIPT_STATE_HOST_TIME_FORMAT_VERSION UINT32_C(2)
 #define HENKA_SCRIPT_STATE_HOST_FLOAT64_FORMAT_VERSION UINT32_C(3)
+#define HENKA_SCRIPT_STATE_WEATHER_FORMAT_VERSION UINT32_C(4)
 #define HENKA_SCRIPT_STATE_MAX_VALUES 512U
 #define HENKA_SCRIPT_STATE_MAX_FILE_BYTES (64U * 1024U)
 
@@ -100,6 +101,20 @@ henka_result henka_script_state_store_get_host_float64(const henka_script_state_
     henka_script_state_identity identity,uint32_t key,double* value,bool* present);
 size_t henka_script_state_store_get_host_float64_count(const henka_script_state_store* store);
 
+
+/* Host-only scene checkpoint metadata, not a script key, not a project-global
+ * value, and never serialized by editor HKS1 sidecar APIs. Empty path means
+ * absent. The digest is uppercase SHA256 of canonical native HWTK bytes. */
+typedef struct henka_script_weather_checkpoint {
+    char relative_path[512U];
+    char sha256[65U];
+    uint64_t initial_tick,tick;
+    uint32_t ticks_per_second,sub_tick_numerator,sub_tick_denominator;
+} henka_script_weather_checkpoint;
+henka_result henka_script_state_store_get_weather_checkpoint(
+    const henka_script_state_store* store,henka_script_weather_checkpoint* out);
+henka_result henka_script_state_store_set_weather_checkpoint(
+    henka_script_state_store* store,const henka_script_weather_checkpoint* value);
 
 /* relative_path is confined beneath project_root. Loads are candidate-based;
  * malformed input leaves the existing store unchanged. Saves use a bounded,

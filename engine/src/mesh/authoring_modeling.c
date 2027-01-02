@@ -630,6 +630,213 @@ henka_result henka_authoring_mesh_merge_vertices(
     return result;
 }
 
+static float modeling_stitch_axis(henka_vec3 v,unsigned int axis)
+{return axis==0U?v.x:axis==1U?v.y:v.z;}
+
+typedef struct modeling_stitch_point {double x,y;} modeling_stitch_point;
+static modeling_stitch_point modeling_stitch_project(henka_vec3 p,unsigned int axis)
+{
+    if (axis==0U) return (modeling_stitch_point){p.y,p.z};
+    if (axis==1U) return (modeling_stitch_point){p.x,p.z};
+    return (modeling_stitch_point){p.x,p.y};
+}
+static double modeling_stitch_cross(modeling_stitch_point a,modeling_stitch_point b,modeling_stitch_point c)
+{return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);}
+static bool modeling_stitch_on(modeling_stitch_point a,modeling_stitch_point b,modeling_stitch_point c)
+{return c.x>=fmin(a.x,b.x) && c.x<=fmax(a.x,b.x) && c.y>=fmin(a.y,b.y) && c.y<=fmax(a.y,b.y);}
+static bool modeling_stitch_intersects(modeling_stitch_point a,modeling_stitch_point b,
+    modeling_stitch_point c,modeling_stitch_point d)
+{
+    const double p=modeling_stitch_cross(a,b,c),q=modeling_stitch_cross(a,b,d);
+    const double r=modeling_stitch_cross(c,d,a),s=modeling_stitch_cross(c,d,b);
+    return (((p<0.0 && q>0.0)||(p>0.0 && q<0.0)) &&
+        ((r<0.0 && s>0.0)||(r>0.0 && s<0.0))) ||
+        (p==0.0 && modeling_stitch_on(a,b,c)) || (q==0.0 && modeling_stitch_on(a,b,d)) ||
+        (r==0.0 && modeling_stitch_on(c,d,a)) || (s==0.0 && modeling_stitch_on(c,d,b));
+}
+static int modeling_stitch_face_side(const henka_authoring_mesh* mesh,
+    const henka_authoring_face* face,unsigned int axis,float plane)
+{
+    int side=0;
+    for (size_t i=0U;i<face->corner_count;++i)
+    {
+        const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(mesh,face->vertices[i]);
+        if (!v) return 0;
+        const float position=modeling_stitch_axis(v->position,axis);
+        const int next=position<plane?-1:position>plane?1:0;
+        if (next && side && next!=side) return 0;
+        if (next) side=next;
+    }
+    return side;
+}
+
+static int modeling_stitch_edge_direction(const henka_authoring_face* face,
+    henka_authoring_vertex_id first,henka_authoring_vertex_id second)
+{
+    for (size_t i=0U;i<face->corner_count;++i)
+    {
+        const size_t j=(i+1U)%face->corner_count;
+        if (face->vertices[i]==first && face->vertices[j]==second) return 1;
+        if (face->vertices[i]==second && face->vertices[j]==first) return -1;
+    }
+    return 0;
+}
+
+henka_result henka_authoring_mesh_stitch_coincident_boundary_loops(
+    henka_authoring_mesh* mesh,const henka_authoring_vertex_id* first,
+    const henka_authoring_vertex_id* second,size_t count,unsigned int axis,
+    henka_authoring_modeling_report* out_report)
+{
+    modeling_report_reset(out_report);
+    if (!mesh || !first || !second || count<3U || axis>2U ||
+        !henka_authoring_mesh_validate(mesh)) return HENKA_ERROR_INVALID_ARGUMENT;
+    const henka_authoring_mesh_desc desc=henka_authoring_mesh_get_desc(mesh);
+    const henka_authoring_mesh_counts before=henka_authoring_mesh_get_counts(mesh);
+    if (count>before.vertices/2U || count>SIZE_MAX/(2U*sizeof(henka_authoring_vertex_id)) ||
+        count>SIZE_MAX/sizeof(henka_vec3)) return HENKA_ERROR_LIMIT;
+    const henka_authoring_vertex* v0=henka_authoring_mesh_get_vertex(mesh,first[0]);
+    if (!v0) return HENKA_ERROR_INVALID_ARGUMENT;
+    const float plane=modeling_stitch_axis(v0->position,axis);
+    /* Exact matching and disjoint IDs/positions, not transitive proximity
+     * clustering. Each plane position must occur solely in its named pair. */
+    for (size_t i=0U;i<count;++i)
+    {
+        const henka_authoring_vertex* a=henka_authoring_mesh_get_vertex(mesh,first[i]);
+        const henka_authoring_vertex* b=henka_authoring_mesh_get_vertex(mesh,second[i]);
+        if (!a || !b || first[i]==second[i] || a->position.x!=b->position.x ||
+            a->position.y!=b->position.y || a->position.z!=b->position.z ||
+            modeling_stitch_axis(a->position,axis)!=plane) return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t j=0U;j<i;++j)
+        {
+            const henka_authoring_vertex* prior=henka_authoring_mesh_get_vertex(mesh,first[j]);
+            if (first[i]==first[j] || second[i]==second[j] || first[i]==second[j] || second[i]==first[j] ||
+                (prior->position.x==a->position.x && prior->position.y==a->position.y &&
+                 prior->position.z==a->position.z)) return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    for (size_t i=0U;i<count;++i)
+    {
+        const size_t j=(i+1U)%count,k=(i+2U)%count;
+        const modeling_stitch_point a=modeling_stitch_project(henka_authoring_mesh_get_vertex(mesh,first[i])->position,axis);
+        const modeling_stitch_point b=modeling_stitch_project(henka_authoring_mesh_get_vertex(mesh,first[j])->position,axis);
+        const modeling_stitch_point c=modeling_stitch_project(henka_authoring_mesh_get_vertex(mesh,first[k])->position,axis);
+        /* A collinear advance is acceptable; immediately reversing over the
+         * preceding edge is not. Nonadjacent crossing/touching also fails. */
+        if (modeling_stitch_cross(a,b,c)==0.0 &&
+            (a.x-b.x)*(c.x-b.x)+(a.y-b.y)*(c.y-b.y)>0.0)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        for (size_t n=i+2U;n<count;++n)
+        {
+            const size_t next=(n+1U)%count;
+            if (next==i) continue;
+            const modeling_stitch_point d=modeling_stitch_project(henka_authoring_mesh_get_vertex(mesh,first[n])->position,axis);
+            const modeling_stitch_point e=modeling_stitch_project(henka_authoring_mesh_get_vertex(mesh,first[next])->position,axis);
+            if (modeling_stitch_intersects(a,b,d,e)) return HENKA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    int first_side=0,direction=0;
+    for (size_t i=0U;i<count;++i)
+    {
+        const size_t j=(i+1U)%count;
+        henka_authoring_edge_id ae,be;
+        if (modeling_find_edge_for_pair(mesh,first[i],first[j],&ae)!=HENKA_SUCCESS ||
+            modeling_find_edge_for_pair(mesh,second[i],second[j],&be)!=HENKA_SUCCESS)
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_authoring_edge* a=henka_authoring_mesh_get_edge(mesh,ae);
+        const henka_authoring_edge* b=henka_authoring_mesh_get_edge(mesh,be);
+        if (!a || !b || a->face_count!=1U || b->face_count!=1U) return HENKA_ERROR_INVALID_ARGUMENT;
+        const henka_authoring_face* af=henka_authoring_mesh_get_face(mesh,a->faces[0]);
+        const henka_authoring_face* bf=henka_authoring_mesh_get_face(mesh,b->faces[0]);
+        if (!af || !bf) return HENKA_ERROR_INVALID_ARGUMENT;
+        const int as=modeling_stitch_face_side(mesh,af,axis,plane),bs=modeling_stitch_face_side(mesh,bf,axis,plane);
+        const int ad=modeling_stitch_edge_direction(af,first[i],first[j]);
+        const int bd=modeling_stitch_edge_direction(bf,second[i],second[j]);
+        if (!as || as!=-bs || !ad || ad!=-bd || (first_side && as!=first_side) ||
+            (direction && direction!=ad))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+        first_side=as;direction=ad;
+    }
+    size_t plane_edges=0U;
+    for (size_t i=0U;i<desc.max_vertices;++i)
+    {
+        henka_authoring_vertex_id id;
+        if (henka_authoring_mesh_get_vertex_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_vertex* v=henka_authoring_mesh_get_vertex(mesh,id);
+        if (modeling_stitch_axis(v->position,axis)!=plane) continue;
+        bool found=false;
+        for (size_t j=0U;j<count;++j) if (id==first[j] || id==second[j]) {found=true;break;}
+        if (!found) return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i=0U;i<desc.max_faces;++i)
+    {
+        henka_authoring_face_id id;
+        if (henka_authoring_mesh_get_face_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        if (!modeling_stitch_face_side(mesh,henka_authoring_mesh_get_face(mesh,id),axis,plane))
+            return HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i=0U;i<desc.max_edges;++i)
+    {
+        henka_authoring_edge_id id;
+        if (henka_authoring_mesh_get_edge_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(mesh,id);
+        const float a=modeling_stitch_axis(henka_authoring_mesh_get_vertex(mesh,edge->vertices[0])->position,axis);
+        const float b=modeling_stitch_axis(henka_authoring_mesh_get_vertex(mesh,edge->vertices[1])->position,axis);
+        if ((a<plane && b>plane) || (a>plane && b<plane)) return HENKA_ERROR_INVALID_ARGUMENT;
+        if (a==plane && b==plane) ++plane_edges;
+    }
+    if (plane_edges!=count*2U) return HENKA_ERROR_INVALID_ARGUMENT;
+    henka_authoring_vertex_id* selected=henka_malloc(count*2U*sizeof(*selected));
+    henka_authoring_vertex_id* maps=henka_malloc(count*2U*sizeof(*maps));
+    henka_authoring_vertex_id* survivors=henka_malloc(count*sizeof(*survivors));
+    henka_vec3* positions=henka_malloc(count*sizeof(*positions));
+    henka_authoring_mesh* candidate=NULL;
+    henka_result r=HENKA_ERROR_OUT_OF_MEMORY;
+    if (!selected || !maps || !survivors || !positions) goto cleanup;
+    for (size_t i=0U;i<count;++i)
+    {
+        selected[i]=first[i];selected[count+i]=second[i];
+        maps[i]=first[i];maps[count+i]=first[i];
+        positions[i]=henka_authoring_mesh_get_vertex(mesh,first[i])->position;
+    }
+    r=henka_authoring_mesh_clone(mesh,&candidate);
+    size_t survivor_count=0U;
+    henka_authoring_modeling_report report;
+    if (r==HENKA_SUCCESS) r=modeling_apply_merge(candidate,selected,maps,count*2U,first,
+        positions,count,survivors,count,&survivor_count,&report);
+    if (r!=HENKA_SUCCESS) goto cleanup;
+    /* Existing merge preserves hard edges; explicit seam tags must follow
+     * remapped endpoint pairs too. Copy both flags without changing UVs. */
+    for (size_t i=0U;i<desc.max_edges && r==HENKA_SUCCESS;++i)
+    {
+        henka_authoring_edge_id id,new_id;
+        if (henka_authoring_mesh_get_edge_id_at(mesh,i,&id)!=HENKA_SUCCESS) continue;
+        const henka_authoring_edge* edge=henka_authoring_mesh_get_edge(mesh,id);
+        if (!edge->seam && !edge->hard) continue;
+        const henka_authoring_vertex_id a=modeling_mapped_vertex(selected,maps,count*2U,edge->vertices[0]);
+        const henka_authoring_vertex_id b=modeling_mapped_vertex(selected,maps,count*2U,edge->vertices[1]);
+        r=modeling_find_edge_for_pair(candidate,a,b,&new_id);
+        if (r==HENKA_SUCCESS && edge->seam) r=henka_authoring_mesh_set_edge_seam(candidate,new_id,true);
+        if (r==HENKA_SUCCESS && edge->hard) r=henka_authoring_mesh_set_edge_hard(candidate,new_id,true);
+    }
+    const henka_authoring_mesh_counts after=henka_authoring_mesh_get_counts(candidate);
+    if (r==HENKA_SUCCESS && (survivor_count!=count || after.vertices!=before.vertices-count ||
+        after.edges!=before.edges-count || after.faces!=before.faces)) r=HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U;i<count && r==HENKA_SUCCESS;++i)
+    {
+        henka_authoring_edge_id id;
+        r=modeling_find_edge_for_pair(candidate,first[i],first[(i+1U)%count],&id);
+        if (r==HENKA_SUCCESS && henka_authoring_mesh_get_edge_face_count(candidate,id)!=2U)
+            r=HENKA_ERROR_INVALID_ARGUMENT;
+    }
+    if (r==HENKA_SUCCESS && !henka_authoring_mesh_validate(candidate)) r=HENKA_ERROR_INVALID_ARGUMENT;
+    if (r==HENKA_SUCCESS) r=henka_authoring_mesh_copy(mesh,candidate);
+    if (r==HENKA_SUCCESS && out_report) *out_report=report;
+cleanup:
+    henka_authoring_mesh_destroy(candidate);
+    henka_free(positions);henka_free(survivors);henka_free(maps);henka_free(selected);
+    return r;
+}
+
 typedef struct modeling_spatial_cell
 {
     int64_t x;
@@ -13394,7 +13601,7 @@ henka_result henka_authoring_mesh_extrude_edge(
     result = henka_authoring_mesh_clone(mesh, &candidate);
     if (result != HENKA_SUCCESS)
     {
-        return result;
+        goto cleanup;
     }
     for (corner = 0U; corner < 2U; ++corner)
     {

@@ -50,7 +50,9 @@ static bool sandbox3d_update_projection(sandbox3d_state* state, bool allowed,
     if (result != HENKA_SUCCESS)
     {
         stroke->active = false;
-        sandbox3d_set_statusf(state,true,false,"Projection discarded. %s",henka_result_to_string(result));
+        if (!continuing && result == HENKA_ERROR_INVALID_STATE)
+            sandbox3d_set_status(state,true,"Projection requires a default-material UV0 face and visible layer.");
+        else sandbox3d_set_statusf(state,true,false,"Projection discarded. %s",henka_result_to_string(result));
     }
     return true;
 }

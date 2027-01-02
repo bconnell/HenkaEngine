@@ -185,6 +185,14 @@ A missing navigation target disables target-dependent snap/projection actions an
 
 Use Orbit, Pan, Mouse Wheel or touchpad scrolling, `F`, and `Home` to test framing, projection-aware zoom, navigation, and preset reset.
 
+Whole-object Focus Camera and Frame Selected use the selected logical object's
+bounds and center, retaining that center as the orbit target. Framing fits the
+visible Scene View aperture below modeling controls and outside the active
+compass overlay, preserving the current projection. If the viewport is too
+small to center the whole object without obstruction, expand Scene View or
+collapse modeling options. Explicitly selected face framing remains its
+component-specific operation.
+
 Normal startup and `Home` share the scene-first framing path. The ordinary ground plane is the fallback framing subject when no authored object is selected. Old transient camera-pose settings are not automatically restored.
 
 ## Scene legend

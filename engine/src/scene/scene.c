@@ -247,6 +247,23 @@ henka_material henka_material_particle_scatter_default(void)
     return material;
 }
 
+henka_material henka_material_neutral_thin_glass_default(void)
+{
+    henka_material material=henka_material_default();
+    material.name="Neutral Thin Glass";
+    material.type=HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS;
+    material.base_color=(henka_vec4){1.0f,1.0f,1.0f,1.0f};
+    material.ior=1.52f;
+    material.roughness=0.045f;
+    material.specular_factor=1.0f;
+    material.specular_color=(henka_vec3){1.0f,1.0f,1.0f};
+    material.alpha_mode=HENKA_MATERIAL_ALPHA_BLENDED;
+    material.double_sided=true;
+    material.cast_shadows=false;
+    material.receive_shadows=false;
+    return material;
+}
+
 henka_scene_environment_desc henka_scene_environment_default(void)
 {
     henka_scene_environment_desc environment = {0};
@@ -320,6 +337,8 @@ const char* henka_material_type_get_label(henka_material_type type)
             return "Vertex Color";
         case HENKA_MATERIAL_TYPE_PROCEDURAL_RESERVED:
             return "Reserved Procedural";
+        case HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS:
+            return "Neutral Thin Glass";
         case HENKA_MATERIAL_TYPE_PARTICLE_SCATTER:
             return "Particle Scatter";
         case HENKA_MATERIAL_TYPE_LIT:
@@ -389,7 +408,8 @@ henka_result henka_material_validate_values(const henka_material* material)
     if (material == NULL ||
         material->type < HENKA_MATERIAL_TYPE_LIT ||
         (material->type > HENKA_MATERIAL_TYPE_VERTEX_COLOR &&
-            material->type != HENKA_MATERIAL_TYPE_PARTICLE_SCATTER) ||
+            material->type != HENKA_MATERIAL_TYPE_PARTICLE_SCATTER &&
+            material->type != HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS) ||
         !henka_is_finite_float(material->base_color.x) ||
         !henka_is_finite_float(material->base_color.y) ||
         !henka_is_finite_float(material->base_color.z) ||
@@ -481,6 +501,21 @@ henka_result henka_material_validate_values(const henka_material* material)
          material->occlusion_texture || material->emissive_texture ||
          material->transmission_texture || material->thickness_texture))
         return HENKA_ERROR_INVALID_ARGUMENT;
+    if (material->type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS &&
+        (!material->use_lighting || !material->depth_test || !material->double_sided ||
+         material->cast_shadows || material->receive_shadows ||
+         material->alpha_mode!=HENKA_MATERIAL_ALPHA_BLENDED ||
+         material->base_color.x!=1.0f || material->base_color.y!=1.0f || material->base_color.z!=1.0f ||
+         material->metallic!=0.0f || material->roughness!=0.045f ||
+         material->specular_factor!=1.0f || material->specular_color.x!=1.0f ||
+         material->specular_color.y!=1.0f || material->specular_color.z!=1.0f ||
+         material->emissive_strength!=0.0f || material->transmission!=0.0f ||
+         material->thickness!=0.0f || material->subsurface!=0.0f || material->clearcoat!=0.0f ||
+         material->sheen_color.x!=0.0f || material->sheen_color.y!=0.0f || material->sheen_color.z!=0.0f ||
+         material->terrain_layers_enabled || material->use_texture || material->base_color_texture ||
+         material->normal_texture || material->metallic_roughness_texture || material->occlusion_texture ||
+         material->emissive_texture || material->transmission_texture || material->thickness_texture))
+        return HENKA_ERROR_INVALID_ARGUMENT;
     if (material->terrain_layers_enabled)
     {
         size_t layer_index;
@@ -538,6 +573,8 @@ henka_result henka_material_validate(const henka_material* material)
         material->shader == NULL ||
         (material->type==HENKA_MATERIAL_TYPE_PARTICLE_SCATTER &&
             !material->shader->supports_particle_scattering) ||
+        (material->type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS &&
+            !material->shader->supports_neutral_thin_glass) ||
 #endif
         (!material->use_texture && material->base_color_texture != NULL) ||
         (material->use_texture && material->base_color_texture == NULL) ||

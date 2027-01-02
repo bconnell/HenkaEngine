@@ -12073,10 +12073,32 @@ static int test_boundary_edge_extrude_operation(bool inverted)
         goto cleanup;
     }
     before = henka_authoring_mesh_get_counts(mesh);
-    if (henka_authoring_mesh_extrude_edge(
-            mesh, source_edge_id, 0.5f, &new_edge_id, &new_face_id, &report) != HENKA_SUCCESS)
+    /* Sweep actual native allocation sites; every rejected attempt must keep
+     * the source, output handles, and allocation ownership unchanged. */
     {
-        goto cleanup;
+        const size_t live = henka_memory_get_allocation_count();
+        size_t budget = 0U;
+        for (;; ++budget)
+        {
+            henka_memory_test_fail_after(budget);
+            const henka_result attempt = henka_authoring_mesh_extrude_edge(
+                mesh, source_edge_id, 0.5f, &new_edge_id, &new_face_id, &report);
+            henka_memory_test_disable_failures();
+            if (attempt == HENKA_SUCCESS) break;
+            after = henka_authoring_mesh_get_counts(mesh);
+            if (attempt != HENKA_ERROR_OUT_OF_MEMORY || report.changed ||
+                new_edge_id != HENKA_AUTHORING_INVALID_ID ||
+                new_face_id != HENKA_AUTHORING_INVALID_ID ||
+                after.vertices != before.vertices || after.edges != before.edges ||
+                after.faces != before.faces || !henka_authoring_mesh_validate(mesh) ||
+                henka_memory_get_allocation_count() != live)
+            {
+                fprintf(stderr, "boundary edge allocation rollback failed at %zu\n", budget);
+                goto cleanup;
+            }
+            if (budget == SIZE_MAX) goto cleanup;
+        }
+        printf("boundary edge native allocation rollback checkpoints=%zu\n", budget);
     }
     after = henka_authoring_mesh_get_counts(mesh);
     source_edge = henka_authoring_mesh_get_edge(mesh, source_edge_id);
@@ -17423,6 +17445,16 @@ static int test_material_region_bindings_roundtrip_and_history(void)
         goto cleanup;
     }
 
+    stage = "referenced material paths";
+    {
+        const char* paths[3]={"unchanged0","unchanged1","unchanged2"};
+        if (henka_authoring_mesh_get_referenced_material_paths(mesh,paths,2U)!=HENKA_ERROR_INVALID_ARGUMENT ||
+            strcmp(paths[0],"unchanged0") || strcmp(paths[1],"unchanged1") || strcmp(paths[2],"unchanged2") ||
+            henka_authoring_mesh_get_referenced_material_paths(mesh,paths,3U)!=HENKA_SUCCESS ||
+            paths[0] || !paths[first_slot] || strcmp(paths[first_slot],"materials/paint/finish.material") ||
+            !paths[second_slot] || strcmp(paths[second_slot],"materials/metal/finish.material")) goto cleanup;
+    }
+
     stage = "invalid slot rejection";
     if (
         henka_authoring_mesh_set_region_material_slot(
@@ -17447,6 +17479,13 @@ static int test_material_region_bindings_roundtrip_and_history(void)
         goto cleanup;
     }
 
+    stage = "unused former slot";
+    {
+        const char* paths[3]={NULL};
+        if (henka_authoring_mesh_get_referenced_material_paths(mesh,paths,3U)!=HENKA_SUCCESS ||
+            paths[first_slot] || paths[0] || !paths[second_slot] ||
+            strcmp(paths[second_slot],"materials/metal/finish.material")) goto cleanup;
+    }
     stage = "save/load roundtrip";
     if (henka_authoring_mesh_set_region_material_slot(mesh, 17U, first_slot) != HENKA_SUCCESS ||
         henka_authoring_mesh_save_file(mesh, path) != HENKA_SUCCESS ||
@@ -18125,9 +18164,141 @@ done:
     henka_authoring_mesh_destroy(before);henka_authoring_mesh_destroy(mesh);
     return ok&&henka_memory_get_allocation_count()==baseline?1:fail("explicit transactional mesh reserve");
 }
+#define STITCH_REQUIRE(x) do { if (!(x)) { fprintf(stderr,"stitch line %d: %s\n",__LINE__,#x); abort(); } } while(0)
+static henka_authoring_edge_id stitch_test_edge(const henka_authoring_mesh* mesh,
+    henka_authoring_vertex_id a,henka_authoring_vertex_id b)
+{
+    for (size_t i=0U;i<henka_authoring_mesh_get_vertex_edge_count(mesh,a);++i)
+    {
+        henka_authoring_edge_id id;
+        STITCH_REQUIRE(henka_authoring_mesh_get_vertex_edge_at(mesh,a,i,&id)==HENKA_SUCCESS);
+        const henka_authoring_edge* e=henka_authoring_mesh_get_edge(mesh,id);
+        if (e->vertices[0]==b || e->vertices[1]==b) return id;
+    }
+    return HENKA_AUTHORING_INVALID_ID;
+}
+static bool test_stitch_exact_open_interfaces(void)
+{
+    const size_t before_allocations=henka_memory_get_allocation_count();
+    const henka_authoring_mesh_desc desc={32,64,32,4};
+    henka_authoring_mesh* m=NULL;
+    STITCH_REQUIRE(henka_authoring_mesh_create(&desc,&m)==HENKA_SUCCESS);
+    henka_authoring_vertex_id v[2][2][4];
+    henka_authoring_face_id faces[2][5];
+    const henka_vec2 xy[]={{-1,-1},{1,-1},{1,1},{-1,1}};
+    for (size_t side=0;side<2;++side)
+    {
+        for (size_t ring=0;ring<2;++ring)
+            for (size_t i=0;i<4;++i)
+                STITCH_REQUIRE(henka_authoring_mesh_add_vertex(m,(henka_vec3){xy[i].x,xy[i].y,
+                    (float)side+(float)ring-1.0f},xy[i],(uint32_t)side,&v[side][ring][i])==HENKA_SUCCESS);
+        for (size_t i=0;i<4;++i)
+        {
+            const size_t j=(i+1)%4U;
+            const henka_authoring_vertex_id f[]={v[side][0][i],v[side][0][j],v[side][1][j],v[side][1][i]};
+            STITCH_REQUIRE(henka_authoring_mesh_add_face(m,f,4,(uint32_t)side,true,&faces[side][i])==HENKA_SUCCESS);
+            for (size_t c=0;c<4;++c)
+                STITCH_REQUIRE(henka_authoring_mesh_set_face_corner_uv(m,faces[side][i],c,
+                    (henka_vec2){(float)c,(float)side+.25f})==HENKA_SUCCESS);
+        }
+        const henka_authoring_vertex_id cap_a[]={v[0][0][3],v[0][0][2],v[0][0][1],v[0][0][0]};
+        const henka_authoring_vertex_id cap_b[]={v[1][1][0],v[1][1][1],v[1][1][2],v[1][1][3]};
+        STITCH_REQUIRE(henka_authoring_mesh_add_face(m,side?cap_b:cap_a,4,(uint32_t)side,false,&faces[side][4])==HENKA_SUCCESS);
+    }
+    henka_authoring_material_slot_id materials[2];
+    STITCH_REQUIRE(henka_authoring_mesh_add_material_slot(m,"materials/first.material",&materials[0])==HENKA_SUCCESS);
+    STITCH_REQUIRE(henka_authoring_mesh_add_material_slot(m,"materials/second.material",&materials[1])==HENKA_SUCCESS);
+    for (uint32_t i=0;i<2U;++i) STITCH_REQUIRE(henka_authoring_mesh_set_region_material_slot(m,i,materials[i])==HENKA_SUCCESS);
+    henka_authoring_edge_id seam=stitch_test_edge(m,v[1][0][0],v[1][1][0]);
+    STITCH_REQUIRE(henka_authoring_mesh_set_edge_seam(m,seam,true)==HENKA_SUCCESS);
+    STITCH_REQUIRE(henka_authoring_mesh_set_edge_hard(m,seam,true)==HENKA_SUCCESS);
+    const henka_authoring_edge_id retained=stitch_test_edge(m,v[0][1][0],v[0][1][1]);
+    const henka_authoring_mesh_counts original=henka_authoring_mesh_get_counts(m);
+    STITCH_REQUIRE(original.vertices==16 && original.faces==10 && original.edges==24);
+    henka_authoring_topology_report topo;
+    const henka_authoring_topology_options options=henka_authoring_topology_options_default();
+    STITCH_REQUIRE(henka_authoring_topology_analyze(m,&options,&topo)==HENKA_SUCCESS);
+    STITCH_REQUIRE(topo.connected_component_count==2U && topo.boundary_edge_count==8U && topo.coincident_vertex_pair_count==4U);
+    henka_authoring_modeling_report report;
+    henka_authoring_mesh* snapshot=NULL;
+    STITCH_REQUIRE(henka_authoring_mesh_clone(m,&snapshot)==HENKA_SUCCESS);
+
+    henka_authoring_mesh* capped=NULL;
+    STITCH_REQUIRE(henka_authoring_mesh_clone(m,&capped)==HENKA_SUCCESS);
+    henka_authoring_face_id cap;
+    STITCH_REQUIRE(henka_authoring_mesh_add_face(capped,v[0][1],4,0,false,&cap)==HENKA_SUCCESS);
+    STITCH_REQUIRE(henka_authoring_mesh_stitch_coincident_boundary_loops(capped,v[0][1],v[1][0],4,2,&report)!=HENKA_SUCCESS);
+    STITCH_REQUIRE(henka_authoring_mesh_get_face(capped,cap)!=NULL);
+    henka_authoring_mesh_destroy(capped);
+    henka_authoring_mesh* overlapping=NULL;
+    STITCH_REQUIRE(henka_authoring_mesh_clone(m,&overlapping)==HENKA_SUCCESS);
+    for (size_t i=0;i<4;++i)
+        STITCH_REQUIRE(henka_authoring_mesh_set_vertex_position(overlapping,v[1][1][i],
+            (henka_vec3){xy[i].x,xy[i].y,-1})==HENKA_SUCCESS);
+    STITCH_REQUIRE(henka_authoring_mesh_stitch_coincident_boundary_loops(overlapping,v[0][1],v[1][0],4,2,&report)!=HENKA_SUCCESS);
+    STITCH_REQUIRE(henka_authoring_mesh_get_counts(overlapping).vertices==16);
+    henka_authoring_mesh_destroy(overlapping);
+
+    const henka_authoring_vertex_id bad[]={v[1][0][0],v[1][0][2],v[1][0][1],v[1][0][3]};
+    STITCH_REQUIRE(henka_authoring_mesh_stitch_coincident_boundary_loops(m,v[0][1],bad,4,2,&report)!=HENKA_SUCCESS);
+    STITCH_REQUIRE(henka_authoring_mesh_get_counts(m).vertices==16 && !report.changed);
+    const size_t stable_allocations=henka_memory_get_allocation_count();
+    size_t failures=0;
+    for (;;++failures)
+    {
+        henka_memory_test_fail_after(failures);
+        const henka_result r=henka_authoring_mesh_stitch_coincident_boundary_loops(m,v[0][1],v[1][0],4,2,&report);
+        henka_memory_test_disable_failures();
+        if (r==HENKA_SUCCESS) break;
+        STITCH_REQUIRE(r==HENKA_ERROR_OUT_OF_MEMORY && !report.changed);
+        STITCH_REQUIRE(henka_memory_get_allocation_count()==stable_allocations);
+        STITCH_REQUIRE(test_authoring_mesh_content_equal(m,snapshot));
+        STITCH_REQUIRE(failures<1000); /* bounded injected test effort, not a product limit */
+    }
+    printf("allocation rollback boundaries: %zu\n",failures);
+    STITCH_REQUIRE(report.changed && report.removed_vertices==4 && report.removed_edges==4 && report.removed_faces==0);
+    STITCH_REQUIRE(henka_authoring_topology_analyze(m,&options,&topo)==HENKA_SUCCESS);
+    STITCH_REQUIRE(topo.connected_component_count==1U && topo.boundary_edge_count==0U &&
+        topo.coincident_vertex_pair_count==0U && topo.inconsistent_winding_edge_count==0U &&
+        topo.duplicate_face_count==0U && topo.degenerate_face_count==0U && topo.quad_count==10U);
+    STITCH_REQUIRE(stitch_test_edge(m,v[0][1][0],v[0][1][1])==retained);
+    seam=stitch_test_edge(m,v[0][1][0],v[1][1][0]);
+    STITCH_REQUIRE(henka_authoring_mesh_get_edge(m,seam)->hard && henka_authoring_mesh_get_edge(m,seam)->seam);
+    for (size_t side=0;side<2;++side)
+        for (size_t i=0;i<5;++i)
+        {
+            const henka_authoring_face* f=henka_authoring_mesh_get_face(m,faces[side][i]);
+            STITCH_REQUIRE(f && f->corner_count==4 && f->material_region==side && f->smooth==(i<4));
+            if (i<4)
+                for (size_t c=0;c<4;++c)
+                    STITCH_REQUIRE(f->uvs[c].x==(float)c && f->uvs[c].y==(float)side+.25f);
+        }
+    STITCH_REQUIRE(henka_authoring_mesh_validate(m));
+    for (uint32_t i=0;i<2U;++i)
+    {
+        henka_authoring_material_slot_id actual=HENKA_AUTHORING_INVALID_ID;
+        STITCH_REQUIRE(henka_authoring_mesh_get_region_material_slot(m,i,&actual)==HENKA_SUCCESS && actual==materials[i]);
+    }
+    FILE* stream=test_owned_mesh_stream();henka_authoring_mesh* loaded=NULL;
+    STITCH_REQUIRE(stream && henka_authoring_mesh_write_stream(m,stream)==HENKA_SUCCESS &&
+        fflush(stream)==0 && fseek(stream,0,SEEK_SET)==0 &&
+        henka_authoring_mesh_read_stream_new(stream,true,&loaded)==HENKA_SUCCESS);
+    STITCH_REQUIRE(fclose(stream)==0);
+    STITCH_REQUIRE(test_authoring_mesh_content_equal(m,loaded));
+    henka_authoring_mesh_destroy(loaded);
+    printf("exact interface stitch: components 2->%zu, boundaries 8->%zu, coincident pairs 4->%zu, %zu quads retained, UV/material/IDs/seams pass\n",
+        topo.connected_component_count,topo.boundary_edge_count,topo.coincident_vertex_pair_count,topo.quad_count);
+    henka_authoring_mesh_destroy(snapshot);
+    henka_authoring_mesh_destroy(m);
+    STITCH_REQUIRE(henka_memory_get_allocation_count()==before_allocations);
+    return true;
+}
+
+#undef STITCH_REQUIRE
+
 int main(void)
 {
-    return test_explicit_mesh_reserve_transaction() && test_authoring_plane_front_winding() && test_extrusion_wall_uv_density() &&
+    return test_stitch_exact_open_interfaces() && test_explicit_mesh_reserve_transaction() && test_authoring_plane_front_winding() && test_extrusion_wall_uv_density() &&
         test_inset_bevel_uv_density() && test_rgba_export() &&
         test_dissolve_vertex_on_large_face_operation() &&
         test_dissolve_vertex_uv_seam_case(false) &&

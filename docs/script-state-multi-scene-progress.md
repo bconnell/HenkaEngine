@@ -104,3 +104,20 @@ to a prior scene restores only its own State. The host validates scene-specific 
 spawn, and can save/restore the active scene. Shared cross-scene script condition access remains separate work. The optional
 [project-scoped typed State foundation](project-scoped-progress.md) is a
 separate explicit domain in the same atomic slot; scene-local IDs remain isolated.
+
+
+### Bound weather checkpoint metadata
+
+A scene using an authored HWTK binding retains the exact successful Play cursor
+when an explicit restart checkpoint or routed progress save commits. The
+optional scene-local HKS1 version 4 suffix records the canonical relative HWTK
+path, uppercase SHA256 of its canonical encoded bytes, authored initial tick,
+current tick, track rate and the fixed simulation-rate denominator/remainder.
+These are native host metadata, not script keys or project-global grants.
+Unbound scene payloads retain their existing HKS1 representation; HCP1/HCP2/HCP3
+envelopes retain the original atomic owner and legacy readers reject an unknown
+nested payload version. A changed asset or binding is not silently interpreted
+as equivalent, even if the initial sample still matches. Restore stages State
+and validates the exact dependency before publishing the candidate. The editing
+scene and authored HSCN stay at their initial sample. This does not imply
+persistence of any unbound weather simulation or production graphics acceptance.

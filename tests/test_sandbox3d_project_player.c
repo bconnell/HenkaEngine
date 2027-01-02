@@ -1586,6 +1586,321 @@ static void test_travel_case(unsigned mode,bool rig,bool lights,bool articulated
         (unsigned long long)source_ns,(unsigned long long)destination_ns);
 }
 
+/* Genuine routed player input and coordinator, deterministic 60 Hz fixture
+ * updates and native renderer frames. Both HCP2 and HCP3 use the production
+ * scene-snapshot ownership path; no direct mutation of live script State. */
+static void routed_weather_write(const char* root,henka_weather_track tracks[2],bool global)
+{
+    write_automatic_project(root);
+    char path[512];
+    (void)snprintf(path,sizeof(path),"%s/switch.lua",root);
+    replace_owned_manifest(path,global?
+        "function OnInteract() local n,p=State.GetI32(60); n=(p and n or 0)+1; "
+        "assert(State.SetI32(60,n)==0); assert(State.SetBool(50,n>=2)==0); "
+        "if n>=2 then assert(ProjectState.SetBool(1,true)==0) end end":
+        "function OnInteract() local n,p=State.GetI32(60); "
+        "n=(p and n or 0)+1; assert(State.SetI32(60,n)==0); assert(State.SetBool(50,n>=2)==0) end");
+    (void)snprintf(path,sizeof(path),"%s/logic.lua",root);
+    replace_owned_manifest(path,"-- No autonomous dialogue in this fixture.\n");
+    (void)snprintf(path,sizeof(path),"%s/return.lua",root);
+    write_owned(path,"function OnInteract() assert(State.SetBool(50,true)==0) end");
+    (void)snprintf(path,sizeof(path),"%s/henka.project",root);
+    char manifest[2048];
+    const int n=snprintf(manifest,sizeof(manifest),
+        "schema_version=1\nstartup_scene=main.hscene\nplayer_mode=controller\nplayer_controller_id=1\nplayer_eye_height=0.6\n"
+        "%sruntime_scene.main.path=main.hscene\n"
+        "runtime_scene.home.path=home.hscene\nruntime_scene.home.player_mode=controller\n"
+        "runtime_scene.home.player_controller_id=1\nruntime_scene.home.player_eye_height=0.6\n"
+        "runtime_route.out.source=main\nruntime_route.out.destination=home\nruntime_route.out.exit_id=3\n"
+        "runtime_route.out.spawn_id=1\nruntime_route.out.condition_object=3\nruntime_route.out.condition_behavior=5\n"
+        "runtime_route.out.condition_key=50\nruntime_route.out.condition_bool=true\n"
+        "runtime_route.back.source=home\nruntime_route.back.destination=main\nruntime_route.back.exit_id=3\n"
+        "runtime_route.back.spawn_id=1\nruntime_route.back.condition_object=3\nruntime_route.back.condition_behavior=5\n"
+        "runtime_route.back.condition_key=50\nruntime_route.back.condition_bool=true\n",
+        global?"project_state_enabled=true\nruntime_scene.main.project_state.3.5.1=900:901:1:bool:rw\n":"");
+    assert(n>0&&(size_t)n<sizeof(manifest));replace_owned_manifest(path,manifest);
+    henka_scene_document* doc=NULL;
+    assert(henka_scene_document_create(&doc)==HENKA_SUCCESS);
+    assert(henka_scene_document_load_file(doc,root,"main.hscene")==HENKA_SUCCESS);
+    henka_scene_environment_desc env=henka_scene_environment_default();env.mode=HENKA_SCENE_ENVIRONMENT_PROCEDURAL;
+    env.time_of_day_hours=16.0f;
+    assert(henka_scene_document_set_environment(doc,env)==HENKA_SUCCESS);
+    unsigned char bytes[HENKA_WEATHER_TRACK_MAX_BYTES];
+    for(size_t i=0;i<2U;++i)
+    {
+        henka_weather_track* track=&tracks[i];
+        track->ticks_per_second=i?37U:100U;track->count=3U;
+        track->keys[0].curve=HENKA_SCENE_WEATHER_HOLD;
+        track->keys[1].tick=i?7U:10U;track->keys[1].curve=HENKA_SCENE_WEATHER_LINEAR;
+        track->keys[1].state.precipitation.rain=i?0.6f:0.1f;
+        track->keys[2].tick=10000U;track->keys[2].state.precipitation.rain=i?0.3f:0.9f;
+        track->keys[2].state.precipitation.rain_offset.x=i?2.0f:19.0f;
+        const char* asset=i?"home.hwtk":"main.hwtk";
+        assert(henka_weather_track_save(track,root,asset,bytes,sizeof(bytes))==HENKA_SUCCESS);
+        assert(henka_scene_document_bind_weather(doc,root,asset,track->keys[1].tick)==HENKA_SUCCESS);
+        if(i)
+        {
+            henka_scene_document_behavior behavior;
+            assert(henka_scene_document_get_behavior(doc,3U,5U,&behavior)==HENKA_SUCCESS);
+            memcpy(behavior.asset_path,"return.lua",sizeof("return.lua"));
+            assert(henka_scene_document_set_behavior(doc,3U,&behavior)==HENKA_SUCCESS);
+        }
+        assert(henka_scene_document_save_file(doc,root,i?"home.hscene":"main.hscene")==HENKA_SUCCESS);
+    }
+    henka_scene_document_destroy(doc);
+}
+static sandbox3d_play_weather_view routed_weather_view(sandbox3d_project_player* player,const henka_weather_track* track)
+{
+    sandbox3d_play_weather_view view;henka_scene_weather_state actual,expected;
+    assert(sandbox3d_game_authoring_get_play_weather(player->coordinator,&view)==HENKA_SUCCESS&&view.bound&&
+        view.ticks_per_second==track->ticks_per_second);
+    assert(henka_scene_get_weather(sandbox3d_game_authoring_get_play_scene(player->coordinator),&actual)==HENKA_SUCCESS&&
+        henka_scene_weather_sample(track->keys,track->count,0U,view.tick,&expected)==HENKA_SUCCESS&&
+        actual.precipitation.rain==expected.precipitation.rain&&
+        actual.precipitation.rain_offset.x==expected.precipitation.rain_offset.x);
+    return view;
+}
+static void routed_weather_match(sandbox3d_play_weather_view a,sandbox3d_play_weather_view b)
+{
+    assert(a.tick==b.tick&&a.sub_tick_numerator==b.sub_tick_numerator&&a.ticks_per_second==b.ticks_per_second);
+}
+static void routed_weather_advance(sandbox3d_play_weather_view a,sandbox3d_play_weather_view b,uint64_t steps)
+{
+    const uint64_t total=a.sub_tick_numerator+steps*a.ticks_per_second;
+    assert(b.tick==a.tick+total/60U&&b.sub_tick_numerator==total%60U&&a.ticks_per_second==b.ticks_per_second);
+}
+static void routed_weather_render(henka_engine* engine,sandbox3d_project_player* player,const char* root,const char* name)
+{
+    char path[512];
+    const int n=snprintf(path,sizeof(path),"%s/%s",root,name);assert(n>0&&(size_t)n<sizeof(path));
+    assert(henka_engine_request_frame_capture(engine,path)==HENKA_SUCCESS);
+    assert(henka_renderer_begin_frame(engine->renderer)==HENKA_SUCCESS);
+    henka_renderer_clear_frame(engine->renderer);
+    assert(henka_renderer_draw_scene(engine->renderer,sandbox3d_game_authoring_get_play_scene(player->coordinator))==HENKA_SUCCESS);
+    assert(henka_renderer_end_frame(engine->renderer)==HENKA_SUCCESS);
+    travel_test_assert_rendered(engine);
+}
+static void routed_weather_start(henka_engine* engine,const char* root,sandbox3d_project_player* player,
+    sandbox3d_project_routes* routes,bool global,bool resume)
+{
+    player->routes=routes;player->route_project_root=root;
+    bool present=false;
+    assert(henka_script_progress_create(routes->scene_count,&player->snapshots)==HENKA_SUCCESS);
+    if(global)assert(henka_script_progress_enable_project_state(player->snapshots)==HENKA_SUCCESS);
+    if(resume)assert(henka_script_progress_load(player->snapshots,root,"weather","native-weather",NULL,&present)==HENKA_SUCCESS&&present);
+    player->route_scene=&routes->scenes[routes->startup];
+    if(resume)
+    {
+        const char* active=henka_script_progress_get_active_scene(player->snapshots);
+        for(size_t i=0;i<routes->scene_count;++i)
+            if(!strcmp(active,routes->scenes[i].path))player->route_scene=&routes->scenes[i];
+        assert(!strcmp(player->route_scene->path,active));
+    }
+    assert(sandbox3d_game_authoring_open_scene_with_engine(root,player->route_scene->path,engine,
+        &player->edit,&player->coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_configure_runtime_scope(player->coordinator,player->route_scene->scope)==HENKA_SUCCESS);
+    if(global)
+    {
+        if(resume)assert(henka_script_progress_clone_project_state(player->snapshots,&player->project_state,&present)==HENKA_SUCCESS&&present);
+        else assert(henka_script_state_store_create(&player->project_state)==HENKA_SUCCESS);
+        assert(sandbox3d_game_authoring_configure_project_state(player->coordinator,player->project_state,
+            player->route_scene->project_grants,player->route_scene->project_grant_count)==HENKA_SUCCESS);
+        assert(henka_script_progress_put_project_state(player->snapshots,player->project_state)==HENKA_SUCCESS);
+    }
+    assert(sandbox3d_project_player_validate_routes(routes,player->route_scene,player->coordinator,player->edit)==HENKA_SUCCESS);
+    if(resume)assert(sandbox3d_game_authoring_restore_progress_snapshot(player->coordinator,player->snapshots,
+        player->route_scene->path,&present)==HENKA_SUCCESS&&present);
+    assert(sandbox3d_project_player_setup_dialogue(engine,player)==HENKA_SUCCESS);
+    assert(sandbox3d_audio_runtime_create(player->edit,&player->audio)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_set_audio_system(player->coordinator,sandbox3d_audio_runtime_get_system(player->audio))==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_set_audio_asset_manager(player->coordinator,henka_engine_get_asset_manager(engine))==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_start_play(player->coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_project_player_set_spawn_camera(engine,player->coordinator,1U)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stage_progress_snapshot(player->coordinator,player->snapshots,player->route_scene->path)==HENKA_SUCCESS);
+    assert(henka_script_progress_set_active_scene(player->snapshots,player->route_scene->path)==HENKA_SUCCESS);
+    assert(henka_engine_set_scene(engine,sandbox3d_game_authoring_get_play_scene(player->coordinator))==HENKA_SUCCESS);
+    assert(henka_engine_set_viewport_shading_mode(engine,HENKA_VIEWPORT_SHADING_RENDERED)==HENKA_SUCCESS);
+    engine->input.automation_input_owned=true;
+}
+static void routed_weather_exit(henka_engine* engine,const char* root,sandbox3d_project_player* player,bool global)
+{
+    fixture_event_frame(engine,player,"key ESCAPE down");
+    assert(player->progress_exit_requested&&player->submitted);
+    assert(sandbox3d_project_player_release_look(engine)==HENKA_SUCCESS);
+    sandbox3d_project_player_release_dialogue(engine,player);
+    assert(henka_engine_set_scene(engine,NULL)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_stop_play(player->coordinator)==HENKA_SUCCESS);
+    assert(sandbox3d_game_authoring_commit_progress_snapshot(player->coordinator,player->snapshots,player->route_scene->path)==HENKA_SUCCESS);
+    if(global)assert(henka_script_progress_replace_existing_project_state(player->snapshots,player->project_state)==HENKA_SUCCESS);
+    assert(henka_script_progress_save(player->snapshots,root,"weather","native-weather",NULL)==HENKA_SUCCESS);
+    sandbox3d_game_authoring_destroy(player->coordinator);sandbox3d_audio_runtime_destroy(player->audio);
+    henka_scene_destroy(player->edit);henka_script_state_store_destroy(player->project_state);
+    henka_script_progress_destroy(player->snapshots);*player=(sandbox3d_project_player){0};
+    reset_fixture_input(engine);
+    assert(henka_input_automation_apply_event(&engine->input,"key ESCAPE up"));
+}
+static void routed_weather_load_routes(const char* root,sandbox3d_project_routes** routes)
+{
+    char path[512];henka_settings* manifest=NULL;
+    assert(henka_settings_create(&manifest)==HENKA_SUCCESS);
+    const int n=snprintf(path,sizeof(path),"%s/henka.project",root);assert(n>0&&(size_t)n<sizeof(path));
+    assert(henka_settings_load_file(manifest,path)==HENKA_SUCCESS);
+    assert(sandbox3d_project_routes_load(root,manifest,"main.hscene",routes)==HENKA_SUCCESS);
+    henka_settings_destroy(manifest);
+}
+static void test_routed_weather(bool global,const char* retained)
+{
+    char owned[256],path[512];
+    (void)snprintf(owned,sizeof(owned),"native-routed-weather-%llu-%u",(unsigned long long)time(NULL),global?3U:2U);
+    const char* root=retained?retained:owned;
+    henka_weather_track tracks[2]={0};routed_weather_write(root,tracks,global);
+    static const char* authored[]={"henka.project","main.hscene","home.hscene","switch.lua","logic.lua","return.lua",
+        "automatic.hdlg","main.hwtk","home.hwtk"};
+    unsigned char before[sizeof(authored)/sizeof(authored[0])][8192];size_t sizes[sizeof(authored)/sizeof(authored[0])];
+    for(size_t i=0;i<sizeof(authored)/sizeof(authored[0]);++i)
+    {
+        (void)snprintf(path,sizeof(path),"%s/%s",root,authored[i]);sizes[i]=read_exact(path,before[i],sizeof(before[i]));
+    }
+    const size_t baseline=henka_memory_get_allocation_count();
+    henka_engine_config config={0};config.application_name="Native routed bound weather";
+    config.asset_base_path=".";config.window_width=320;config.window_height=240;config.window_start_hidden=true;
+    henka_engine* engine=NULL;assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    sandbox3d_project_routes* routes=NULL;routed_weather_load_routes(root,&routes);
+    sandbox3d_project_player player={0};routed_weather_start(engine,root,&player,routes,global,false);
+    assert(routed_weather_view(&player,&tracks[0]).tick==10U);
+    fixture_event_frame(engine,&player,NULL);
+    assert(player.hint_target==3U);
+    sandbox3d_game_authoring* original=player.coordinator;
+    const sandbox3d_play_weather_view before_denied=routed_weather_view(&player,&tracks[0]);
+    fixture_event_frame(engine,&player,"key F down");
+    assert(player.coordinator==original&&!strcmp(player.route_scene->path,"main.hscene")&&
+        henka_script_progress_get_scene_count(player.snapshots)==1U);
+    routed_weather_advance(before_denied,routed_weather_view(&player,&tracks[0]),1U);
+    fixture_event_frame(engine,&player,"key F up");
+    fixture_event_frame(engine,&player,NULL);
+    const sandbox3d_play_weather_view main_cursor=routed_weather_view(&player,&tracks[0]);
+    assert(main_cursor.sub_tick_numerator!=0U);
+    routed_weather_render(engine,&player,root,"main-before.bmp");
+    fixture_event_frame(engine,&player,"key F down");
+    assert(player.coordinator!=original&&!strcmp(player.route_scene->path,"home.hscene")&&
+        henka_script_progress_get_scene_count(player.snapshots)==2U);
+    sandbox3d_play_weather_view home_initial=routed_weather_view(&player,&tracks[1]);
+    assert(home_initial.tick==7U&&home_initial.sub_tick_numerator==0U);
+    fixture_event_frame(engine,&player,"key F up");
+    for(size_t i=0;i<5U;++i)fixture_event_frame(engine,&player,NULL);
+    routed_weather_render(engine,&player,root,"home-before.bmp");
+    const sandbox3d_play_weather_view home_before_exit=routed_weather_view(&player,&tracks[1]);
+    routed_weather_exit(engine,root,&player,global);
+    /* Nonmodal Escape exits before another simulation tick; read exactly
+     * what the real save owner committed. */
+    henka_script_progress* witness=NULL;bool present=false;henka_script_state_store* saved=NULL;
+    assert(henka_script_progress_create(2U,&witness)==HENKA_SUCCESS);
+    if(global)assert(henka_script_progress_enable_project_state(witness)==HENKA_SUCCESS);
+    assert(henka_script_progress_load(witness,root,"weather","native-weather",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(henka_script_progress_clone_scene(witness,"home.hscene",&saved,&present)==HENKA_SUCCESS&&present);
+    henka_script_weather_checkpoint persisted={0};
+    assert(henka_script_state_store_get_weather_checkpoint(saved,&persisted)==HENKA_SUCCESS);
+    sandbox3d_play_weather_view home_saved={true,persisted.tick,persisted.ticks_per_second,persisted.sub_tick_numerator};
+    routed_weather_match(home_before_exit,home_saved);
+    henka_script_state_store_destroy(saved);henka_script_progress_destroy(witness);
+    /* Fresh native engine, no retained editor, scene, coordinator or route snapshot. */
+    unsigned char initial_save[8192],retained_save[8192];
+    (void)snprintf(path,sizeof(path),"%s/saves/weather.save",root);
+    const size_t initial_save_size=read_exact(path,initial_save,sizeof(initial_save));
+    if(retained)
+    {
+        char first_path[512];(void)snprintf(first_path,sizeof(first_path),"%s/first-save.bin",root);
+        FILE* first=owned_file(first_path,"wbx");assert(first&&fwrite(initial_save,1U,initial_save_size,first)==initial_save_size&&fclose(first)==0);
+    }
+    sandbox3d_project_routes_destroy(routes);routes=NULL;
+    henka_engine_destroy(engine);engine=NULL;
+    assert(henka_memory_get_allocation_count()==baseline);
+    assert(henka_engine_create(&config,&engine)==HENKA_SUCCESS);
+    routed_weather_load_routes(root,&routes);
+    routed_weather_start(engine,root,&player,routes,global,true);
+    assert(!strcmp(player.route_scene->path,"home.hscene"));
+    if(global)
+    {
+        henka_script_state_value value;
+        assert(henka_script_state_store_get(player.project_state,(henka_script_state_identity){900U,901U},1U,&value,&present)==HENKA_SUCCESS&&
+            present&&value.type==HENKA_SCRIPT_STATE_VALUE_BOOL&&value.as.boolean);
+    }
+    routed_weather_match(routed_weather_view(&player,&tracks[1]),home_saved);
+    routed_weather_render(engine,&player,root,"home-resumed.bmp");
+    fixture_event_frame(engine,&player,NULL);
+    assert(player.hint_target==3U);
+    /* Changed future key retains the admitted authored initial sample, but
+     * the saved prior scene's track identity must not alias it. */
+    unsigned char bytes[HENKA_WEATHER_TRACK_MAX_BYTES];
+    tracks[0].keys[2].state.precipitation.rain=0.5f;
+    assert(henka_weather_track_save(&tracks[0],root,"main.hwtk",bytes,sizeof(bytes))==HENKA_SUCCESS);
+    original=player.coordinator;
+    sandbox3d_play_weather_view stale_before=routed_weather_view(&player,&tracks[1]);
+    fixture_event_frame(engine,&player,"key F down");
+    assert(player.coordinator==original&&!strcmp(player.route_scene->path,"home.hscene")&&
+        !strcmp(henka_script_progress_get_active_scene(player.snapshots),"home.hscene"));
+    routed_weather_advance(stale_before,routed_weather_view(&player,&tracks[1]),1U);
+    assert(read_exact(path,retained_save,sizeof(retained_save))==initial_save_size&&!memcmp(initial_save,retained_save,initial_save_size));
+    fixture_event_frame(engine,&player,"key F up");
+    tracks[0].keys[2].state.precipitation.rain=0.9f;
+    assert(henka_weather_track_save(&tracks[0],root,"main.hwtk",bytes,sizeof(bytes))==HENKA_SUCCESS);
+    const sandbox3d_play_weather_view home_return=routed_weather_view(&player,&tracks[1]);
+    routed_weather_render(engine,&player,root,"home-return.bmp");
+    fixture_event_frame(engine,&player,"key F down");
+    assert(!strcmp(player.route_scene->path,"main.hscene"));
+    routed_weather_match(routed_weather_view(&player,&tracks[0]),main_cursor);
+    routed_weather_render(engine,&player,root,"main-resumed.bmp");
+    fixture_event_frame(engine,&player,"key F up");
+    const sandbox3d_play_weather_view main_final=routed_weather_view(&player,&tracks[0]);
+    routed_weather_advance(main_cursor,main_final,1U);
+    routed_weather_exit(engine,root,&player,global);
+    sandbox3d_project_routes_destroy(routes);henka_engine_destroy(engine);
+    assert(henka_memory_get_allocation_count()==baseline);
+    unsigned char after[sizeof(before[0])];
+    for(size_t i=0;i<sizeof(authored)/sizeof(authored[0]);++i)
+    {
+        (void)snprintf(path,sizeof(path),"%s/%s",root,authored[i]);
+        assert(read_exact(path,after,sizeof(after))==sizes[i]&&!memcmp(after,before[i],sizes[i]));
+        if(!retained)assert(remove(path)==0);
+    }
+    (void)snprintf(path,sizeof(path),"%s/saves/weather.save",root);
+    const size_t count=read_exact(path,after,sizeof(after));
+    assert(count>32U&&!memcmp(after,global?"HCP3":"HCP2",4U));
+    witness=NULL;saved=NULL;
+    assert(henka_script_progress_create(2U,&witness)==HENKA_SUCCESS);
+    if(global)assert(henka_script_progress_enable_project_state(witness)==HENKA_SUCCESS);
+    assert(henka_script_progress_load(witness,root,"weather","native-weather",NULL,&present)==HENKA_SUCCESS&&present);
+    assert(!strcmp(henka_script_progress_get_active_scene(witness),"main.hscene")&&
+        henka_script_progress_get_scene_count(witness)==2U);
+    for(size_t i=0;i<2U;++i)
+    {
+        assert(henka_script_progress_clone_scene(witness,i?"home.hscene":"main.hscene",&saved,&present)==HENKA_SUCCESS&&present);
+        assert(henka_script_state_store_get_weather_checkpoint(saved,&persisted)==HENKA_SUCCESS&&
+            !strcmp(persisted.relative_path,i?"home.hwtk":"main.hwtk")&&persisted.initial_tick==(i?7U:10U));
+        const sandbox3d_play_weather_view final_view={true,persisted.tick,persisted.ticks_per_second,persisted.sub_tick_numerator};
+        routed_weather_match(final_view,i?home_return:main_final);
+        henka_script_state_store_destroy(saved);saved=NULL;
+    }
+    henka_script_progress_destroy(witness);assert(henka_memory_get_allocation_count()==baseline);
+    printf("Native routed weather HCP%u: denied/stale retained, main saved/resumed=%llu/%u, home cold=%llu/%u return=%llu/%u, authored bytes exact\n",
+        global?3U:2U,(unsigned long long)main_cursor.tick,main_cursor.sub_tick_numerator,
+        (unsigned long long)home_saved.tick,home_saved.sub_tick_numerator,
+        (unsigned long long)home_return.tick,home_return.sub_tick_numerator);
+    if(!retained)
+    {
+        assert(remove(path)==0);
+        static const char* captures[]={"main-before.bmp","home-before.bmp","home-resumed.bmp","home-return.bmp","main-resumed.bmp"};
+        for(size_t i=0;i<sizeof(captures)/sizeof(captures[0]);++i)
+        {(void)snprintf(path,sizeof(path),"%s/%s",root,captures[i]);assert(remove(path)==0);}
+        (void)snprintf(path,sizeof(path),"%s/saves",root);
+#if defined(_WIN32)
+        assert(_rmdir(path)==0&&_rmdir(root)==0);
+#else
+        assert(rmdir(path)==0&&rmdir(root)==0);
+#endif
+    }
+}
+
 static void test_native_billiards_camera_framing(void)
 {
     const sandbox3d_billiards_view view={.table_center={-1.4f,-2.128f,-2.91f},
@@ -1658,6 +1973,12 @@ int main(int argc,char** argv)
     {write_travel_project(argv[2],2U);return 0;}
     if(argc==3 && !strcmp(argv[1],"--retain-travel-broken"))
     {write_travel_project(argv[2],3U);return 0;}
+    if(argc==2&&!strcmp(argv[1],"--test-routed-weather"))
+    {test_routed_weather(false,NULL);test_routed_weather(true,NULL);return 0;}
+    if(argc==3&&!strcmp(argv[1],"--retain-routed-weather-hcp2"))
+    {test_routed_weather(false,argv[2]);return 0;}
+    if(argc==3&&!strcmp(argv[1],"--retain-routed-weather-hcp3"))
+    {test_routed_weather(true,argv[2]);return 0;}
     if(argc==2 && !strcmp(argv[1],"--test-route-travel"))
     {for(unsigned mode=0U;mode<5U;++mode)test_travel_case(mode,false,false,false);return 0;}
     if(argc==2 && !strcmp(argv[1],"--test-route-visual-rig"))

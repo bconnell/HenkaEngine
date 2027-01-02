@@ -69,6 +69,7 @@ add_library(henka_runtime STATIC
     src/mesh/authoring_morph_asset.c
     src/mesh/authoring_topology.c
     src/mesh/authoring_modeling.c
+    src/mesh/authoring_module_join.c
     src/mesh/authoring_primitives.c
     src/mesh/authoring_stairs.c
     src/mesh/authoring_sweep.c
@@ -151,6 +152,7 @@ if(HENKA_BUILD_CLIENT)
         src/renderer/terrain_render.c
         src/renderer/renderer.c
         src/renderer/temporal_camera_policy.c
+        src/renderer/exposure_policy.c
         src/renderer/reflection_probe_policy.c
         src/renderer/opengl_capability_policy.c
         src/renderer/scene_target_policy.c

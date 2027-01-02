@@ -12,6 +12,7 @@
 #include <henka/scene_behavior_runtime.h>
 
 #include "../../engine/src/core/checked.h"
+#include "../../engine/src/core/sha256_internal.h"
 #define SANDBOX3D_PLAY_SESSION_MAX_PROJECT_ROOT_BYTES HENKA_SCENE_DOCUMENT_MAX_PATH_BYTES
 #define SANDBOX3D_PLAY_SESSION_FIXED_DELTA_SECONDS (1.0f / SANDBOX3D_PLAY_TICKS_PER_SECOND)
 
@@ -95,6 +96,11 @@ struct sandbox3d_play_session
     henka_scene_document_id last_collider_failure_document_id;
     uint64_t frame_index;
     uint64_t activation;
+    henka_weather_track* weather_track;
+    henka_script_weather_checkpoint weather_checkpoint;
+    henka_weather_player weather_player;
+    henka_scene_weather_state weather_before;
+    uint32_t weather_remainder;
     char project_root[SANDBOX3D_PLAY_SESSION_MAX_PROJECT_ROOT_BYTES];
     size_t snapshot_count,snapshot_capacity;
     sandbox3d_play_snapshot* snapshots;
@@ -210,7 +216,7 @@ static bool sandbox3d_play_session_character_controller_config_valid(
         config->layer != 0U && config->mask != 0U &&
         sandbox3d_scene_document_bridge_get_entity(
             session->bridge, config->document_id, &entity) == HENKA_SUCCESS &&
-        sandbox3d_scene_document_bridge_get_object(
+        sandbox3d_scene_document_bridge_get_runtime_object(
             session->bridge, config->document_id, &object) == HENKA_SUCCESS &&
         !object.physics.enabled &&
         config->step_height<=2*((double)config->radius*fmax(fabs(object.transform.scale.x),fabs(object.transform.scale.z))+
@@ -926,6 +932,154 @@ static henka_result sandbox3d_play_session_apply_physics_mode(sandbox3d_play_ses
         s->physics_mode==SANDBOX3D_PLAY_PHYSICS_ANGULAR);
 }
 
+/* Bound weather is an owned Play-session snapshot, never an editable
+ * HWTK draft. A paused procedural sky avoids a competing cloud clock. */
+static bool sandbox3d_play_weather_clock_admitted(henka_scene* scene)
+{
+    henka_scene_environment_desc environment;
+    return henka_scene_get_environment(scene,&environment)==HENKA_SUCCESS&&
+        environment.mode==HENKA_SCENE_ENVIRONMENT_PROCEDURAL&&!environment.time_of_day_enabled;
+}
+/* Canonical track identity is computed from resident validated HWTK bytes,
+ * not a second filesystem read or a platform struct representation. */
+static henka_result sandbox3d_weather_checkpoint_identity(
+    const henka_scene_document_weather_binding* binding,const henka_weather_track* track,
+    henka_script_weather_checkpoint* out)
+{
+    unsigned char* bytes=henka_malloc(HENKA_WEATHER_TRACK_MAX_BYTES);
+    if(!bytes)return HENKA_ERROR_OUT_OF_MEMORY;
+    size_t length=0;
+    henka_result r=henka_weather_track_encode(track,bytes,HENKA_WEATHER_TRACK_MAX_BYTES,&length);
+    henka_sha256_state digest;
+    if(r==HENKA_SUCCESS&&(!henka_sha256_init(&digest)||!henka_sha256_update(&digest,bytes,length)||
+        !henka_sha256_final(&digest,out->sha256)))r=HENKA_ERROR_INVALID_STATE;
+    henka_free(bytes);
+    if(r==HENKA_SUCCESS)
+    {
+        memcpy(out->relative_path,binding->relative_path,sizeof(out->relative_path));
+        out->initial_tick=binding->initial_tick;
+        out->tick=binding->initial_tick;
+        out->ticks_per_second=track->ticks_per_second;
+        out->sub_tick_denominator=SANDBOX3D_PLAY_TICKS_PER_SECOND;
+    }
+    return r;
+}
+static henka_result sandbox3d_weather_checkpoint_match(
+    const henka_weather_track* track,const henka_script_weather_checkpoint* wanted,
+    henka_script_weather_checkpoint* actual)
+{
+    if(!wanted->relative_path[0])return HENKA_SUCCESS;
+    if(strcmp(wanted->relative_path,actual->relative_path)||strcmp(wanted->sha256,actual->sha256)||
+        wanted->initial_tick!=actual->initial_tick||wanted->ticks_per_second!=actual->ticks_per_second||
+        wanted->sub_tick_denominator!=actual->sub_tick_denominator||
+        wanted->sub_tick_numerator>=wanted->sub_tick_denominator)
+        return HENKA_ERROR_INVALID_STATE;
+    const uint64_t last=track->keys[track->count-1U].tick;
+    if((track->loop_period&&wanted->tick>=track->loop_period)||
+        (!track->loop_period&&(wanted->tick>last||wanted->tick<actual->initial_tick||
+            (wanted->tick==last&&wanted->sub_tick_numerator))))
+        return HENKA_ERROR_INVALID_STATE;
+    actual->tick=wanted->tick;
+    actual->sub_tick_numerator=wanted->sub_tick_numerator;
+    return HENKA_SUCCESS;
+}
+henka_result sandbox3d_play_validate_weather_checkpoint(const henka_scene_document* document,
+    const char* root,const henka_script_state_store* store)
+{
+    henka_script_weather_checkpoint wanted={0},actual={0};
+    henka_result r=henka_script_state_store_get_weather_checkpoint(store,&wanted);
+    if(r!=HENKA_SUCCESS||!wanted.relative_path[0])return r;
+    henka_scene_document_weather_binding binding;
+    r=henka_scene_document_get_weather_binding(document,&binding);
+    if(r!=HENKA_SUCCESS)return r;
+    if(!binding.relative_path[0])return HENKA_ERROR_INVALID_STATE;
+    henka_weather_track* track=henka_malloc(sizeof(*track));
+    if(!track)return HENKA_ERROR_OUT_OF_MEMORY;
+    r=henka_scene_document_load_bound_weather_track(document,root,track);
+    if(r==HENKA_SUCCESS)r=sandbox3d_weather_checkpoint_identity(&binding,track,&actual);
+    if(r==HENKA_SUCCESS)r=sandbox3d_weather_checkpoint_match(track,&wanted,&actual);
+    henka_free(track);
+    return r;
+}
+static henka_result sandbox3d_play_prepare_weather(sandbox3d_play_session* session)
+{
+    const henka_scene_document* document=sandbox3d_scene_document_bridge_get_document(session->bridge);
+    henka_scene_document_weather_binding binding;
+    henka_script_weather_checkpoint wanted={0},actual={0};
+    henka_result r=henka_scene_document_get_weather_binding(document,&binding);
+    if(r==HENKA_SUCCESS&&session->script_state_store)
+        r=henka_script_state_store_get_weather_checkpoint(session->script_state_store,&wanted);
+    if(r!=HENKA_SUCCESS)return r;
+    if(!binding.relative_path[0])return wanted.relative_path[0]?HENKA_ERROR_INVALID_STATE:HENKA_SUCCESS;
+    henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(session->bridge);
+    if(!sandbox3d_play_weather_clock_admitted(scene))return HENKA_ERROR_INVALID_STATE;
+    henka_scene_weather_state before;
+    r=henka_scene_get_weather(scene,&before);
+    if(r!=HENKA_SUCCESS)return r;
+    henka_weather_track* track=henka_malloc(sizeof(*track));
+    if(!track)return HENKA_ERROR_OUT_OF_MEMORY;
+    r=henka_scene_document_load_bound_weather_track(document,session->project_root,track);
+    if(r==HENKA_SUCCESS)r=sandbox3d_weather_checkpoint_identity(&binding,track,&actual);
+    if(r==HENKA_SUCCESS)r=sandbox3d_weather_checkpoint_match(track,&wanted,&actual);
+    henka_weather_player player={0};
+    if(r==HENKA_SUCCESS)r=henka_weather_player_seek(scene,track,&player,actual.tick);
+    if(r!=HENKA_SUCCESS){henka_free(track);return r;}
+    session->weather_track=track;
+    session->weather_player=player;
+    session->weather_before=before;
+    session->weather_remainder=actual.sub_tick_numerator;
+    session->weather_checkpoint=actual;
+    return HENKA_SUCCESS;
+}
+static henka_result sandbox3d_play_release_weather(sandbox3d_play_session* session)
+{
+    if(!session->weather_track) return HENKA_SUCCESS;
+    henka_result r=henka_scene_apply_weather(sandbox3d_scene_document_bridge_get_scene(session->bridge),
+        &session->weather_before);
+    if(r==HENKA_SUCCESS)
+    {
+        henka_free(session->weather_track);
+        session->weather_track=NULL;
+        session->weather_player.tick=0U;
+        session->weather_remainder=0U;
+    }
+    return r;
+}
+static henka_result sandbox3d_play_advance_weather(sandbox3d_play_session* session)
+{
+    henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(session->bridge);
+    if(!session->weather_track)
+        return henka_scene_advance_precipitation(scene,SANDBOX3D_PLAY_SESSION_FIXED_DELTA_SECONDS);
+    if(!sandbox3d_play_weather_clock_admitted(scene)) return HENKA_ERROR_INVALID_STATE;
+    /* Integer rate conversion: one 60 Hz simulation tick contributes
+     * exactly the asset rate numerator. No float accumulation or frame cap. */
+    const uint64_t total=(uint64_t)session->weather_track->ticks_per_second+session->weather_remainder;
+    const uint64_t whole=total/SANDBOX3D_PLAY_TICKS_PER_SECOND;
+    const uint32_t fraction=(uint32_t)(total%SANDBOX3D_PLAY_TICKS_PER_SECOND);
+    henka_result r=henka_weather_player_advance(scene,session->weather_track,&session->weather_player,whole);
+    if(r==HENKA_SUCCESS)
+    {
+        const henka_weather_track* t=session->weather_track;
+        session->weather_remainder=!t->loop_period&&
+            session->weather_player.tick==t->keys[t->count-1U].tick?0U:fraction;
+    }
+    return r;
+}
+henka_result sandbox3d_play_session_get_weather_view(const sandbox3d_play_session* session,
+    sandbox3d_play_weather_view* out_view)
+{
+    if(!session||!out_view) return HENKA_ERROR_INVALID_ARGUMENT;
+    *out_view=(sandbox3d_play_weather_view){0};
+    if(session->weather_track)
+    {
+        out_view->bound=true;
+        out_view->tick=session->weather_player.tick;
+        out_view->ticks_per_second=session->weather_track->ticks_per_second;
+        out_view->sub_tick_numerator=session->weather_remainder;
+    }
+    return HENKA_SUCCESS;
+}
+
 static henka_result sandbox3d_play_session_abort_start(
     sandbox3d_play_session* session)
 {
@@ -955,12 +1109,13 @@ static henka_result sandbox3d_play_session_abort_start(
     }
     henka_script_host_destroy(session->script_host);
     session->script_host = NULL;
+    const henka_result weather=sandbox3d_play_release_weather(session);
     const henka_result restore=sandbox3d_play_session_restore_scene(session);
     const henka_result bodies=sandbox3d_play_session_destroy_bodies(session);
     const henka_result mode=bodies==HENKA_SUCCESS?sandbox3d_play_session_restore_physics_mode(session):HENKA_SUCCESS;
     const henka_result end=bodies==HENKA_SUCCESS && sandbox3d_scene_document_bridge_is_play_locked(session->bridge)?
         sandbox3d_scene_document_bridge_end_play(session->bridge):HENKA_SUCCESS;
-    const henka_result result=restore!=HENKA_SUCCESS?restore:bodies!=HENKA_SUCCESS?bodies:
+    const henka_result result=weather!=HENKA_SUCCESS?weather:restore!=HENKA_SUCCESS?restore:bodies!=HENKA_SUCCESS?bodies:
         mode!=HENKA_SUCCESS?mode:end;
     if (result==HENKA_SUCCESS)
     {
@@ -1079,6 +1234,7 @@ void sandbox3d_play_session_destroy(sandbox3d_play_session* session)
     henka_free(session->snapshots);
     henka_free(session->audio_emitters);
     henka_free(session->character_controllers);
+    henka_free(session->weather_track);
     henka_free(session);
 }
 
@@ -1210,7 +1366,7 @@ henka_result sandbox3d_play_session_set_player_controller(
     if (session == NULL || session->state != SANDBOX3D_PLAY_SESSION_STOPPED ||
         !isfinite(eye_height)) return HENKA_ERROR_INVALID_ARGUMENT;
     if (id != HENKA_INVALID_SCENE_DOCUMENT_ID &&
-        (sandbox3d_scene_document_bridge_get_object(session->bridge, id, &object) != HENKA_SUCCESS ||
+        (sandbox3d_scene_document_bridge_get_runtime_object(session->bridge, id, &object) != HENKA_SUCCESS ||
         !object.character_controller.enabled ||
         object.parent_id != HENKA_INVALID_SCENE_DOCUMENT_ID))
         return HENKA_ERROR_INVALID_ARGUMENT;
@@ -1654,7 +1810,7 @@ static henka_result sandbox3d_play_validate_colliders(const sandbox3d_play_sessi
             return HENKA_ERROR_INVALID_ARGUMENT;
         for (size_t k=0;k<i;++k) if (values[k].document_id==v->document_id) return HENKA_ERROR_INVALID_ARGUMENT;
         henka_scene_document_object object;
-        if(sandbox3d_scene_document_bridge_get_object(s->bridge,v->document_id,&object)!=HENKA_SUCCESS ||
+        if(sandbox3d_scene_document_bridge_get_runtime_object(s->bridge,v->document_id,&object)!=HENKA_SUCCESS ||
             object.hinged_door.enabled) return HENKA_ERROR_INVALID_ARGUMENT;
         henka_physics_body_desc body;
         henka_result r=sandbox3d_scene_document_bridge_make_physics_body_desc(s->bridge,v->document_id,&body);
@@ -1681,7 +1837,7 @@ henka_result sandbox3d_play_session_set_collider_overrides(sandbox3d_play_sessio
 static bool sandbox3d_play_endpoint(const sandbox3d_play_session* s,henka_scene_document_id id,bool* dynamic)
 {
     henka_scene_document_object object;
-    if (sandbox3d_scene_document_bridge_get_object(s->bridge,id,&object)!=HENKA_SUCCESS||object.hinged_door.enabled) return false;
+    if (sandbox3d_scene_document_bridge_get_runtime_object(s->bridge,id,&object)!=HENKA_SUCCESS||object.hinged_door.enabled) return false;
     if (object.character_controller.enabled || sandbox3d_play_session_find_character_controller(s,id)!=SIZE_MAX)
     {*dynamic=true;return !object.physics.enabled;}
     *dynamic=object.physics.body_type==HENKA_PHYSICS_BODY_DYNAMIC;
@@ -1783,6 +1939,8 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
     session->snapshot_count = 0U;
     session->last_error = HENKA_SUCCESS;
     session->frame_index = 0U;
+    result=sandbox3d_play_prepare_weather(session);
+    if(result!=HENKA_SUCCESS)return sandbox3d_play_session_abort_start_with_error(session,result);
     result=sandbox3d_play_session_apply_physics_mode(session);
     if (result!=HENKA_SUCCESS) return sandbox3d_play_session_abort_start_with_error(session,result);
     if (session->audio_system != NULL)
@@ -1813,7 +1971,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
         if (sandbox3d_scene_document_bridge_get_binding_at(
                 session->bridge, index, &document_id, &entity) != HENKA_SUCCESS ||
             sandbox3d_scene_document_bridge_get_scene(session->bridge) == NULL ||
-            sandbox3d_scene_document_bridge_get_object(
+            sandbox3d_scene_document_bridge_get_runtime_object(
                 session->bridge, document_id, &object) != HENKA_SUCCESS)
         {
             return sandbox3d_play_session_abort_start_with_error(
@@ -1828,7 +1986,7 @@ henka_result sandbox3d_play_session_start(sandbox3d_play_session* session)
             while(parent!=HENKA_INVALID_SCENE_DOCUMENT_ID)
             {
                 henka_scene_document_object ancestor;
-                result=sandbox3d_scene_document_bridge_get_object(session->bridge,parent,&ancestor);
+                result=sandbox3d_scene_document_bridge_get_runtime_object(session->bridge,parent,&ancestor);
                 if(result!=HENKA_SUCCESS||ancestor.hinged_door.enabled)
                     return sandbox3d_play_session_abort_start_with_error(session,HENKA_ERROR_INVALID_ARGUMENT);
                 parent=ancestor.parent_id;
@@ -2325,6 +2483,14 @@ static henka_result sandbox3d_play_session_run_fixed_tick(
     sandbox3d_play_session* session)
 {
     henka_script_behavior_batch_report report;
+    if(session->frame_index==UINT64_MAX||
+        (session->weather_track&&!sandbox3d_play_weather_clock_admitted(
+            sandbox3d_scene_document_bridge_get_scene(session->bridge))))
+    {
+        const henka_result failure=session->frame_index==UINT64_MAX?HENKA_ERROR_NUMERIC_RANGE:HENKA_ERROR_INVALID_STATE;
+        sandbox3d_play_session_pause_for_failure(session,failure);
+        return failure;
+    }
     henka_result result = henka_scene_behavior_runtime_dispatch(
         session->behavior_runtime,
         HENKA_SCRIPT_LIFECYCLE_UPDATE,
@@ -2386,8 +2552,7 @@ static henka_result sandbox3d_play_session_run_fixed_tick(
         /* One bounded deterministic weather advance on the isolated Play
          * scene. Paused sessions only advance via explicit fixed Step. The
          * authored editing scene and HSCN baseline are never modified. */
-        henka_scene* scene=sandbox3d_scene_document_bridge_get_scene(session->bridge);
-        result=henka_scene_advance_precipitation(scene,SANDBOX3D_PLAY_SESSION_FIXED_DELTA_SECONDS);
+        result=sandbox3d_play_advance_weather(session);
     }
     if (result != HENKA_SUCCESS)
     {
@@ -2454,7 +2619,7 @@ henka_result sandbox3d_play_session_reload_behavior(
         session->behavior_runtime == NULL ||
         document_id == HENKA_INVALID_SCENE_DOCUMENT_ID ||
         behavior_id == HENKA_INVALID_SCENE_DOCUMENT_BEHAVIOR_ID ||
-        sandbox3d_scene_document_bridge_get_object(
+        sandbox3d_scene_document_bridge_get_runtime_object(
             session->bridge, document_id, &object) != HENKA_SUCCESS)
     {
         return result;
@@ -2546,6 +2711,17 @@ henka_result sandbox3d_play_session_stop(sandbox3d_play_session* session)
     sandbox3d_air_hockey_retire(session);
     sandbox3d_foosball_retire(session);
     sandbox3d_play_session_destroy_audio_emitters(session);
+    henka_result checkpoint_result=HENKA_SUCCESS;
+    if(session->weather_track&&session->script_state_store&&recreation_result==HENKA_SUCCESS&&
+        destroy_script_result==HENKA_SUCCESS&&script_result==HENKA_SUCCESS&&
+        (session->state==SANDBOX3D_PLAY_SESSION_RUNNING||session->state==SANDBOX3D_PLAY_SESSION_PAUSED))
+    {
+        session->weather_checkpoint.tick=session->weather_player.tick;
+        session->weather_checkpoint.sub_tick_numerator=session->weather_remainder;
+        checkpoint_result=henka_script_state_store_set_weather_checkpoint(session->script_state_store,
+            &session->weather_checkpoint);
+    }
+    const henka_result weather_result=sandbox3d_play_release_weather(session);
     restore_result = sandbox3d_play_session_restore_scene(session);
     body_result = sandbox3d_play_session_destroy_bodies(session);
     const henka_result mode_result=body_result==HENKA_SUCCESS?
@@ -2557,6 +2733,8 @@ henka_result sandbox3d_play_session_stop(sandbox3d_play_session* session)
     result = destroy_script_result != HENKA_SUCCESS ? destroy_script_result
         : script_result != HENKA_SUCCESS ? script_result
         : recreation_result != HENKA_SUCCESS ? recreation_result
+        : checkpoint_result != HENKA_SUCCESS ? checkpoint_result
+        : weather_result != HENKA_SUCCESS ? weather_result
         : restore_result != HENKA_SUCCESS ? restore_result
         : body_result != HENKA_SUCCESS ? body_result : mode_result != HENKA_SUCCESS ? mode_result : end_result;
     if (result == HENKA_SUCCESS)

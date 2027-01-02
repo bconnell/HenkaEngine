@@ -2771,6 +2771,24 @@ size_t henka_authoring_mesh_get_material_slot_count(
     return mesh != NULL ? mesh->material_slot_count : 0U;
 }
 
+henka_result henka_authoring_mesh_get_referenced_material_paths(
+    const henka_authoring_mesh* mesh, const char** paths, size_t slot_count)
+{
+    if (!mesh || !paths || slot_count != mesh->material_slot_count ||
+        !henka_authoring_mesh_validate(mesh))
+        return HENKA_ERROR_INVALID_ARGUMENT;
+    for (size_t i=0U; i<slot_count; ++i) paths[i]=NULL;
+    for (size_t i=0U; i<mesh->desc.max_faces; ++i)
+    {
+        const henka_authoring_face* face=&mesh->faces[i];
+        if (!face->active) continue;
+        const henka_authoring_material_slot_id slot=authoring_region_material_slot(mesh,face->material_region);
+        paths[slot]=slot==HENKA_AUTHORING_DEFAULT_MATERIAL_SLOT_ID
+            ? "" : mesh->material_slots[slot].asset_path;
+    }
+    return HENKA_SUCCESS;
+}
+
 henka_result henka_authoring_mesh_get_material_slot_at(
     const henka_authoring_mesh* mesh,
     size_t ordinal,

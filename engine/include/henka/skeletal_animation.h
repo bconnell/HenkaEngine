@@ -52,6 +52,25 @@ henka_result henka_skeletal_clip_set_key(henka_skeletal_clip* clip,const henka_s
 henka_result henka_skeletal_clip_remove_key(henka_skeletal_clip* clip,uint32_t bone,uint32_t tick);
 /* Move one key; reject collisions instead of overwriting another key. */
 henka_result henka_skeletal_clip_move_key(henka_skeletal_clip* clip,uint32_t bone,uint32_t from,uint32_t to);
+/* Authored contact intent only; it does not constrain playback. Intervals
+ * use the same millisecond clip clock, half-open [start,end). The effector
+ * and strict ancestor root identify the limb; sole is in effector-local
+ * coordinates, not a model/world point. Disjoint intervals on each effector
+ * may meet at an endpoint. No contact is inferred from a bone name or pose. */
+typedef struct henka_skeletal_contact
+{
+    uint32_t root,effector,start,end;
+    henka_vec3 sole;
+    float weight;
+} henka_skeletal_contact;
+size_t henka_skeletal_clip_get_contact_count(const henka_skeletal_clip* clip);
+henka_result henka_skeletal_clip_get_contact(const henka_skeletal_clip* clip,
+    size_t index,henka_skeletal_contact* out);
+/* Insert only; reject overlaps and invalid chain/phase/weight atomically. */
+henka_result henka_skeletal_clip_add_contact(henka_skeletal_clip* clip,
+    const henka_skeletal_contact* contact);
+henka_result henka_skeletal_clip_remove_contact(henka_skeletal_clip* clip,
+    uint32_t effector,uint32_t start);
 /* Exact rig compatibility (joint order, names, parent, length, rest TRS).
  * Does not compare padding, trailing name bytes or addresses. */
 bool henka_skeletal_rigs_match(const henka_skeleton* a,const henka_skeleton* b);

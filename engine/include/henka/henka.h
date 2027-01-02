@@ -11,6 +11,7 @@
 #include <henka/authoring_stairs.h>
 #include <henka/authoring_sweep.h>
 #include <henka/authoring_curbside.h>
+#include <henka/authoring_module_join.h>
 #include <henka/assets.h>
 #include <henka/camera.h>
 #include <henka/character_controller.h>

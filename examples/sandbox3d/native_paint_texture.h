@@ -46,9 +46,80 @@ static inline bool sandbox3d_native_basic_material(
 {
     henka_asset_metadata shader={0};
     const henka_material standard=henka_material_default();
+    if (material->type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS)
+    {
+        const henka_material glass=henka_material_neutral_thin_glass_default();
+        return material->name && !strcmp(material->name,glass.name) &&
+            henka_assets_is_builtin_neutral_thin_glass_shader(assets,material->shader);
+    }
     return material->name && standard.name && !strcmp(material->name,standard.name) &&
         henka_assets_get_shader_metadata(assets,material->shader,&shader)==HENKA_SUCCESS &&
         shader.source_path && !strcmp(shader.source_path,"assets/shaders/basic_lit.vert + assets/shaders/basic_lit.frag");
+}
+
+/* HAMS stores relative material source identities, not cache residency.
+ * Resolve only face-referenced slots against the explicit project root before
+ * materializing geometry. The manager retains its ordinary immutable shared
+ * asset ownership; no user material file or existing definition is changed. */
+static inline henka_result sandbox3d_prepare_native_slot_materials(
+    henka_engine* engine,const char* root,const henka_authoring_mesh* mesh)
+{
+    if (!engine || !root || !mesh) return HENKA_ERROR_INVALID_ARGUMENT;
+    const size_t count=henka_authoring_mesh_get_material_slot_count(mesh);
+    if (count==1U) return HENKA_SUCCESS;
+    if (!count || count>SIZE_MAX/sizeof(const char*)) return HENKA_ERROR_LIMIT;
+    const char** paths=henka_calloc(count,sizeof(*paths));
+    if (!paths) return HENKA_ERROR_OUT_OF_MEMORY;
+    henka_result r=henka_authoring_mesh_get_referenced_material_paths(mesh,paths,count);
+    henka_asset_manager* assets=henka_engine_get_asset_manager(engine);
+    if (!assets) r=HENKA_ERROR_INVALID_STATE;
+    /* First check all required native files, including when a cache entry
+     * happens to exist. Missing files cannot be hidden by a warm manager. */
+    for (size_t i=1U; r==HENKA_SUCCESS && i<count; ++i)
+    {
+        if (!paths[i] || !sandbox3d_scene_metadata_is_native_material(paths[i])) continue;
+        char* path=NULL;bool exists=false,regular=false;
+        r=sandbox3d_project_path_validate_no_reparse_ancestors(root,paths[i]);
+        if (r==HENKA_SUCCESS) r=henka_path_resolve_confined(root,paths[i],&path);
+        if (r==HENKA_SUCCESS) r=sandbox3d_project_path_get_file_state(path,&exists,&regular);
+        if (r==HENKA_SUCCESS && (!exists || !regular)) r=HENKA_ERROR_ASSET_SOURCE;
+        henka_free(path);
+    }
+    for (size_t i=1U; r==HENKA_SUCCESS && i<count; ++i)
+    {
+        if (!paths[i]) continue;
+        const henka_material_asset* cached=NULL;
+        const henka_result lookup=henka_assets_get_material_asset_for_path(assets,paths[i],&cached);
+        henka_material material={0};
+        if (lookup==HENKA_SUCCESS)
+        {
+            henka_asset_metadata metadata={0};
+            r=henka_assets_get_material_metadata(assets,cached,&metadata);
+            if (r==HENKA_SUCCESS && (!metadata.loaded || metadata.fallback || !metadata.reload_supported))
+                r=HENKA_ERROR_ASSET_SOURCE;
+            if (r==HENKA_SUCCESS) r=henka_assets_get_material_asset_material(cached,&material);
+        }
+        else if (lookup!=HENKA_ERROR_UNKNOWN) r=lookup;
+        if (r!=HENKA_SUCCESS) break;
+        if (!sandbox3d_scene_metadata_is_native_material(paths[i]))
+        {
+            /* Other reloadable source kinds may already have been registered
+             * by their own loader; do not guess how to reconstruct them. */
+            if (!cached) r=HENKA_ERROR_ASSET_SOURCE;
+            continue;
+        }
+        henka_material_asset* loaded=NULL;
+        /* Explicit native built-in selection on a cold load; a warm asset
+         * retains its exact cached shader and physical source authority. */
+        if (r==HENKA_SUCCESS)
+            r=cached?henka_assets_load_native_material_asset(assets,root,paths[i],&material,&loaded):
+                henka_assets_load_native_material_asset_builtin(assets,root,paths[i],&loaded);
+        if (r==HENKA_SUCCESS && (!loaded || (cached && cached!=loaded))) r=HENKA_ERROR_ASSET_SOURCE;
+        if (r==HENKA_SUCCESS) r=henka_assets_get_material_asset_material(loaded,&material);
+        if (r==HENKA_SUCCESS) r=henka_assets_validate_project_material_texture_sources(assets,root,&material);
+    }
+    henka_free(paths);
+    return r;
 }
 
 /* A content-derived index avoids entity-ID reuse across scenes. Equality
@@ -130,7 +201,7 @@ static inline henka_result sandbox3d_adopt_scene_editable_material(
     }
     /* Preserve existing interactive editing for nonportable materials. Such
      * definitions still fail closed at scene save rather than losing data. */
-    if (r==HENKA_ERROR_OUT_OF_MEMORY) return r;
+    if (r==HENKA_ERROR_OUT_OF_MEMORY || material->type==HENKA_MATERIAL_TYPE_NEUTRAL_THIN_GLASS) return r;
     int n=snprintf(identity,sizeof(identity),"runtime/native-authoring/%llu/material",(unsigned long long)entity);
     if (n<0 || (size_t)n>=sizeof(identity)) return HENKA_ERROR_LIMIT;
     return henka_assets_adopt_runtime_material(assets,identity,material,output);

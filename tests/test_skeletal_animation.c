@@ -1,3 +1,4 @@
+#include "../engine/src/core/memory_internal.h"
 #include <henka/skeletal_animation.h>
 #include <henka/skeletal_clip_asset.h>
 #include <henka/skeleton_asset.h>
@@ -320,9 +321,76 @@ static bool test_expanded_legacy_asset(void)
     return ok;
 }
 
+static bool test_contact_intent(void)
+{
+    const char* path="skeletal-contact-test.hclip";
+    FILE* file=exclusive_file(path);
+    CHECK(file && fclose(file)==0);
+    henka_skeleton rig={0};CHECK(make_rig_count(&rig,3U));
+    henka_skeletal_clip *clip=NULL,*loaded=NULL;
+    CHECK(henka_skeletal_clip_create(&rig,1000,&clip)==HENKA_SUCCESS);
+    henka_skeletal_contact c={0,1,100,400,{0,-.08f,.025f},.75f};
+    henka_memory_test_fail_after(0U);
+    henka_result failed=henka_skeletal_clip_add_contact(clip,&c);
+    henka_memory_test_disable_failures();
+    CHECK(failed==HENKA_ERROR_OUT_OF_MEMORY && henka_skeletal_clip_get_contact_count(clip)==0U);
+    CHECK(henka_skeletal_clip_add_contact(clip,&c)==HENKA_SUCCESS);
+    henka_skeletal_contact bad=c;bad.root=2;
+    CHECK(henka_skeletal_clip_add_contact(clip,&bad)==HENKA_ERROR_INVALID_ARGUMENT);
+    bad=c;bad.sole.x=NAN;
+    CHECK(henka_skeletal_clip_add_contact(clip,&bad)==HENKA_ERROR_INVALID_ARGUMENT);
+    bad=c;bad.weight=0;
+    CHECK(henka_skeletal_clip_add_contact(clip,&bad)==HENKA_ERROR_INVALID_ARGUMENT);
+    bad=c;bad.end=1001;
+    CHECK(henka_skeletal_clip_add_contact(clip,&bad)==HENKA_ERROR_INVALID_ARGUMENT);
+    bad=c;bad.start=399;bad.end=600;
+    CHECK(henka_skeletal_clip_add_contact(clip,&bad)==HENKA_ERROR_INVALID_ARGUMENT);
+    bad.start=400;
+    CHECK(henka_skeletal_clip_add_contact(clip,&bad)==HENKA_SUCCESS);
+    bad=c;bad.effector=2;
+    CHECK(henka_skeletal_clip_add_contact(clip,&bad)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_get_contact_count(clip)==3U);
+    CHECK(henka_skeletal_clip_set_duration(clip,599)==HENKA_ERROR_INVALID_STATE);
+    CHECK(henka_skeletal_clip_save_file(clip,path)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_load_file(path,&loaded)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_get_contact_count(loaded)==3U);
+    henka_skeletal_contact round;
+    CHECK(henka_skeletal_clip_get_contact(loaded,0,&round)==HENKA_SUCCESS &&
+        round.root==c.root && round.effector==c.effector && round.start==c.start && round.end==c.end &&
+        round.sole.x==c.sole.x && round.sole.y==c.sole.y && round.sole.z==c.sole.z && round.weight==c.weight);
+    henka_settings *a=NULL,*b=NULL;
+    CHECK(henka_settings_create(&a)==HENKA_SUCCESS && henka_settings_create(&b)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_write_slot(clip,2,a)==HENKA_SUCCESS);
+    henka_skeletal_clip_destroy(loaded);loaded=NULL;
+#ifdef _WIN32
+    if (fopen_s(&file,path,"ab")!=0) file=NULL;
+#else
+    file=fopen(path,"ab");
+#endif
+    CHECK(file && fputc('X',file)!=EOF && fclose(file)==0);
+    CHECK(henka_skeletal_clip_load_file(path,&loaded)==HENKA_ERROR_ASSET_SOURCE && !loaded);
+    CHECK(henka_skeletal_clip_save_file(clip,path)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_read_slot(a,2,&rig,&loaded)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_write_slot(loaded,2,b)==HENKA_SUCCESS && henka_settings_equal(a,b));
+    henka_skeletal_clip_destroy(loaded);loaded=NULL;
+    CHECK(henka_settings_remove(a,"animation.slot.2.contact.1")==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_read_slot(a,2,&rig,&loaded)==HENKA_ERROR_ASSET_SOURCE && !loaded);
+    henka_settings_destroy(a);henka_settings_destroy(b);
+    CHECK(henka_skeletal_clip_remove_contact(clip,1,100)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_remove_contact(clip,1,100)==HENKA_ERROR_INVALID_ARGUMENT);
+    CHECK(henka_skeletal_clip_get_contact_count(clip)==2U);
+    CHECK(henka_skeletal_clip_remove_contact(clip,1,400)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_remove_contact(clip,2,100)==HENKA_SUCCESS);
+    CHECK(henka_skeletal_clip_get_contact_count(clip)==0U);
+    henka_skeletal_clip_destroy(clip);henka_skeleton_destroy(&rig);
+    CHECK(remove(path)==0);
+    puts("contact intent: interval validation, allocation rollback, stream and slot roundtrip PASS");
+    return true;
+}
+
 int main(void)
 {
     const size_t before=henka_memory_get_allocation_count();
-    return test_sampling_and_edits() && test_blend() && test_capacity() && test_asset() && test_streamed_asset() && test_expanded_legacy_asset() &&
+    return test_contact_intent() && test_sampling_and_edits() && test_blend() && test_capacity() && test_asset() && test_streamed_asset() && test_expanded_legacy_asset() &&
         henka_memory_get_allocation_count()==before?EXIT_SUCCESS:EXIT_FAILURE;
 }

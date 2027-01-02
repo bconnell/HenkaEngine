@@ -288,6 +288,18 @@ henka_scene_document_id sandbox3d_play_session_get_last_collider_failure_documen
  * stops and must not be destroyed, retained, or reconfigured by the caller. */
 henka_script_host* sandbox3d_play_session_get_script_host(
     const sandbox3d_play_session* session);
+typedef struct sandbox3d_play_weather_view {
+    bool bound;
+    uint64_t tick;
+    uint32_t ticks_per_second;
+    uint32_t sub_tick_numerator; /* denominator SANDBOX3D_PLAY_TICKS_PER_SECOND */
+} sandbox3d_play_weather_view;
+henka_result sandbox3d_play_session_get_weather_view(const sandbox3d_play_session* session,
+    sandbox3d_play_weather_view* out_view);
+/* Verify a restored scene checkpoint against the exact current authored
+ * binding and canonical track before publishing restored State. */
+henka_result sandbox3d_play_validate_weather_checkpoint(const henka_scene_document* document,
+    const char* root,const henka_script_state_store* store);
 henka_result sandbox3d_play_session_start(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_pause(sandbox3d_play_session* session);
 henka_result sandbox3d_play_session_resume(sandbox3d_play_session* session);

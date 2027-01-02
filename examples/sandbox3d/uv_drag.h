@@ -29,6 +29,14 @@ typedef enum sandbox3d_uv_gesture
     SANDBOX3D_UV_MOVE
 } sandbox3d_uv_gesture;
 
+/* UV-guide rendering may fall back to the selected face on dense meshes.
+ * That display budget is independent of the editable atlas pixels. */
+static inline bool sandbox3d_uv_atlas_accepts_input(bool preview, bool operator_active,
+    bool partial_guides, bool painting, bool component_mode)
+{
+    return !preview && !operator_active && (!partial_guides || painting || component_mode);
+}
+
 /* Never recompute the target from the release point. Any gap in capture,
  * layout change or source revision change invalidates the original hit. */
 static inline sandbox3d_uv_gesture sandbox3d_uv_drag_step(sandbox3d_uv_drag* drag,

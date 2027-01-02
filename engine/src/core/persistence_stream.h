@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <stdbool.h>
 
+/* Exact canonical lexical check, no allocation or filesystem access. */
+bool henka_persistence_is_canonical_relative_path(const char* relative);
+
 /* Shared renderer-free directory authority. Existing non-directory entries are errors. */
 henka_result henka_persistence_create_directory_tree(const char* path);
 

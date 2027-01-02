@@ -4,6 +4,8 @@
 #include <stdbool.h>
 
 #include <henka/camera.h>
+#include <henka/core.h>
+#include <henka/ui.h>
 #include <henka/scene.h>
 
 /*
@@ -31,6 +33,16 @@ bool sandbox3d_camera_apply_framed_preset(
     henka_camera* camera,
     henka_camera_preset preset,
     henka_bounds bounds);
+
+/* Fit the selected logical bounds into an unobstructed editor aperture
+ * while retaining their exact center as the optical/navigation pivot.
+ * The optional overlay bounds (e.g. compass) are in the same logical
+ * coordinates. Projection settings remain authoritative and unchanged
+ * except for the framed orthographic height and necessary far plane.
+ * Invalid or impossible apertures leave the camera unchanged. */
+bool sandbox3d_camera_frame_bounds_in_aperture(henka_camera* camera,
+    henka_bounds bounds, henka_viewport viewport, henka_viewport usable,
+    const henka_ui_rect* overlay);
 
 /*
  * Apply a signed, magnitude-sensitive zoom toward a stable target.

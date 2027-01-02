@@ -491,6 +491,16 @@ henka_result henka_assets_save_native_material_file(
  * template's shader and name pointer; both must remain valid for the asset's
  * lifetime. Output must be empty; equivalent paths under the same root return
  * the same identity. */
+/* Explicit opt-in to the engine's native material shader authority. Glass
+ * uses the built-in material contract v3; ordinary native files use v1.
+ * The existing template-taking loader never changes a supplied shader. */
+henka_result henka_assets_load_builtin_native_material_template(
+    henka_asset_manager* manager, henka_material_type type, henka_material* out_material);
+bool henka_assets_is_builtin_neutral_thin_glass_shader(
+    const henka_asset_manager* manager, const henka_shader* shader);
+henka_result henka_assets_load_native_material_asset_builtin(
+    henka_asset_manager* manager, const char* root_path, const char* path,
+    henka_material_asset** out_asset);
 henka_result henka_assets_load_native_material_asset(
     henka_asset_manager* manager,
     const char* root_path,
@@ -521,6 +531,11 @@ henka_result henka_assets_create_material_instance(
 /* Reconstruct editable differences from an existing scene's effective
  * material without resetting it to the shared definition. Unsupported
  * definition-only fields fail closed; the scene is never mutated. */
+/* Rebuild exact instance override masks from a detached persisted effective
+ * material and its immutable definition; reject unrepresentable differences. */
+henka_result henka_assets_material_instance_from_effective(
+    const henka_material_asset* asset, const henka_material* effective,
+    henka_material_instance* out_instance);
 henka_result henka_assets_capture_material_instance(
     const henka_scene* scene,henka_entity entity,henka_material_instance* out_instance);
 henka_result henka_assets_refresh_material_instance(

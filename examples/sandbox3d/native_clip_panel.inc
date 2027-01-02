@@ -340,6 +340,59 @@ static void sandbox3d_draw_native_clip(henka_engine* engine,sandbox3d_state* sta
     (void)snprintf(label,sizeof(label),"%zu keys on selected bone; click ruler to seek",track_count);
     sandbox3d_rig_label(state,viewport,label);
     if (playing) return;
+    if (sandbox3d_rig_button(state,viewport,"native_contact_expand",
+        state->native_contact_expanded?"Contact Intent (collapse)":"Contact Intent (expand)"))
+        state->native_contact_expanded=!state->native_contact_expanded;
+    if (state->native_contact_expanded)
+    {
+        (void)snprintf(label,sizeof(label),"%zu intervals; metadata only, not foot locking",
+            henka_skeletal_clip_get_contact_count(clip));
+        sandbox3d_rig_label(state,viewport,label);
+        sandbox3d_rig_field(state,viewport,"native_contact_index","Interval # (1+)",state->native_contact_index,sizeof(state->native_contact_index));
+        if (sandbox3d_rig_button(state,viewport,"native_contact_read","Read Contact Interval"))
+        {
+            size_t index=0U;henka_skeletal_contact c;
+            henka_result r=sandbox3d_clip_parse_slot(state->native_contact_index,&index)?
+                henka_skeletal_clip_get_contact(clip,index,&c):HENKA_ERROR_INVALID_ARGUMENT;
+            if (r==HENKA_SUCCESS)
+            {
+                state->native_rig_joint=c.effector;
+                sandbox3d_rig_load_form(state,object);
+                (void)snprintf(state->native_contact_root,sizeof(state->native_contact_root),"%u",(unsigned)c.root);
+                (void)snprintf(state->native_contact_start,sizeof(state->native_contact_start),"%u",(unsigned)c.start);
+                (void)snprintf(state->native_contact_end,sizeof(state->native_contact_end),"%u",(unsigned)c.end);
+                (void)snprintf(state->native_contact_sole,sizeof(state->native_contact_sole),"%.9g,%.9g,%.9g",
+                    (double)c.sole.x,(double)c.sole.y,(double)c.sole.z);
+                (void)snprintf(state->native_contact_weight,sizeof(state->native_contact_weight),"%.9g",(double)c.weight);
+            }
+            sandbox3d_rig_result(state,"Read contact",r);
+            return;
+        }
+        sandbox3d_rig_label(state,viewport,"Selected bone is effector; root must be ancestor.");
+        sandbox3d_rig_field(state,viewport,"native_contact_root","Chain root index",state->native_contact_root,sizeof(state->native_contact_root));
+        sandbox3d_rig_field(state,viewport,"native_contact_start","Start ms (inclusive)",state->native_contact_start,sizeof(state->native_contact_start));
+        sandbox3d_rig_field(state,viewport,"native_contact_end","End ms (exclusive)",state->native_contact_end,sizeof(state->native_contact_end));
+        sandbox3d_rig_field(state,viewport,"native_contact_sole","Sole local X,Y,Z",state->native_contact_sole,sizeof(state->native_contact_sole));
+        sandbox3d_rig_field(state,viewport,"native_contact_weight","Weight (0,1]",state->native_contact_weight,sizeof(state->native_contact_weight));
+        if (sandbox3d_rig_button(state,viewport,"native_contact_add","Add Contact Interval"))
+        {
+            henka_skeletal_contact c={0};c.effector=selected;
+            const bool valid=sandbox3d_rig_uint(state->native_contact_root,&c.root) &&
+                sandbox3d_rig_uint(state->native_contact_start,&c.start) &&
+                sandbox3d_rig_uint(state->native_contact_end,&c.end) &&
+                sandbox3d_parse_modifier_vector(state->native_contact_sole,&c.sole) &&
+                sandbox3d_sculpt_parse(state->native_contact_weight,&c.weight);
+            const henka_result r=valid?sandbox3d_authoring_object_add_clip_contact(object,&c):HENKA_ERROR_INVALID_ARGUMENT;
+            sandbox3d_rig_result(state,"Add contact",r);return;
+        }
+        if (sandbox3d_rig_button(state,viewport,"native_contact_remove","Remove Selected Bone / Start"))
+        {
+            uint32_t start=0U;
+            const henka_result r=sandbox3d_rig_uint(state->native_contact_start,&start)?
+                sandbox3d_authoring_object_remove_clip_contact(object,selected,start):HENKA_ERROR_INVALID_ARGUMENT;
+            sandbox3d_rig_result(state,"Remove contact",r);return;
+        }
+    }
     if (sandbox3d_rig_button(state,viewport,"native_clip_save","Save / Replace Clip File"))
     {
         char* path=NULL;

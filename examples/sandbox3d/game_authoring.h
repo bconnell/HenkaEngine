@@ -1,5 +1,6 @@
 #ifndef SANDBOX3D_GAME_AUTHORING_H
 #define SANDBOX3D_GAME_AUTHORING_H
+#include <henka/authoring_module_join.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -282,6 +283,40 @@ henka_result sandbox3d_game_authoring_update_object_for_entity(
  * requested mode is evaluated on a disposable clone first so invalid
  * parents, cycles, stale entities, and unsupported transform relationships
  * fail before authored or live state is changed. */
+/* First active assembly slice: root movement goes through canonical hierarchy
+ * closure, child source changes/detach require a later explicit transaction. */
+bool sandbox3d_game_authoring_has_active_assemblies(const sandbox3d_game_authoring* a);
+bool sandbox3d_game_authoring_is_assembly_root(const sandbox3d_game_authoring* a,henka_scene_document_id id);
+bool sandbox3d_game_authoring_is_assembly_source(const sandbox3d_game_authoring* a,henka_scene_document_id id);
+henka_result sandbox3d_game_authoring_translate_assembly_root(sandbox3d_game_authoring* a,
+    henka_scene_document_id id,henka_vec3 position);
+const henka_authoring_mesh* sandbox3d_game_authoring_get_assembly_root_mesh(
+    const sandbox3d_game_authoring* a,henka_scene_document_id id);
+henka_result sandbox3d_game_authoring_create_editor_assembly_body(
+    const sandbox3d_game_authoring* a,henka_scene_document_id id,
+    henka_physics_world* world,henka_physics_body_id* out_body);
+/* Prepare a replacement coordinator/scene without publishing either live
+ * scene or scene file. The caller stages editor native owners/physics and
+ * publishes only after the renderer accepts the complete candidate. */
+henka_result sandbox3d_game_authoring_prepare_assembly_join(
+    sandbox3d_game_authoring* current,henka_engine* engine,
+    henka_scene_document_id first,henka_scene_document_id second,
+    unsigned int axis,float plane,const henka_authoring_module_region_map* regions,size_t region_count,
+    henka_scene** out_scene,sandbox3d_game_authoring** out_authoring,henka_scene_document_id* out_root);
+henka_result sandbox3d_game_authoring_prepare_assembly_join_auto(
+    sandbox3d_game_authoring* current,henka_engine* engine,
+    henka_scene_document_id first,henka_scene_document_id second,
+    henka_scene** out_scene,sandbox3d_game_authoring** out_authoring,henka_scene_document_id* out_root);
+bool sandbox3d_game_authoring_get_assembly_children(const sandbox3d_game_authoring* a,
+    henka_scene_document_id root,henka_scene_document_id* first,henka_scene_document_id* second);
+henka_result sandbox3d_game_authoring_prepare_assembly_detach(
+    sandbox3d_game_authoring* current,henka_engine* engine,henka_scene_document_id root,
+    henka_scene** out_scene,sandbox3d_game_authoring** out_authoring);
+bool sandbox3d_game_authoring_history_is_assembly(const sandbox3d_game_authoring* a,bool undo);
+henka_result sandbox3d_game_authoring_prepare_assembly_history(
+    sandbox3d_game_authoring* current,henka_engine* engine,bool undo,
+    henka_scene** out_scene,sandbox3d_game_authoring** out_authoring);
+size_t sandbox3d_game_authoring_get_play_body_count(const sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_reparent_entity(
     sandbox3d_game_authoring* authoring,
     henka_entity child,
@@ -516,6 +551,14 @@ henka_result sandbox3d_game_authoring_get_script_state_value(
     bool* out_present);
 const char* sandbox3d_game_authoring_get_relative_path(
     const sandbox3d_game_authoring* authoring);
+/* Manual initial-weather association. Binding a saved HWTK stages the
+ * document and applies the exact initial sample to the editing scene;
+ * unbinding leaves the current weather intact. No automatic Play clock. */
+henka_result sandbox3d_game_authoring_bind_weather(sandbox3d_game_authoring* authoring,
+    const char* project_root,const char* asset_path,uint64_t initial_tick);
+henka_result sandbox3d_game_authoring_get_weather_binding(const sandbox3d_game_authoring* authoring,
+    henka_scene_document_weather_binding* out_binding);
+
 henka_scene* sandbox3d_game_authoring_get_authoring_scene(
     const sandbox3d_game_authoring* authoring);
 henka_result sandbox3d_game_authoring_get_player_eye(
@@ -523,6 +566,8 @@ henka_result sandbox3d_game_authoring_get_player_eye(
 henka_scene* sandbox3d_game_authoring_get_play_scene(
     const sandbox3d_game_authoring* authoring);
 
+henka_result sandbox3d_game_authoring_get_play_weather(const sandbox3d_game_authoring* authoring,
+    sandbox3d_play_weather_view* out_view);
 sandbox3d_play_session_state sandbox3d_game_authoring_get_play_state(
     const sandbox3d_game_authoring* authoring);
 /* Native billiards configuration is scoped to an explicitly opted-in
